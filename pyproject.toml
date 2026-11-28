@@ -66,7 +66,9 @@ bernardyn-mcp = "bernardyn.mcp.server:main"
 include = ["bernardyn*"]
 
 [tool.setuptools.package-data]
-bernardyn = ["schemas/*.md", "py.typed"]
+# gui/resources/*.png: the application icon, loaded by bernardyn/gui/icon.py
+# through a filesystem path, so it has to land next to the module in the wheel.
+bernardyn = ["schemas/*.md", "py.typed", "gui/resources/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

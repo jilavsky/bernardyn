@@ -6,6 +6,10 @@ behavior changes.
 
 ## Unreleased
 
+### Added
+
+- **Bernardyn has its own icon in the Dock, taskbar and window title bars.** It replaces the generic Python icon (and the St. Bernard photo used for the launcher, which was a watermarked stock image and could not be distributed). The icon (overlaid curves on axes) is part of one family with pyIrena, Matilda, Anisa, Bernardyn and AIDA: the same tile shape and line weight, a colour per tool. Files: `bernardyn/gui/icon.py`, `bernardyn/gui/resources/app_icon.png`; the source SVG, `.icns` and `.ico` are in `icons/`.
+
 ## 1.2.0 — 2026-11-23
 
 Minor release: the series multiplier and image-output changes below alter

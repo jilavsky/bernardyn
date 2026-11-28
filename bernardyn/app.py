@@ -12,6 +12,7 @@ from pathlib import Path
 from bernardyn import __version__
 from bernardyn.gui import raised_buttons
 from bernardyn.gui._qt import QApplication, Qt, QTimer
+from bernardyn.gui.icon import set_app_icon
 from bernardyn.gui.main_window import MainWindow
 
 
@@ -161,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationVersion(__version__)
     app.setOrganizationName("Bernardyn")
     raised_buttons.install(app)   # shared raised-button look (vendored from pyIrena)
+    set_app_icon(app)             # Dock / taskbar / title-bar icon for every workspace window
     windows = WorkspaceWindowManager()
     window = windows.new_window()
     # Run after the window is visible so a stored dock layout can be restored
