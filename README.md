@@ -48,6 +48,8 @@ bernardyn-doctor
 bernardyn
 ```
 
+From Conda (suggest using https://github.com/conda-forge/miniforge) 
+
 Bernardyn targets Python 3.10–3.13 and shares its Qt plotting dependencies with
 PyIrena. For development, keep the `Bernardyn` and `pyirena` repositories next
 to each other and create the pinned Conda environment from the Bernardyn root:
