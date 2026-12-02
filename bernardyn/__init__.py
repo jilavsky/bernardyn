@@ -1,6 +1,6 @@
 """Bernardyn scientific plotting workbench."""
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 from bernardyn.api import (
     SERIES_PRESETS,

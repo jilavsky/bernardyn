@@ -1,7 +1,7 @@
 # PLAN — one scaling system for screen and output (2-D renderer)
 
-Status: implemented on branch `fix/wysiwyg-scaling` (2026-12-02), awaiting
-manual testing (TODO §1). Decisions taken:
+Status: shipped in 1.2.1 (2026-12-02); tested on macOS and on Windows at
+100 % and 125 % display scaling. Decisions taken:
 
 - D1: the screen always matches the output; there is no mode switch.
 - D2: line widths are fixed as a bug, announced in CHANGELOG, and saved

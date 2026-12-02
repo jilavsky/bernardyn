@@ -16,10 +16,6 @@ by hand before merging and closing #1:
 - [ ] **Exported images on Windows** (including fractional display scaling)
       and macOS: PNG, SVG, clipboard and print look right; text size is
       physical (12 pt = 1/6 inch), identical for any window size.
-- [ ] **Screen = output** (branch `fix/wysiwyg-scaling`): the 2-D graph in
-      the window has the Preview output proportions (text, lines, symbols,
-      legend) at several window sizes, on macOS and on Windows with fractional
-      display scaling; window resizing stays smooth with large data.
 - [ ] **Older-version snapshots**: open a package saved before 1.2 with a
       Dimensionless Kratky graph (or Guinier with multiplier ≠ 1). The note
       shows; Add/Replace/multiplier edits are refused with a clear message;

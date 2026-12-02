@@ -6,8 +6,11 @@ behavior changes.
 
 ## Unreleased
 
-Output change: exported line widths are now true points (see Fixed). Images
-exported from existing graphs have heavier lines than before.
+## 1.2.1 — 2026-12-02
+
+The graph in the window now looks like the exported image. Output change:
+exported line widths are now true points (see Fixed), so images exported from
+existing graphs have heavier lines than before. Saved packages are unchanged.
 
 ### Changed
 
