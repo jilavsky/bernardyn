@@ -239,3 +239,31 @@ def test_resizing_restyles_once_the_zoom_settles(qapp):
     assert item.opts["pen"].widthF() == pytest.approx(4.0, rel=0.01)
     assert item.opts["symbolSize"] == pytest.approx(40.0, rel=0.01)
     widget.close()
+
+
+def test_closing_during_a_resize_drops_the_pending_restyle(qapp):
+    """Closing a graph within the restyle delay must not restyle dismantled axes.
+
+    PyQtGraph sets a closed axis's label to None; the pending restyle then
+    raised AttributeError in the Qt event loop (an error dialog in the app).
+    """
+    import time
+
+    from bernardyn.renderers import Plot2DWidget
+    from bernardyn.renderers.plot2d import DEVICE_SCALE_DELAY_MS
+
+    graph, snapshots = _graph()
+    widget = Plot2DWidget()
+    widget.resize(468, 324)
+    widget.render(graph, snapshots)
+    widget.settle_layout()
+    widget.resize(936, 648)
+    qapp.processEvents()
+    assert widget._device_scale_timer.isActive()
+    widget.close()
+    assert not widget._device_scale_timer.isActive()
+    widget._apply_pending_device_scale()  # a timeout already queued is harmless
+    deadline = time.monotonic() + 2 * DEVICE_SCALE_DELAY_MS / 1000
+    while time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)

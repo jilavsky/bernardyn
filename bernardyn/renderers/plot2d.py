@@ -370,10 +370,19 @@ class Plot2DWidget(pg.PlotWidget):
 
     def _apply_pending_device_scale(self) -> None:
         self._device_scale_timer.stop()
+        # PyQtGraph dismantles a closed plot (axis labels become None), so a
+        # restyle that was pending when the graph tab closed must not run.
+        if getattr(self, "closed", False):
+            return
         try:
             self._apply_device_scale(self._device_scale)
-        except RuntimeError:  # pragma: no cover - widget closed before the timer fired
+        except RuntimeError:  # pragma: no cover - items deleted with the scene
             pass
+
+    def close(self):
+        """Close the plot; a restyle still pending for a resize is dropped."""
+        self._device_scale_timer.stop()
+        return super().close()
 
     def flush_pending_zoom(self) -> None:
         """Apply a zoom change now instead of after DEVICE_SCALE_DELAY_MS."""
