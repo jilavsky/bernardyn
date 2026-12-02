@@ -502,8 +502,6 @@ class MainWindow(QMainWindow):
         self.inspector.resetRequested.connect(self._reset_graph_defaults)
         self.inspector.outputPreviewRequested.connect(self._preview_output)
         self.inspector.autoscaleRequested.connect(self._autoscale_current_graph)
-        self.inspector.displayCanvasRequested.connect(self._set_display_canvas_size)
-        self.inspector.matchOutputCanvasRequested.connect(self._match_output_canvas)
         self._build_docks()
         self._build_actions()
         self._build_menus()
@@ -1184,24 +1182,6 @@ class MainWindow(QMainWindow):
                 self._render_page(page, graph)
                 self.tabs.setTabText(index, graph.title)
                 return
-
-    def _set_display_canvas_size(self, width: int, height: int) -> None:
-        page = self.tabs.currentWidget()
-        if not isinstance(page, GraphPage):
-            return
-        page.set_display_canvas_size(width, height)
-        self.statusBar().showMessage(f"Set displayed canvas to {width} × {height} px")
-
-    def _match_output_canvas(self) -> None:
-        page = self.tabs.currentWidget()
-        if not isinstance(page, GraphPage):
-            return
-        size = page.match_output_canvas()
-        if size is not None:
-            self.statusBar().showMessage(
-                f"Displayed canvas set to {size[0]} × {size[1]} px, the output's proportions "
-                "at this screen's font resolution"
-            )
 
     def _move_power_law(
         self, graph_id: str, annotation_id: str, position: tuple[float, float]
@@ -2454,7 +2434,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Preview output", str(exc))
             return
-        dialog = OutputPreviewDialog(image, graph.title, self)
+        dialog = OutputPreviewDialog(image, graph.title, self, dpi=graph.dpi)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.destroyed.connect(
             lambda *_: self._output_previews.remove(dialog)

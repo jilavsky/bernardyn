@@ -7,7 +7,7 @@ import logging
 import math
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -29,12 +29,14 @@ from bernardyn.gui._qt import (
     QGraphicsRectItem,
     QIODevice,
     QPainter,
+    QPicture,
     QRect,
     QRectF,
     QSize,
     QSvgGenerator,
     Qt,
     QTimer,
+    QTransform,
     Signal,
 )
 
@@ -45,17 +47,34 @@ log = logging.getLogger(__name__)
 ANNOTATION_BASE_Z = 100_000
 BOX_ANNOTATION_BASE_Z = -10_000
 
-# Exported images are laid out by a dedicated offscreen widget whose layout
-# unit is one typographic point: the widget is ``width_in * 72`` units wide,
-# fonts get *pixel* sizes equal to their point sizes, and the finished scene
-# is scaled to the output pixels (``dpi / 72``).  The screen's DPI, the OS
-# scaling factor and the window size therefore never enter the output: a
-# 12 pt title is 12/72 inch tall in a figure of ``width_in`` inches on macOS,
-# Windows and Linux alike.  Integer point sizes stay integer pixel sizes, so
-# Qt never has to lay out a fractional font.  Line widths and symbol sizes,
-# given in layout units, are points too.
+# One page, measured in points.  Every graph is laid out on a page of
+# ``width_in`` inches whose layout unit is one typographic point: the scene is
+# ``width_in * 72`` units wide and fonts get *pixel* sizes equal to their
+# point sizes.  Exported images scale that scene to the output pixels
+# (``dpi / 72``); the on-screen plot shows the same scene zoomed to fit its
+# window.  The screen's DPI, the OS scaling factor and the window size never
+# change the layout, so the window looks like the output: a 12 pt title is
+# 12/72 inch tall in a figure of ``width_in`` inches, on screen (at the
+# current zoom) and on paper, on macOS, Windows and Linux alike.  Integer
+# point sizes stay integer pixel sizes, so Qt never lays out a fractional font.
+#
+# Line widths, symbol sizes and arrow heads are points too, but pyqtgraph
+# draws them in *device* pixels (cosmetic pens, pixel-mode symbols): they
+# ignore both the screen zoom and the export scale.  They are therefore
+# re-applied multiplied by the device pixels per point, see
+# ``Plot2DWidget._device_size``.
 OUTPUT_LAYOUT_DPI = 72
-OUTPUT_RENDERER_VERSION = "1.1"
+# 1.2: line widths and arrow heads in exported images are points (they were
+# output pixels, so a change of DPI changed the look of the figure).
+OUTPUT_RENDERER_VERSION = "1.2"
+# Length of an arrow annotation's head, in points.
+ARROW_HEAD_LENGTH_PT = 12.0
+# After the on-screen zoom changes (window resize), line widths and symbol
+# sizes are re-applied once the zoom has been still this long, not at every
+# resize step: restyling every curve, symbol set and error bar is costly with
+# large data on modest graphics hardware.  Lines are briefly off by the zoom
+# change while a resize is in progress.
+DEVICE_SCALE_DELAY_MS = 100
 
 LINE_STYLES = {
     "none": Qt.PenStyle.NoPen,
@@ -132,14 +151,8 @@ def _color(value: tuple[int, int, int, int], opacity: float = 1.0) -> QColor:
     return QColor(red, green, blue, round(alpha * opacity))
 
 
-def _pen(style: SeriesStyle):
-    if style.line_style == "none" or style.line_width <= 0:
-        return None
-    return pg.mkPen(
-        _color(style.color, style.opacity),
-        width=style.line_width,
-        style=LINE_STYLES.get(style.line_style, Qt.PenStyle.SolidLine),
-    )
+def _has_line(style: SeriesStyle) -> bool:
+    return style.line_style != "none" and style.line_width > 0
 
 
 def _coordinate(values: np.ndarray, logarithmic: bool) -> np.ndarray:
@@ -210,12 +223,24 @@ class Plot2DWidget(pg.PlotWidget):
         )
         self.setAntialiasing(True)
         self._restrict_context_menu()
-        # True for the offscreen widget that lays out exported images (see
-        # OUTPUT_LAYOUT_DPI); False for the interactive on-screen plot, whose
-        # fonts follow the platform's own point size.
+        # True for the offscreen widget that lays out exported images: it is
+        # sized to the page in points (zoom 1) and never downsampled.  False
+        # for the interactive plot, which shows the same page zoomed to fit
+        # its window (see OUTPUT_LAYOUT_DPI and ``updateMatrix``).
         self._output_layout = output_layout
         if output_layout:
             self.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        # Sizes pyqtgraph draws in device pixels, by key: (apply, points,
+        # scaled on export).  See ``_device_size``.
+        self._device_sizes: dict[tuple, tuple[Callable[[float], None], float, bool]] = {}
+        # Device pixels per point: the on-screen zoom (1 for output layout).
+        self._device_scale = 1.0
+        # Page size in points shown by the on-screen plot; None until rendered.
+        self._page_size: tuple[int, int] | None = None
+        self._device_scale_timer = QTimer(self)
+        self._device_scale_timer.setSingleShot(True)
+        self._device_scale_timer.setInterval(DEVICE_SCALE_DELAY_MS)
+        self._device_scale_timer.timeout.connect(self._apply_pending_device_scale)
         # Arrow heads are drawn in screen pixels, so their angle depends on
         # the view's aspect; recomputed whenever the view transform changes.
         self._arrow_heads: list[tuple[pg.ArrowItem, tuple[float, float], tuple[float, float]]] = []
@@ -275,21 +300,20 @@ class Plot2DWidget(pg.PlotWidget):
         if hasattr(scene, "contextMenu"):
             scene.contextMenu = []
 
-    def _css_size(self, points: float) -> str:
-        """CSS font size for ``points``: pixels in output layout, points on screen."""
-        return f"{points:g}px" if self._output_layout else f"{points:g}pt"
+    @staticmethod
+    def _css_size(points: float) -> str:
+        """CSS font size for ``points``: one layout unit per point."""
+        return f"{points:g}px"
 
-    def _font(self, family: str, points: float) -> QFont:
+    @staticmethod
+    def _font(family: str, points: float) -> QFont:
         font = QFont(family)
-        if self._output_layout:
-            font.setPixelSize(max(1, round(points)))
-        else:
-            font = QFont(family, round(points))
+        font.setPixelSize(max(1, round(points)))
         return font
 
     @staticmethod
     def output_layout_size(graph: GraphDocument) -> tuple[int, int]:
-        """Size, in layout units (points), of the widget that lays out output.
+        """Size of the page in layout units (points), on screen and in output.
 
         The width is the physical output width; the height keeps the output
         pixel aspect so the exported scene is never stretched.
@@ -298,11 +322,136 @@ class Plot2DWidget(pg.PlotWidget):
         height = max(50, round(width * graph.height_px / graph.width_px))
         return width, height
 
+    @property
+    def zoom(self) -> float:
+        """On-screen device pixels per point (1 for the output-layout widget)."""
+        return self._device_scale
+
+    def zoom_percent(self) -> float:
+        """Zoom relative to the page's nominal physical size on this screen.
+
+        100 % shows ``width_in`` inches as the OS draws an inch: 72 logical
+        pixels on macOS, 96 on Windows at any display scaling.
+        """
+        return 100.0 * self._device_scale * OUTPUT_LAYOUT_DPI / (self.logicalDpiX() or 96)
+
+    # -- page zoom -------------------------------------------------------
+
+    def updateMatrix(self, propagate=True):  # noqa: N802 - PyQtGraph API
+        """Zoom the on-screen page uniformly to fit the window.
+
+        PyQtGraph's own ``fitInView`` keeps a 2 px margin, so the zoom would
+        not be exact; the transform is set directly instead.  The output
+        layout widget keeps PyQtGraph's one-unit-per-pixel behaviour.
+        """
+        if getattr(self, "_output_layout", True) or getattr(self, "_page_size", None) is None:
+            super().updateMatrix(propagate)
+            return
+        self.setSceneRect(self.range)
+        viewport = self.viewport()
+        zoom = min(
+            viewport.width() / self.range.width(), viewport.height() / self.range.height()
+        )
+        if zoom > 0:
+            self.setTransform(QTransform.fromScale(zoom, zoom))
+            self._set_device_scale(zoom)
+        self.sigDeviceRangeChanged.emit(self, self.range)
+        self.sigDeviceTransformChanged.emit(self)
+
+    def _set_device_scale(self, scale: float) -> None:
+        """Record a new zoom; restyle once it settles (DEVICE_SCALE_DELAY_MS).
+
+        Items registered meanwhile (a render) use the new zoom at once.
+        """
+        if abs(scale - self._device_scale) <= 1e-9 * scale:
+            return
+        self._device_scale = scale
+        self._device_scale_timer.start()
+
+    def _apply_pending_device_scale(self) -> None:
+        self._device_scale_timer.stop()
+        try:
+            self._apply_device_scale(self._device_scale)
+        except RuntimeError:  # pragma: no cover - widget closed before the timer fired
+            pass
+
+    def flush_pending_zoom(self) -> None:
+        """Apply a zoom change now instead of after DEVICE_SCALE_DELAY_MS."""
+        if self._device_scale_timer.isActive():
+            self._apply_pending_device_scale()
+
+    # -- sizes drawn in device pixels --------------------------------------
+
+    def _device_size(
+        self, key: tuple, apply: Callable[[float], None], points: float, *, on_export=True
+    ) -> None:
+        """Give an item a size in points that pyqtgraph draws in device pixels.
+
+        Cosmetic pens (every line: curves, error bars, axes, annotations),
+        pixel-mode symbols and arrow heads ignore all transformations, so a
+        width of 2 is 2 device pixels at any zoom and 2 image pixels at any
+        DPI.  ``apply`` is called with ``points`` times the device pixels per
+        point: the zoom on screen and, during export, the export scale.
+        Symbols pass ``on_export=False``: PyQtGraph's exporter already scales
+        them (``resolutionScale``).  The key replaces an earlier registration,
+        so a restyled item keeps only its current size.
+        """
+        self._device_sizes[key] = (apply, points, on_export)
+        apply(points * self._device_scale)
+
+    def _scaled_pen(
+        self, key: tuple, setter, color: QColor, width: float, style=Qt.PenStyle.SolidLine
+    ) -> None:
+        """Set a cosmetic pen whose ``width`` is in points (see ``_device_size``)."""
+        self._device_size(
+            key, lambda pixels: setter(pg.mkPen(color, width=pixels, style=style)), width
+        )
+
+    def _apply_device_scale(self, scale: float, *, exporting: bool = False) -> None:
+        for apply, points, on_export in tuple(self._device_sizes.values()):
+            if exporting and not on_export:
+                continue
+            try:
+                apply(points * scale)
+            except RuntimeError:  # pragma: no cover - item deleted with the scene
+                continue
+
+    @contextmanager
+    def _export_scale(self, scale: float, painter: QPainter | None = None):
+        """Scale device-pixel sizes for an export ``scale`` times the layout.
+
+        ``painter`` is given when the scene is rendered directly (SVG) rather
+        than through PyQtGraph's ImageExporter, which otherwise tells items
+        such as scatter symbols about the export resolution itself.
+        """
+        items = []
+        if painter is not None:
+            items = [item for item in self.scene().items() if hasattr(item, "setExportMode")]
+            options = {
+                "antialias": True,
+                "background": self.backgroundBrush().color(),
+                "painter": painter,
+                "resolutionScale": scale,
+            }
+            for item in items:
+                item.setExportMode(True, options)
+        self._apply_device_scale(scale, exporting=True)
+        try:
+            yield
+        finally:
+            for item in items:
+                item.setExportMode(False)
+            self._apply_device_scale(self._device_scale)
+
     def render(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
+        page = self.output_layout_size(graph)
+        self._device_sizes = {}
         if self._output_layout:
-            width, height = self.output_layout_size(graph)
-            if (self.width(), self.height()) != (width, height):
-                self.resize(width, height)
+            if (self.width(), self.height()) != page:
+                self.resize(*page)
+        elif page != self._page_size:
+            self._page_size = page
+            pg.GraphicsView.setRange(self, QRectF(0, 0, *page), padding=0)
         previous_graph = self._graph
         previous_snapshots = self._snapshots
         plot = self.getPlotItem()
@@ -373,7 +522,7 @@ class Plot2DWidget(pg.PlotWidget):
             axis.disable_auto_si_prefix()
             axis.setTickFont(tick_font)
             axis.show_minor_tick_labels = spec.minor_tick_labels
-            axis.setPen(pg.mkPen(_color(spec.color), width=spec.thickness))
+            self._scaled_pen(("axis", axis_name), axis.setPen, _color(spec.color), spec.thickness)
             axis.setTextPen(pg.mkPen(_color(spec.color)))
             # AxisItem uses rendered font metrics and available axis length
             # to omit crowded lower-level labels.  Level 0 keeps major labels
@@ -390,7 +539,7 @@ class Plot2DWidget(pg.PlotWidget):
             axis = plot.getAxis(axis_name)
             axis.disable_auto_si_prefix()
             axis.setTickFont(tick_font)
-            axis.setPen(pg.mkPen(_color(spec.color), width=spec.thickness))
+            self._scaled_pen(("axis", axis_name), axis.setPen, _color(spec.color), spec.thickness)
             axis.setTextPen(pg.mkPen(_color(spec.color)))
             axis.setStyle(showValues=False)
             plot.showAxis(axis_name, graph.box_axes)
@@ -415,9 +564,15 @@ class Plot2DWidget(pg.PlotWidget):
                 labelTextSize=self._css_size(graph.typography.legend_size),
                 sampleType=LegendSymbolSample,
             )
+            # PyQtGraph legends ignore transformations, so they would neither
+            # follow the page zoom on screen nor the export scale.  Anchored
+            # to the ViewBox, they need no transformation of their own.
+            self._legend.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, False)
             if graph.legend.framed:
                 self._legend.setBrush(pg.mkBrush(255, 255, 255, 220))
-                self._legend.setPen(pg.mkPen(90, 90, 90))
+                self._scaled_pen(
+                    ("legend",), self._legend.setPen, QColor(90, 90, 90), 1.0
+                )
 
         for view in graph.series:
             if not view.visible or view.id not in snapshots:
@@ -631,7 +786,7 @@ class Plot2DWidget(pg.PlotWidget):
             snapshot.x,
             snapshot.y,
             name=snapshot.label,
-            pen=_pen(style),
+            pen=None,
             symbol=symbol,
             symbolSize=style.symbol_size,
             symbolPen=pg.mkPen(_color(style.color, style.opacity)),
@@ -639,6 +794,7 @@ class Plot2DWidget(pg.PlotWidget):
             connect="finite",
         )
         item.opts["legend_symbol_size"] = graph.legend.symbol_size
+        self._style_series_sizes(series_id, item, style)
         plot.addItem(item)
         self._curve_items[series_id] = item
         if self._output_layout:
@@ -650,9 +806,26 @@ class Plot2DWidget(pg.PlotWidget):
             item.setDownsampling(auto=True, method="peak")
         item.setClipToView(True)
         if style.show_error_bars and (snapshot.dx is not None or snapshot.dy is not None):
-            errors = self._add_error_bars(graph, snapshot, style)
+            errors = self._add_error_bars(graph, series_id, snapshot, style)
             if errors:
                 self._error_items[series_id] = errors
+
+    def _style_series_sizes(self, series_id: str, item: pg.PlotDataItem, style: SeriesStyle) -> None:
+        """Line pen and symbol size of a series, both in points."""
+        if _has_line(style):
+            self._scaled_pen(
+                ("curve", series_id),
+                item.setPen,
+                _color(style.color, style.opacity),
+                style.line_width,
+                LINE_STYLES.get(style.line_style, Qt.PenStyle.SolidLine),
+            )
+        else:
+            self._device_sizes.pop(("curve", series_id), None)
+            item.setPen(None)
+        self._device_size(
+            ("symbol", series_id), item.setSymbolSize, style.symbol_size, on_export=False
+        )
 
     def apply_graph(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
         """Refresh the plot for ``graph``, restyling in place where possible.
@@ -670,15 +843,12 @@ class Plot2DWidget(pg.PlotWidget):
             item = self._curve_items[view.id]
             style = view.style
             symbol = None if style.symbol in (None, "none") else style.symbol
-            item.setPen(_pen(style))
             item.setSymbol(symbol)
-            item.setSymbolSize(style.symbol_size)
+            self._style_series_sizes(view.id, item, style)
             item.setSymbolPen(pg.mkPen(_color(style.color, style.opacity)))
             item.setSymbolBrush(pg.mkBrush(_color(style.color, style.opacity)))
-            for error in self._error_items.get(view.id, []):
-                error.setOpts(
-                    pen=pg.mkPen(_color(style.error_color), width=style.error_width)
-                )
+            for index, error in enumerate(self._error_items.get(view.id, [])):
+                self._scaled_error_pen(view.id, index, error, style)
         # Legend swatches read the curve's pen/symbol when painted, but nothing
         # tells them the curve was restyled in place.
         if self._legend is not None:
@@ -712,8 +882,18 @@ class Plot2DWidget(pg.PlotWidget):
                 return False
         return True
 
+    def _scaled_error_pen(
+        self, series_id: str, index: int, error: pg.ErrorBarItem, style: SeriesStyle
+    ) -> None:
+        self._scaled_pen(
+            ("error", series_id, index),
+            lambda pen: error.setOpts(pen=pen),
+            _color(style.error_color),
+            style.error_width,
+        )
+
     def _add_error_bars(
-        self, graph: GraphDocument, snapshot: PlotSeries, style: SeriesStyle
+        self, graph: GraphDocument, series_id: str, snapshot: PlotSeries, style: SeriesStyle
     ) -> list[pg.ErrorBarItem]:
         x = _coordinate(snapshot.x, graph.x_axis.log)
         y = _coordinate(snapshot.y, graph.y_axis.log)
@@ -749,7 +929,6 @@ class Plot2DWidget(pg.PlotWidget):
                         top=top[valid],
                         bottom=bottom[valid],
                         beam=cap_size(x[valid]) if style.error_caps else 0.0,
-                        pen=pg.mkPen(_color(style.error_color), width=style.error_width),
                     )
                 )
         if style.show_x_error_bars and snapshot.dx is not None:
@@ -773,10 +952,10 @@ class Plot2DWidget(pg.PlotWidget):
                         right=right[valid],
                         left=left[valid],
                         beam=cap_size(y[valid]) if style.error_caps else 0.0,
-                        pen=pg.mkPen(_color(style.error_color), width=style.error_width),
                     )
                 )
-        for error in errors:
+        for index, error in enumerate(errors):
+            self._scaled_error_pen(series_id, index, error, style)
             self.getPlotItem().addItem(error)
         return errors
 
@@ -806,6 +985,12 @@ class Plot2DWidget(pg.PlotWidget):
             self._annotation_items.append((annotation, item))
 
         color = _color(annotation.color)
+
+        def line_pen(item) -> None:
+            self._scaled_pen(
+                ("annotation", annotation.id), item.setPen, color, annotation.line_width
+            )
+
         problem = self._annotation_domain_problem(graph, annotation)
         if problem is not None:
             label = annotation.text or annotation.kind.value
@@ -820,37 +1005,31 @@ class Plot2DWidget(pg.PlotWidget):
             item.setPos(x, y)
             add_overlay(item)
         elif annotation.kind is AnnotationKind.HLINE:
-            add_overlay(
-                pg.InfiniteLine(
-                    pos=y,
-                    angle=0,
-                    pen=pg.mkPen(color, width=annotation.line_width),
-                    movable=False,
-                )
-            )
+            rule = pg.InfiniteLine(pos=y, angle=0, movable=False)
+            line_pen(rule)
+            add_overlay(rule)
         elif annotation.kind is AnnotationKind.VLINE:
-            add_overlay(
-                pg.InfiniteLine(
-                    pos=x,
-                    angle=90,
-                    pen=pg.mkPen(color, width=annotation.line_width),
-                    movable=False,
-                )
-            )
+            rule = pg.InfiniteLine(pos=x, angle=90, movable=False)
+            line_pen(rule)
+            add_overlay(rule)
         elif annotation.kind is AnnotationKind.ARROW:
             if annotation.end is None:  # pragma: no cover - blocked by the model
                 raise ValueError("arrow annotation has no end point")
             end_x, end_y = self._plot_position(graph, annotation.end)
-            add_overlay(
-                pg.PlotCurveItem(
-                    [x, end_x],
-                    [y, end_y],
-                    pen=pg.mkPen(color, width=annotation.line_width),
-                )
-            )
-            # The head is drawn in screen pixels; its angle is set from the
+            shaft = pg.PlotCurveItem([x, end_x], [y, end_y])
+            line_pen(shaft)
+            add_overlay(shaft)
+            # The head is drawn in device pixels: its size follows the zoom
+            # and export scale (_device_size), and its angle is set from the
             # shaft's on-screen direction by _update_arrow_heads.
             arrow = pg.ArrowItem(pos=(end_x, end_y), angle=0, brush=color, pen=color)
+            self._device_size(
+                ("annotation", annotation.id, "head"),
+                lambda pixels, arrow=arrow: arrow.setStyle(
+                    headLen=pixels, pen=pg.mkPen(color, width=pixels / ARROW_HEAD_LENGTH_PT)
+                ),
+                ARROW_HEAD_LENGTH_PT,
+            )
             add_overlay(arrow)
             self._arrow_heads.append((arrow, (x, y), (end_x, end_y)))
             self._update_arrow_heads()
@@ -861,7 +1040,7 @@ class Plot2DWidget(pg.PlotWidget):
             rectangle = QGraphicsRectItem(
                 QRectF(min(x, end_x), min(y, end_y), abs(end_x - x), abs(end_y - y))
             )
-            rectangle.setPen(pg.mkPen(color, width=annotation.line_width))
+            line_pen(rectangle)
             rectangle.setBrush(pg.mkBrush(color))
             rectangle.setZValue(BOX_ANNOTATION_BASE_Z + annotation.z_order)
             plot.addItem(rectangle, ignoreBounds=True)
@@ -888,11 +1067,8 @@ class Plot2DWidget(pg.PlotWidget):
             x_values, y_values = self._plot_position_arrays(graph, q_values, intensity_values)
             x_low, y_low = x_values[0], y_values[0]
             x_high, y_high = x_values[-1], y_values[-1]
-            curve = pg.PlotCurveItem(
-                x_values,
-                y_values,
-                pen=pg.mkPen(color, width=annotation.line_width),
-            )
+            curve = pg.PlotCurveItem(x_values, y_values)
+            line_pen(curve)
             label = pg.TextItem(
                 annotation.text or f"slope −{annotation.slope:g}",
                 color=color,
@@ -1197,21 +1373,6 @@ class Plot2DWidget(pg.PlotWidget):
 
         return span(x_values), span(y_values)
 
-    @contextmanager
-    def _legend_follows_export_scale(self):
-        """Temporarily make the interactive legend participate in export scaling."""
-        legend = self._legend
-        flag = QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations
-        ignores_transform = False
-        if legend is not None:
-            ignores_transform = bool(legend.flags() & flag)
-            legend.setFlag(flag, False)
-        try:
-            yield
-        finally:
-            if legend is not None:
-                legend.setFlag(flag, ignores_transform)
-
     def settle_layout(self, passes: int = 3) -> None:
         """Paint and lay the widget out until axis widths and tick labels settle.
 
@@ -1230,6 +1391,7 @@ class Plot2DWidget(pg.PlotWidget):
             self.grab()
         QApplication.sendPostedEvents()
         QApplication.processEvents()
+        self.flush_pending_zoom()
         self._update_arrow_heads()
 
     @contextmanager
@@ -1275,7 +1437,8 @@ class Plot2DWidget(pg.PlotWidget):
 
     def _export_raster(self, image_width: int, image_height: int):
         """Scale this (output-layout) scene to an exact raster size."""
-        with self._legend_follows_export_scale():
+        layout_width = self.getPlotItem().sceneBoundingRect().width() or image_width
+        with self._export_scale(image_width / layout_width):
             exporter = pyqtgraph.exporters.ImageExporter(self.getPlotItem())
             exporter.parameters()["width"] = image_width
             # ImageExporter normally derives height from the widget's aspect;
@@ -1322,10 +1485,17 @@ class Plot2DWidget(pg.PlotWidget):
                 pass
 
         if destination.suffix.lower() == ".svg":
-            size = QSize(
-                self._graph.width_px if self._graph else 1600,
-                self._graph.height_px if self._graph else 1000,
-            )
+            # PyQtGraph caches each axis in a QPicture recorded at Qt's default
+            # logical DPI; a generator at any other resolution (the output DPI)
+            # replays it scaled, with giant, misplaced tick labels.  Write the
+            # SVG at that DPI instead.  It is a vector file, so its physical
+            # size (``width_in``, written in mm) is all that matters.
+            resolution = QPicture().logicalDpiX() or OUTPUT_LAYOUT_DPI
+            if self._graph is not None:
+                width = round(self._graph.width_in * resolution)
+                size = QSize(width, round(width * self._graph.height_px / self._graph.width_px))
+            else:
+                size = QSize(1600, 1000)
             data = QByteArray()
             buffer = QBuffer(data)
             if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
@@ -1335,16 +1505,17 @@ class Plot2DWidget(pg.PlotWidget):
             generator.setOutputDevice(buffer)
             generator.setSize(size)
             generator.setViewBox(QRect(0, 0, size.width(), size.height()))
-            generator.setResolution(self._graph.dpi if self._graph else 300)
+            generator.setResolution(resolution)
             generator.setTitle(self._graph.title if self._graph else "Bernardyn graph")
             painter = QPainter(generator)
             try:
-                with self._output_widget() as output, output._legend_follows_export_scale():
-                    output.scene().render(
-                        painter,
-                        QRectF(0, 0, size.width(), size.height()),
-                        output.getPlotItem().sceneBoundingRect(),
-                    )
+                with self._output_widget() as output:
+                    source = output.getPlotItem().sceneBoundingRect()
+                    scale = size.width() / (source.width() or size.width())
+                    with output._export_scale(scale, painter):
+                        output.scene().render(
+                            painter, QRectF(0, 0, size.width(), size.height()), source
+                        )
             finally:
                 painter.end()
                 # Rendering to memory avoids an SVG-generator file handle

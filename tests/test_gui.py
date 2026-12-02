@@ -145,7 +145,11 @@ def test_2d_canvas_previews_output_aspect_with_canvas_coloured_right_standoff(qa
     geometry = page.renderer.geometry()
     assert geometry.width() / geometry.height() == pytest.approx(2.0, rel=0.01)
     assert page.canvas.width() - geometry.right() - 1 >= page.canvas.RIGHT_STANDOFF_PX
-    assert page.canvas.size_badge.text() == f"Display: {geometry.width()} × {geometry.height()} px"
+    # The badge reports the page zoom: 8 in = 576 pt shown at the canvas width,
+    # relative to an inch as this screen draws it.
+    zoom = min(geometry.width() / 576, geometry.height() / 288)
+    expected = round(100 * zoom * 72 / page.renderer.logicalDpiX())
+    assert page.canvas.size_badge.text() == f"Zoom {expected} %"
     page.close()
 
 
@@ -338,23 +342,22 @@ def test_title_font_size_and_display_canvas_action(qapp):
     inspector._flush_live_edit()
     page = window.tabs.currentWidget()
     assert isinstance(page, GraphPage)
-    assert page.renderer.getPlotItem().titleLabel.opts["size"] == "26pt"
+    # Layout units are points, so a 26 pt title is 26 layout pixels.
+    assert page.renderer.getPlotItem().titleLabel.opts["size"] == "26px"
     # QFontComboBox resolves unavailable families differently across platforms
     # (Windows CI commonly returns "Sans Serif" for the default Arial).
     assert page.renderer.getPlotItem().titleLabel.opts["family"] == (
         window.controller.workspace.graphs[0].typography.family
     )
-    requested = []
-    inspector.displayCanvasRequested.connect(lambda width, height: requested.append((width, height)))
-    window.show()
-    qapp.processEvents()
-    inspector.canvas_width.setValue(640)
-    inspector.canvas_height.setValue(480)
-    inspector.set_display_canvas.click()
-    for _ in range(5):
-        qapp.processEvents()
-    assert requested == [(640, 480)]
-    assert page.renderer.size().toTuple() == (640, 480)
+    # Typed output pixels keep the DPI and change the physical size.
+    dpi = window.controller.workspace.graphs[0].dpi
+    inspector.width_px.setValue(640)
+    inspector.height_px.setValue(480)
+    inspector.width_px.editingFinished.emit()
+    graph = window.controller.workspace.graphs[0]
+    assert (graph.width_px, graph.height_px, graph.dpi) == (640, 480, dpi)
+    assert graph.width_in == pytest.approx(640 / dpi)
+    assert graph.height_in == pytest.approx(480 / dpi)
     window.controller.workspace.dirty = False
     window.close()
 
@@ -655,15 +658,15 @@ def test_legend_uses_graph_typography_axis_colour_and_own_symbol_size(qapp):
     assert legend is not None
     sample, label = legend.items[0]
     assert label.opts["family"] == "Arial"
-    assert label.opts["size"] == "12pt"
+    assert label.opts["size"] == "12px"  # layout units are points
     assert label.opts["color"].getRgb() == (15, 80, 150, 255)
     assert sample.item.opts["legend_symbol_size"] == 16
-    ignores_transform = bool(
-        legend.flags() & legend.GraphicsItemFlag.ItemIgnoresTransformations
-    )
-    assert ignores_transform
+    # The legend follows the page zoom on screen and the export scale, so it
+    # must not ignore transformations (PyQtGraph's default).
+    flag = legend.GraphicsItemFlag.ItemIgnoresTransformations
+    assert not legend.flags() & flag
     assert not widget.capture_output_image().isNull()
-    assert bool(legend.flags() & legend.GraphicsItemFlag.ItemIgnoresTransformations)
+    assert not legend.flags() & flag
     widget.close()
 
 

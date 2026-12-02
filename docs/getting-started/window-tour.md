@@ -29,8 +29,8 @@ The main window with the Unified Fit data and fit of `Al_Mg_Si__40C_0min_0498.h5
    buttons above it (**Add data…**, **Open folder…**, **Add from workspace…**) are the other
    ways to bring data in.
 8. **Graph tabs**: one tab per graph in the workspace.
-9. **Graph**: the active graph as it will be exported. The **Display: W × H px** badge gives
-   the on-screen size.
+9. **Graph**: the active graph as it will be exported, zoomed to fit. The **Zoom** badge gives
+   the zoom.
 10. **Graph inspector** tabs: **Graph** (graph-wide settings, axes, output size), **Datasets**
     (per-curve style, legend), **Annotations**, and **3D** for 3-D graphs.
 11. **Documentation** opens this documentation in your web browser.
@@ -67,10 +67,11 @@ How each panel is used is in the {doc}`../guides/user-guide`:
 (window-tour-graph)=
 ## The graph area
 
-The small **Display: W × H px** badge at the upper-right of the graph shows
-the current on-screen canvas size. It changes when the application window is
-resized and does not affect exported images. How the on-screen graph relates to the
-exported image is explained under {ref}`user-guide-export`.
+A 2-D graph is shown as its output page, zoomed to fit the graph area. Text,
+lines and symbols keep the proportions of the exported image at any window
+size. The small **Zoom** badge at the upper-right of the graph gives the zoom;
+100 % is the output's physical size on your screen. Resizing the window
+changes only the zoom, never the exported image ({ref}`user-guide-export`).
 
 (window-tour-help)=
 ## Documentation and version

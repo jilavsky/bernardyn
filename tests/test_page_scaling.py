@@ -1,0 +1,241 @@
+"""One page, measured in points: the window looks like the exported image.
+
+The 2-D renderer lays every graph out on its output page in points.  The
+exported image scales that page to the output pixels and the on-screen plot
+zooms it to fit the window, so text, line widths and symbols take the same
+fraction of the graph in both, at any window size and any DPI.  These tests
+measure that from rendered pixels.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from bernardyn.core.controller import ApplicationController
+from bernardyn.core.models import Dataset
+
+pytest.importorskip("PySide6")
+
+
+def _graph(**changes):
+    """A flat series with large symbols, a thick x axis and a large title."""
+    controller = ApplicationController()
+    graph = controller.workspace.graphs[0]
+    q = np.linspace(0.05, 0.45, 5)
+    controller.add_dataset(
+        Dataset(q=q, intensity=np.ones_like(q), uncertainty=None, label="s"), graph_id=graph.id
+    )
+    graph = controller.workspace.graphs[0]
+    view = graph.series[0]
+    graph = replace(
+        graph,
+        title="HHHHHHHH",
+        series=(replace(view, style=replace(view.style, line_style="none", symbol_size=20.0)),),
+        x_axis=replace(graph.x_axis, log=False, thickness=3.0, grid_major=False),
+        y_axis=replace(graph.y_axis, log=False, grid_major=False),
+        typography=replace(graph.typography, title_size=24),
+        **changes,
+    )
+    return graph, controller.snapshots[graph.id]
+
+
+def _pixels(image):
+    from bernardyn.gui._qt import QImage
+
+    image = image.convertToFormat(QImage.Format.Format_RGB32)
+    width, height = image.width(), image.height()
+    data = np.frombuffer(image.constBits(), np.uint8).reshape(
+        height, image.bytesPerLine() // 4, 4
+    )
+    return data[:, :width, :3].astype(int)  # B, G, R
+
+
+def _measure(image) -> dict[str, float]:
+    """Title cap height, x-axis line width and symbol diameter / image width."""
+    pixels = _pixels(image)
+    height, width = pixels.shape[:2]
+    dark = pixels.mean(axis=2) < 128
+    rows = np.flatnonzero(dark.any(axis=1))
+    first = last = rows[0]
+    while last + 1 < height and dark[last + 1].any():
+        last += 1  # the first block of text from the top is the title
+    # The x axis is the only line across most of the image; integrate the
+    # darkness of its rows so antialiased partial rows count partially.
+    coverage = (1 - pixels.mean(axis=2) / 255).mean(axis=1)
+    line = coverage[coverage > 0.3].sum() / coverage[coverage > 0.3].max()
+    blue = (pixels[..., 0] - pixels[..., 2]) > 60
+    symbol = blue.sum(axis=0).max()
+    return {
+        "title": (last - first + 1) / width,
+        "line": line / width,
+        "symbol": symbol / width,
+    }
+
+
+def _screen_image(qapp, graph, snapshots, size):
+    from bernardyn.renderers import Plot2DWidget
+
+    widget = Plot2DWidget()
+    widget.resize(*size)
+    widget.render(graph, snapshots)
+    widget.settle_layout()
+    image = widget.grab().toImage()
+    zoom = widget.zoom
+    widget.close()
+    return image, zoom
+
+
+def test_screen_shows_the_output_proportions_at_any_window_size(qapp):
+    from bernardyn.renderers import Plot2DWidget
+
+    graph, snapshots = _graph()
+    output = Plot2DWidget(output_layout=True)
+    output.render(graph, snapshots)
+    exported = _measure(output.capture_output_image())
+    output.close()
+    page_width = round(graph.width_in * 72)
+    for size in ((700, 485), (1100, 762)):
+        image, zoom = _screen_image(qapp, graph, snapshots, size)
+        assert zoom == pytest.approx(size[0] / page_width, rel=0.01)
+        screen = _measure(image)
+        for name in ("title", "line", "symbol"):
+            assert screen[name] == pytest.approx(exported[name], rel=0.15), (name, size)
+
+
+def test_exported_line_widths_are_points_at_any_dpi(qapp):
+    """A 3 pt axis is 3/72 in wide: 12.5 px at 300 dpi, 6.25 px at 150 dpi."""
+    from bernardyn.renderers import Plot2DWidget
+
+    measured = {}
+    for dpi in (150, 300):
+        graph, snapshots = _graph(
+            dpi=dpi, width_px=round(6.5 * dpi), height_px=round(4.5 * dpi)
+        )
+        widget = Plot2DWidget(output_layout=True)
+        widget.render(graph, snapshots)
+        image = widget.capture_output_image()
+        widget.close()
+        assert image.width() == round(6.5 * dpi)
+        measured[dpi] = _measure(image)
+        assert measured[dpi]["line"] * image.width() == pytest.approx(3 * dpi / 72, rel=0.15)
+    for name in ("title", "line", "symbol"):
+        assert measured[150][name] == pytest.approx(measured[300][name], rel=0.1), name
+
+
+def test_restyling_a_zoomed_plot_keeps_sizes_in_points(qapp):
+    """A style-only edit on screen must apply the zoom to the new sizes too."""
+    graph, snapshots = _graph()
+    from bernardyn.renderers import Plot2DWidget
+
+    widget = Plot2DWidget()
+    widget.resize(936, 648)  # zoom 2 on the 468 x 324 pt page
+    widget.render(graph, snapshots)
+    widget.settle_layout()
+    assert widget.zoom == pytest.approx(2.0, rel=0.01)
+    view = graph.series[0]
+    restyled = replace(
+        graph,
+        series=(replace(view, style=replace(view.style, line_style="solid", line_width=2.5)),),
+    )
+    widget.apply_graph(restyled, snapshots)
+    item = widget._curve_items[view.id]
+    assert item.opts["pen"].widthF() == pytest.approx(5.0, rel=0.01)
+    assert item.opts["symbolSize"] == pytest.approx(40.0, rel=0.01)
+    # Export scales the same sizes to the image, then the zoom comes back.
+    widget.capture_output_image()
+    assert item.opts["pen"].widthF() == pytest.approx(5.0, rel=0.01)
+    widget.close()
+
+
+def test_svg_has_the_png_proportions_and_physical_size(qapp, tmp_path):
+    """SVG axes were replayed at output-DPI scale (giant tick labels)."""
+    import re
+
+    from bernardyn.gui._qt import QColor, QImage, QPainter, QSvgRenderer
+    from bernardyn.renderers import Plot2DWidget
+
+    graph, snapshots = _graph()
+    widget = Plot2DWidget(output_layout=True)
+    widget.render(graph, snapshots)
+    png = widget.capture_output_image()
+    path = widget.save_image(tmp_path / "graph.svg")
+    widget.close()
+    text = path.read_text()
+    width_mm = float(re.search(r'<svg[^>]*\swidth="([\d.]+)mm"', text).group(1))
+    assert width_mm == pytest.approx(graph.width_in * 25.4, rel=0.01)
+    image = QImage(png.width(), png.height(), QImage.Format.Format_ARGB32)
+    image.fill(QColor("white"))
+    painter = QPainter(image)
+    QSvgRenderer(str(path)).render(painter)
+    painter.end()
+    vector, raster = _measure(image), _measure(png)
+    # Line widths are not compared: Qt writes cosmetic pens as SVG
+    # non-scaling strokes, whose width each viewer applies in its own screen
+    # pixels (see TODO.md).
+    for name in ("title", "symbol"):
+        assert vector[name] == pytest.approx(raster[name], rel=0.15), name
+
+
+def test_output_preview_100_percent_is_the_graph_at_zoom_100(qapp):
+    """Preview zoom and the graph's Zoom badge mean the same thing.
+
+    Fit used to be the only scaled mode, and "100 %" meant actual pixels
+    (300 dpi at screen pixels: 3-4x the graph at Zoom 100 %).
+    """
+    from bernardyn.gui._qt import QColor, QImage
+    from bernardyn.gui.graph_page import OutputPreviewDialog
+
+    image = QImage(1950, 1350, QImage.Format.Format_ARGB32)
+    image.fill(QColor("white"))
+    dialog = OutputPreviewDialog(image, "test", dpi=300)
+    dpi = dialog.logicalDpiX()
+    dialog.set_mode(dialog.PHYSICAL)
+    # The graph at Zoom 100 % is width_in * logical DPI wide (see the badge).
+    assert dialog.image_label.width() == pytest.approx(6.5 * dpi, abs=1)
+    assert dialog.zoom_percent() == pytest.approx(100)
+    assert "shown at 100 %" in dialog.info.text()
+    dialog.set_mode(dialog.PIXELS)
+    assert dialog.zoom_percent() == pytest.approx(
+        100 * 300 / (dpi * dialog.devicePixelRatioF())
+    )
+    dialog.set_mode(dialog.FIT)
+    viewport = dialog.scroll.viewport().size()
+    assert dialog.image_label.width() <= viewport.width() + 1
+    assert dialog.image_label.height() <= viewport.height() + 1
+    dialog.close()
+
+
+def test_resizing_restyles_once_the_zoom_settles(qapp):
+    """Line widths follow a window resize after a short delay, not per step."""
+    import time
+
+    from bernardyn.renderers import Plot2DWidget
+    from bernardyn.renderers.plot2d import DEVICE_SCALE_DELAY_MS
+
+    graph, snapshots = _graph()
+    view = graph.series[0]
+    graph = replace(
+        graph,
+        series=(replace(view, style=replace(view.style, line_style="solid", line_width=2.0)),),
+    )
+    widget = Plot2DWidget()
+    widget.resize(468, 324)  # zoom 1
+    widget.render(graph, snapshots)
+    widget.settle_layout()
+    item = widget._curve_items[view.id]
+    assert item.opts["pen"].widthF() == pytest.approx(2.0, rel=0.01)
+    for width in (600, 750, 936):  # a drag: zoom 2 at the end
+        widget.resize(width, round(width * 324 / 468))
+        qapp.processEvents()
+    assert widget.zoom == pytest.approx(2.0, rel=0.01)
+    assert item.opts["pen"].widthF() == pytest.approx(2.0, rel=0.01)  # not yet
+    deadline = time.monotonic() + 5 * DEVICE_SCALE_DELAY_MS / 1000
+    while item.opts["pen"].widthF() < 3.9 and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert item.opts["pen"].widthF() == pytest.approx(4.0, rel=0.01)
+    assert item.opts["symbolSize"] == pytest.approx(40.0, rel=0.01)
+    widget.close()

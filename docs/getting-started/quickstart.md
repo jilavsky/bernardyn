@@ -96,8 +96,10 @@ each value, or use the arrows.
 ```
 
 Press **Preview output…** at the bottom of the **Graph** tab (or choose it in the File or Graph
-menu) to see the image exactly as it will be exported. **Output (in)** and **Output DPI** on the
-**Graph** tab set its size; fonts are true points at that size.
+menu) to see the image at its exact pixels. The graph in the window already has the same
+proportions: it shows the output page zoomed to fit. **Output (in)**, **Output (px)** and
+**Output DPI** on the **Graph** tab set its size; font sizes and line widths are true points at
+that size.
 
 Then choose **File → Export image…** (Ctrl+E), give a name ending in `.png`, and save. JPEG and
 SVG work the same way.
