@@ -259,14 +259,10 @@ Use the **Graph** tab in the right-side inspector for graph-wide settings.
 - Choose whether the background colour applies to the whole canvas or only to
   the interior plot area. The latter leaves a white frame around the axes and
   is available for 2-D graphs.
-- **Canvas (px) → Set** resizes the application so the displayed 2-D canvas
-  matches the requested pixel width and height. The display badge confirms the
-  actual on-screen size; later window resizing remains available. This only
-  changes the on-screen view: exported images do not depend on it.
-- **Match output** sizes the on-screen canvas to the output's physical size at
-  your screen's font resolution. Text, tick labels and the legend then take
-  the same share of the plot as in the exported image, on any platform and
-  display scaling, so font sizes can be judged on screen.
+- **Output (in)**, **Output (px)** and **Output DPI** set the size of the
+  exported image (see {ref}`user-guide-export`). Type inches, or type the
+  pixel width and height a journal asks for: changing pixels keeps the DPI and
+  changes the size in inches.
 - **Reset graph to defaults…** restores graph-wide settings, axes, legend,
   annotations, background, and output settings while keeping the loaded curves
   and their styles. The action can be undone.
@@ -356,22 +352,28 @@ the system clipboard for pasting into other applications. **File → Print
 graph…** opens the system print dialog and prints the same graph image while
 preserving its aspect ratio.
 
-**Output (in)** and **Output DPI** control the size and resolution of exported
-PNG/JPEG/SVG files, the clipboard image, printing and the stored package
-preview. Output is laid out at its physical size, so **font sizes are true
-typographic points**: a 12 pt label is 1/6 inch tall in a 6.5 inch wide figure
-(50 px at 300 dpi). Line widths and symbol sizes are in points too. The result
-is the same on macOS, Windows and Linux and does not depend on the window size,
-the screen resolution or the system's display scaling. A mouse zoom shown on
+**Output (in)**, **Output (px)** and **Output DPI** control the size and
+resolution of exported PNG/JPEG/SVG files, the clipboard image, printing and
+the stored package preview. Pixels are always inches × DPI. Editing inches or
+DPI recalculates the pixels; editing pixels keeps the DPI and recalculates
+the inches.
+
+Each graph is a page of the output size, and **every size on it is in
+typographic points** (1/72 inch): font sizes, line widths, symbol sizes and
+arrow heads. A 12 pt label is 1/6 inch tall in a 6.5 inch wide figure, which
+is 50 px at 300 dpi or 25 px at 150 dpi. Changing the DPI changes only the
+sharpness of the image, never how it looks. Changing the size in inches (or in
+pixels at a fixed DPI) changes the page: text and lines keep their size in
+points, so they take a smaller share of a larger figure.
+
+**The 2-D graph in the window always looks like the exported image.** It shows
+the same page, zoomed to fit the space available. Text, lines and symbols keep
+the proportions of the output at any window size, on macOS, Windows and Linux,
+and at any display scaling. The **Zoom** badge on the graph gives the zoom,
+where 100 % is the output's physical size on your screen
+({ref}`window-tour-graph`). With a small window, or a large output page, the
+text on screen is small, just as it will be in print. A mouse zoom shown on
 screen is kept in the output; the File browser preview never is.
-
-The interactive 2-D graph is fitted to the available window at the output
-aspect ratio and uses the platform's normal font size, so text on screen can
-look relatively larger or smaller than in the output. Use **Preview output…**
-to see the exact result.
-
-The **Display: W × H px** badge on the graph gives the on-screen canvas size
-({ref}`window-tour-graph`).
 
 Use **Preview output…** beside the output controls (or in the File/Graph menu)
 to open a separate, exact-pixel raster preview. It is generated only on demand;

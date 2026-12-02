@@ -52,9 +52,6 @@ class InspectorWidget(QScrollArea):
     resetRequested = Signal()
     outputPreviewRequested = Signal()
     autoscaleRequested = Signal()
-    displayCanvasRequested = Signal(int, int)
-    #: Size the on-screen canvas so text takes the same share of it as in the output.
-    matchOutputCanvasRequested = Signal()
 
     def __init__(self, transforms: TransformRegistry, parent=None) -> None:
         super().__init__(parent)
@@ -183,26 +180,20 @@ class InspectorWidget(QScrollArea):
             control.editingFinished.connect(
                 lambda: self._finish_live_edit(self._edit_typography)
             )
-        self.canvas_width = QSpinBox(group)
-        self.canvas_height = QSpinBox(group)
-        for control, value in ((self.canvas_width, 1950), (self.canvas_height, 1350)):
+        # Output size in pixels.  Editing it keeps the DPI and changes the
+        # physical size, so typed journal pixel sizes are exact; text and line
+        # sizes stay in points and scale with the new page.
+        self.width_px = QSpinBox(group)
+        self.height_px = QSpinBox(group)
+        for control, value in ((self.width_px, 1950), (self.height_px, 1350)):
             control.setRange(100, 16384)
             control.setValue(value)
+            control.setToolTip(
+                "Exported image size in pixels. Changing it keeps the DPI and changes the "
+                "size in inches; font, line and symbol sizes stay in points, so they scale "
+                "with the page"
+            )
             control.editingFinished.connect(self._edit_dimensions)
-        self.set_display_canvas = QPushButton("Set", group)
-        self.set_display_canvas.setToolTip(
-            "Resize the application so the on-screen 2-D canvas has these pixels. Exported, "
-            "copied and previewed images do not depend on the window: they are laid out at the "
-            "physical output size, with font sizes in points"
-        )
-        self.set_display_canvas.clicked.connect(self._set_display_canvas_size)
-        self.match_output_canvas = QPushButton("Match output", group)
-        self.match_output_canvas.setToolTip(
-            "Resize the on-screen 2-D canvas to the output's physical size at this screen's "
-            "font resolution, so text, ticks and legend take the same share of the plot as "
-            "in the exported image"
-        )
-        self.match_output_canvas.clicked.connect(self.matchOutputCanvasRequested)
         self.width_in = self._double(0.1, 200, 6.5)
         self.height_in = self._double(0.1, 200, 4.5)
         self.dpi = QSpinBox(group)
@@ -254,18 +245,8 @@ class InspectorWidget(QScrollArea):
         form.addRow("Font family:", self.font_family)
         form.addRow("Font sizes:", self._paired_row("Title", self.title_font_size, "Axis", self.font_size, group))
         form.addRow("", self._paired_row("Ticks", self.tick_font_size, "", None, group))
-        canvas_row = QWidget(group)
-        canvas_layout = QHBoxLayout(canvas_row)
-        canvas_layout.setContentsMargins(0, 0, 0, 0)
-        canvas_layout.setSpacing(5)
-        canvas_layout.addWidget(QLabel("Width:", canvas_row))
-        canvas_layout.addWidget(self.canvas_width, 1)
-        canvas_layout.addWidget(QLabel("Height:", canvas_row))
-        canvas_layout.addWidget(self.canvas_height, 1)
-        canvas_layout.addWidget(self.set_display_canvas)
-        canvas_layout.addWidget(self.match_output_canvas)
-        form.addRow("Canvas (px):", canvas_row)
         form.addRow("Output (in):", self._paired_row("Width", self.width_in, "Height", self.height_in, group))
+        form.addRow("Output (px):", self._paired_row("Width", self.width_px, "Height", self.height_px, group))
         form.addRow("Output DPI:", self.dpi)
         form.addRow("Background:", background_row)
         form.addRow("", output_actions)
@@ -643,8 +624,8 @@ class InspectorWidget(QScrollArea):
         self.font_size.setValue(graph.typography.axis_label_size)
         self.tick_font_size.setValue(graph.typography.tick_size)
         self.legend_font_size.setValue(graph.typography.legend_size)
-        self.canvas_width.setValue(graph.width_px)
-        self.canvas_height.setValue(graph.height_px)
+        self.width_px.setValue(graph.width_px)
+        self.height_px.setValue(graph.height_px)
         self.width_in.setValue(graph.width_in)
         self.height_in.setValue(graph.height_in)
         self.dpi.setValue(graph.dpi)
@@ -655,15 +636,6 @@ class InspectorWidget(QScrollArea):
         self.background_scope.setEnabled(not graph.renderer_id.startswith("opengl"))
         self.background_scope.setToolTip(
             "Plot-area backgrounds are available for 2-D graphs; 3-D graphs use one canvas."
-        )
-        self.set_display_canvas.setEnabled(graph.renderer_id == "plot2d")
-        self.match_output_canvas.setEnabled(graph.renderer_id == "plot2d")
-        self.set_display_canvas.setToolTip(
-            "Resize the application so the on-screen 2-D canvas has these pixels. Exported, "
-            "copied and previewed images do not depend on the window: they are laid out at the "
-            "physical output size, with font sizes in points"
-            if graph.renderer_id == "plot2d"
-            else "Exact displayed-pixel sizing is available for 2-D graphs only"
         )
         config = graph.renderer_config
         self.opengl_group.setVisible(graph.renderer_id.startswith("opengl"))
@@ -933,8 +905,8 @@ class InspectorWidget(QScrollArea):
             width_px = round(width_in * dpi)
             height_px = round(height_in * dpi)
         else:
-            width_px = self.canvas_width.value()
-            height_px = self.canvas_height.value()
+            width_px = self.width_px.value()
+            height_px = self.height_px.value()
             dpi = self.dpi.value()
             width_in = width_px / dpi
             height_in = height_px / dpi
@@ -947,14 +919,7 @@ class InspectorWidget(QScrollArea):
             dpi=dpi,
         )
         self._graph = graph
-        self.graphChanged.emit(graph, False, "Change canvas dimensions")
-
-    def _set_display_canvas_size(self) -> None:
-        """Apply the requested output dimensions to the interactive 2-D canvas."""
-        if self._syncing or self._graph is None:
-            return
-        self._edit_dimensions()
-        self.displayCanvasRequested.emit(self.canvas_width.value(), self.canvas_height.value())
+        self.graphChanged.emit(graph, False, "Change output size")
 
     def _choose_background(self) -> None:
         if self._graph is None:

@@ -39,10 +39,16 @@ from bernardyn.renderers import (
     builtin_renderers,
     opengl_available,
 )
+from bernardyn.renderers.plot2d import OUTPUT_LAYOUT_DPI
 
 
 class GraphCanvas(QWidget):
-    """Canvas-coloured frame that previews a graph's output aspect ratio."""
+    """Canvas-coloured frame that shows a graph's output page, zoomed to fit.
+
+    The 2-D renderer lays the graph out on its output page in points and
+    zooms it uniformly to the space available, so the window always shows
+    the output's proportions.  The badge reports that zoom.
+    """
 
     RIGHT_STANDOFF_PX = 12
 
@@ -50,6 +56,8 @@ class GraphCanvas(QWidget):
         super().__init__(parent)
         self._renderer = None
         self._aspect_ratio: float | None = None
+        # Page size in points for a 2-D renderer (zoom badge), else None.
+        self._page_points: tuple[int, int] | None = None
         self.setAutoFillBackground(True)
         self.size_badge = QLabel(self)
         self.size_badge.setStyleSheet(
@@ -58,9 +66,10 @@ class GraphCanvas(QWidget):
             "padding: 2px 5px; }"
         )
         self.size_badge.setToolTip(
-            "Current on-screen graph canvas size. It changes with the window but does not "
-            "affect exported images, which are laid out at the output size in inches with "
-            "font sizes in points. Use Preview output to see the exact result."
+            "Zoom of the output page on screen. The graph is drawn exactly as it will be "
+            "exported: text, lines and symbols keep their proportions at any window size. "
+            "100 % is the output's physical size on this screen. The window size never "
+            "changes exported images."
         )
         self.size_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.size_badge.hide()
@@ -84,6 +93,7 @@ class GraphCanvas(QWidget):
         palette.setColor(QPalette.ColorRole.Window, QColor(*color))
         self.setPalette(palette)
         self._aspect_ratio = graph.width_px / graph.height_px if constrain_aspect else None
+        self._page_points = Plot2DWidget.output_layout_size(graph) if constrain_aspect else None
         self._layout_renderer()
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -105,7 +115,12 @@ class GraphCanvas(QWidget):
         x = available.x() + (available.width() - width) // 2
         y = available.y() + (available.height() - height) // 2
         self._renderer.setGeometry(QRect(x, y, width, height))
-        self.size_badge.setText(f"Display: {width} × {height} px")
+        if self._page_points is not None and isinstance(self._renderer, Plot2DWidget):
+            zoom = min(width / self._page_points[0], height / self._page_points[1])
+            dpi = self._renderer.logicalDpiX() or 96
+            self.size_badge.setText(f"Zoom {round(100 * zoom * OUTPUT_LAYOUT_DPI / dpi)} %")
+        else:
+            self.size_badge.setText(f"Display: {width} × {height} px")
         self.size_badge.adjustSize()
         self.size_badge.move(x + width - self.size_badge.width() - 6, y + 6)
         self.size_badge.raise_()
@@ -249,57 +264,6 @@ class GraphPage(QWidget):
             self.renderer.statusMessage.connect(self.statusMessage.emit)
         self.canvas.set_graph_appearance(
             graph, constrain_aspect=isinstance(self.renderer, Plot2DWidget)
-        )
-
-    def set_display_canvas_size(self, width: int, height: int) -> None:
-        """Resize the window so the current 2-D renderer has exact pixels."""
-        if not isinstance(self.renderer, Plot2DWidget):
-            return
-        target_width = width + self.canvas.RIGHT_STANDOFF_PX
-        current = self.renderer.size()
-        window = self.window()
-        window.resize(
-            max(window.minimumWidth(), window.width() + target_width - current.width()),
-            max(window.minimumHeight(), window.height() + height - current.height()),
-        )
-        # Layout changes from dock widgets are delivered asynchronously. One
-        # follow-up correction makes the renderer match the requested pixels,
-        # without permanently locking the user out of later window resizing.
-        QTimer.singleShot(0, lambda: self._correct_display_canvas_size(width, height))
-
-    def output_matching_canvas_size(self) -> tuple[int, int] | None:
-        """On-screen size at which screen text has the output's proportions.
-
-        Output is laid out ``width_in`` inches wide with fonts in points.  On
-        screen, Qt turns points into pixels at the screen's *logical* DPI (72
-        on macOS, 96 on Windows at any scaling, the X/Wayland setting on
-        Linux), so a canvas ``width_in * logical DPI`` pixels wide shows every
-        font at the same fraction of the plot as the exported image, without
-        assuming any particular DPI.
-        """
-        if not isinstance(self.renderer, Plot2DWidget):
-            return None
-        dpi = self.renderer.logicalDpiX() or 96
-        width = max(100, round(self._graph.width_in * dpi))
-        height = max(100, round(width * self._graph.height_px / self._graph.width_px))
-        return width, height
-
-    def match_output_canvas(self) -> tuple[int, int] | None:
-        size = self.output_matching_canvas_size()
-        if size is not None:
-            self.set_display_canvas_size(*size)
-        return size
-
-    def _correct_display_canvas_size(self, width: int, height: int) -> None:
-        if not isinstance(self.renderer, Plot2DWidget):
-            return
-        current = self.renderer.size()
-        if current.width() == width and current.height() == height:
-            return
-        window = self.window()
-        window.resize(
-            max(window.minimumWidth(), window.width() + width - current.width()),
-            max(window.minimumHeight(), window.height() + height - current.height()),
         )
 
     def render(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:

@@ -65,14 +65,16 @@ from PySide6.QtGui import (
     QMatrix4x4,
     QPainter,
     QPalette,
+    QPicture,
     QPixmap,
     QShortcut,
+    QTransform,
     QUndoCommand,
     QUndoStack,
     QValidator,
 )
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
-from PySide6.QtSvg import QSvgGenerator
+from PySide6.QtSvg import QSvgGenerator, QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -168,8 +170,10 @@ __all__ = [
     "QMatrix4x4",
     "QPainter",
     "QPalette",
+    "QPicture",
     "QPixmap",
     "QShortcut",
+    "QTransform",
     "QUndoCommand",
     "QUndoStack",
     "QValidator",
@@ -177,6 +181,7 @@ __all__ = [
     "QPrintDialog",
     "QPrinter",
     "QSvgGenerator",
+    "QSvgRenderer",
     # QtWidgets
     "QAbstractItemView",
     "QApplication",

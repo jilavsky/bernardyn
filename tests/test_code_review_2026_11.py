@@ -715,17 +715,3 @@ def test_d4_undoing_a_removal_restores_archived_snapshots(qapp, tmp_path, monkey
     assert controller.snapshots[graph_id] == {}
     window.controller.workspace.dirty = False
     window.close()
-
-
-def test_d2_match_output_canvas_uses_the_screen_logical_dpi(qapp):
-    from bernardyn.gui.graph_page import GraphPage
-
-    controller = _controller_with_data()
-    graph = controller.workspace.graphs[0]
-    page = GraphPage(graph)
-    page.render(graph, controller.snapshots[graph.id])
-    dpi = page.renderer.logicalDpiX()
-    width, height = page.output_matching_canvas_size()
-    assert width == round(graph.width_in * dpi)
-    assert height == round(width * graph.height_px / graph.width_px)
-    page.close()

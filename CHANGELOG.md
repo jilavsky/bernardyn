@@ -6,6 +6,38 @@ behavior changes.
 
 ## Unreleased
 
+Output change: exported line widths are now true points (see Fixed). Images
+exported from existing graphs have heavier lines than before.
+
+### Changed
+
+- **The graph in the window looks like the exported image.** The 2-D graph is
+  drawn as its output page, zoomed to fit the window, so text, line widths,
+  symbols and the legend have the output's proportions at any window size, on
+  every platform and display scaling. Before, on-screen text used the
+  platform's own point size: at the same pixel size, screen text was about
+  4× (macOS) or 3× (Windows) smaller than in a 300 dpi export. The
+  **Display: W × H px** badge is now a **Zoom** badge (100 % = the output's
+  physical size on this screen). **Canvas (px) → Set** and **Match output** are
+  gone; they are no longer needed.
+- **Output (px)** replaces **Canvas (px)** on the Graph tab. It is the
+  exported image size. Typing pixels keeps the DPI and changes the size in
+  inches, so pixel sizes required by a journal can be entered directly.
+
+### Fixed
+
+- **Line widths in exported images no longer depend on the DPI.** Curve, error
+  bar, axis, grid, legend frame and annotation widths were applied in output
+  pixels, so a 1.5 width curve was 0.36 pt at 300 dpi and 0.72 pt at 150 dpi,
+  much thinner than on screen. They are now points, as documented: 1.5 pt at
+  any DPI, the same as in the window. Arrow-annotation heads are 12 pt long at
+  any DPI. Saved graphs are not converted. If a figure looks too heavy, reduce
+  its line widths.
+- **SVG export draws the axes correctly at any DPI.** Axis lines, ticks and
+  tick labels were replayed at DPI/72 times their size (huge, misplaced tick
+  labels at 300 dpi). Symbols in SVG files now have their size in points too.
+  The SVG is written at its physical size in inches.
+
 ### Added
 
 - **Bernardyn has its own icon in the Dock, taskbar and window title bars.** It replaces the generic Python icon (and the St. Bernard photo used for the launcher, which was a watermarked stock image and could not be distributed). The icon (overlaid curves on axes) is part of one family with pyIrena, Matilda, Anisa, Bernardyn and AIDA: the same tile shape and line weight, a colour per tool. Files: `bernardyn/gui/icon.py`, `bernardyn/gui/resources/app_icon.png`; the source SVG, `.icns` and `.ico` are in `icons/`.

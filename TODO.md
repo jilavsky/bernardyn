@@ -16,8 +16,10 @@ by hand before merging and closing #1:
 - [ ] **Exported images on Windows** (including fractional display scaling)
       and macOS: PNG, SVG, clipboard and print look right; text size is
       physical (12 pt = 1/6 inch), identical for any window size.
-- [ ] **Match output** (Graph tab, beside Canvas → Set) gives the on-screen
-      canvas the output's text proportions on each platform.
+- [ ] **Screen = output** (branch `fix/wysiwyg-scaling`): the 2-D graph in
+      the window has the Preview output proportions (text, lines, symbols,
+      legend) at several window sizes, on macOS and on Windows with fractional
+      display scaling; window resizing stays smooth with large data.
 - [ ] **Older-version snapshots**: open a package saved before 1.2 with a
       Dimensionless Kratky graph (or Guinier with multiplier ≠ 1). The note
       shows; Add/Replace/multiplier edits are refused with a clear message;
@@ -54,6 +56,12 @@ by hand before merging and closing #1:
   `{"ok": false, "error", "hint"}` (unknown graph id in `export_plot` is a
   `KeyError`); API diagnostics print raw units such as
   `[[cm2/cm3]·(1/angstrom)⁴]` instead of `axis_label` text.
+- **SVG line widths are viewer pixels.** Qt writes PyQtGraph's cosmetic pens
+  as SVG `vector-effect="non-scaling-stroke"`, so line widths in an SVG are
+  drawn in each viewer's screen pixels, not points (the same before and after
+  `fix/wysiwyg-scaling`). Fix by baking item transforms into path coordinates
+  and removing the effect (PyQtGraph's `SVGExporter` with *scaling stroke*
+  does this), then compare with the PNG in `tests/test_page_scaling.py`.
 - **`AxisSpec.grid_minor`** (Q02) is saved but never read; minor grid lines
   are always drawn. Wire it (with N05) or drop it from the docs.
 
