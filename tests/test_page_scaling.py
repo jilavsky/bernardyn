@@ -53,25 +53,57 @@ def _pixels(image):
     return data[:, :width, :3].astype(int)  # B, G, R
 
 
+def _longest_run(mask: np.ndarray) -> tuple[int, int]:
+    """Length and start of the longest run of True in a 1-D mask."""
+    padded = np.concatenate(([False], mask, [False])).astype(np.int8)
+    edges = np.flatnonzero(np.diff(padded))
+    starts, ends = edges[::2], edges[1::2]
+    if not len(starts):
+        return 0, -1
+    best = int(np.argmax(ends - starts))
+    return int(ends[best] - starts[best]), int(starts[best])
+
+
 def _measure(image) -> dict[str, float]:
-    """Title cap height, x-axis line width and symbol diameter / image width."""
+    """Title cap height, x-axis line width and symbol diameter / image width.
+
+    Each measurement looks only where its feature is, so fonts that differ
+    between platforms cannot leak into another feature's measurement:
+
+    - title: the first block of dark rows from the top;
+    - line: the x axis, the only line across most of the image, searched in
+      the lower half (below the title); antialiased partial rows count
+      partially;
+    - symbol: the longest vertical run of series blue in any column, in the
+      band where the flat series sits (the legend sample is above it).
+
+    ``details`` explains the numbers in an assertion message.
+    """
     pixels = _pixels(image)
     height, width = pixels.shape[:2]
     dark = pixels.mean(axis=2) < 128
     rows = np.flatnonzero(dark.any(axis=1))
     first = last = rows[0]
     while last + 1 < height and dark[last + 1].any():
-        last += 1  # the first block of text from the top is the title
-    # The x axis is the only line across most of the image; integrate the
-    # darkness of its rows so antialiased partial rows count partially.
+        last += 1
     coverage = (1 - pixels.mean(axis=2) / 255).mean(axis=1)
-    line = coverage[coverage > 0.3].sum() / coverage[coverage > 0.3].max()
+    lower = coverage[height // 2 :]
+    line_rows = np.flatnonzero(lower > 0.3)
+    line = lower[line_rows].sum() / lower[line_rows].max() if len(line_rows) else 0.0
     blue = (pixels[..., 0] - pixels[..., 2]) > 60
-    symbol = blue.sum(axis=0).max()
+    band = slice(round(0.35 * height), round(0.85 * height))
+    runs = [(*_longest_run(blue[band, column]), column) for column in range(width)]
+    symbol, symbol_start, symbol_column = max(runs)
     return {
         "title": (last - first + 1) / width,
         "line": line / width,
         "symbol": symbol / width,
+        "details": (
+            f"{width}x{height}px: title rows {first}-{last}; line rows "
+            f"{(line_rows + height // 2).tolist()} coverage "
+            f"{np.round(lower[line_rows], 2).tolist()}; symbol run {symbol}px at column "
+            f"{symbol_column}, rows from {band.start + symbol_start}"
+        ),
     }
 
 
@@ -102,7 +134,9 @@ def test_screen_shows_the_output_proportions_at_any_window_size(qapp):
         assert zoom == pytest.approx(size[0] / page_width, rel=0.01)
         screen = _measure(image)
         for name in ("title", "line", "symbol"):
-            assert screen[name] == pytest.approx(exported[name], rel=0.15), (name, size)
+            assert screen[name] == pytest.approx(exported[name], rel=0.15), (
+                name, size, screen["details"], exported["details"]
+            )
 
 
 def test_exported_line_widths_are_points_at_any_dpi(qapp):
@@ -120,9 +154,13 @@ def test_exported_line_widths_are_points_at_any_dpi(qapp):
         widget.close()
         assert image.width() == round(6.5 * dpi)
         measured[dpi] = _measure(image)
-        assert measured[dpi]["line"] * image.width() == pytest.approx(3 * dpi / 72, rel=0.15)
+        assert measured[dpi]["line"] * image.width() == pytest.approx(
+            3 * dpi / 72, rel=0.15
+        ), measured[dpi]["details"]
     for name in ("title", "line", "symbol"):
-        assert measured[150][name] == pytest.approx(measured[300][name], rel=0.1), name
+        assert measured[150][name] == pytest.approx(measured[300][name], rel=0.1), (
+            name, measured[150]["details"], measured[300]["details"]
+        )
 
 
 def test_restyling_a_zoomed_plot_keeps_sizes_in_points(qapp):
@@ -163,7 +201,7 @@ def test_svg_has_the_png_proportions_and_physical_size(qapp, tmp_path):
     png = widget.capture_output_image()
     path = widget.save_image(tmp_path / "graph.svg")
     widget.close()
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     width_mm = float(re.search(r'<svg[^>]*\swidth="([\d.]+)mm"', text).group(1))
     assert width_mm == pytest.approx(graph.width_in * 25.4, rel=0.01)
     image = QImage(png.width(), png.height(), QImage.Format.Format_ARGB32)
@@ -176,7 +214,9 @@ def test_svg_has_the_png_proportions_and_physical_size(qapp, tmp_path):
     # non-scaling strokes, whose width each viewer applies in its own screen
     # pixels (see TODO.md).
     for name in ("title", "symbol"):
-        assert vector[name] == pytest.approx(raster[name], rel=0.15), name
+        assert vector[name] == pytest.approx(raster[name], rel=0.15), (
+            name, vector["details"], raster["details"]
+        )
 
 
 def test_output_preview_100_percent_is_the_graph_at_zoom_100(qapp):
