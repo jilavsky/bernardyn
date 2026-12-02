@@ -69,6 +69,12 @@ OUTPUT_LAYOUT_DPI = 72
 OUTPUT_RENDERER_VERSION = "1.2"
 # Length of an arrow annotation's head, in points.
 ARROW_HEAD_LENGTH_PT = 12.0
+# After the on-screen zoom changes (window resize), line widths and symbol
+# sizes are re-applied once the zoom has been still this long, not at every
+# resize step: restyling every curve, symbol set and error bar is costly with
+# large data on modest graphics hardware.  Lines are briefly off by the zoom
+# change while a resize is in progress.
+DEVICE_SCALE_DELAY_MS = 100
 
 LINE_STYLES = {
     "none": Qt.PenStyle.NoPen,
@@ -231,6 +237,10 @@ class Plot2DWidget(pg.PlotWidget):
         self._device_scale = 1.0
         # Page size in points shown by the on-screen plot; None until rendered.
         self._page_size: tuple[int, int] | None = None
+        self._device_scale_timer = QTimer(self)
+        self._device_scale_timer.setSingleShot(True)
+        self._device_scale_timer.setInterval(DEVICE_SCALE_DELAY_MS)
+        self._device_scale_timer.timeout.connect(self._apply_pending_device_scale)
         # Arrow heads are drawn in screen pixels, so their angle depends on
         # the view's aspect; recomputed whenever the view transform changes.
         self._arrow_heads: list[tuple[pg.ArrowItem, tuple[float, float], tuple[float, float]]] = []
@@ -349,10 +359,26 @@ class Plot2DWidget(pg.PlotWidget):
         self.sigDeviceTransformChanged.emit(self)
 
     def _set_device_scale(self, scale: float) -> None:
+        """Record a new zoom; restyle once it settles (DEVICE_SCALE_DELAY_MS).
+
+        Items registered meanwhile (a render) use the new zoom at once.
+        """
         if abs(scale - self._device_scale) <= 1e-9 * scale:
             return
         self._device_scale = scale
-        self._apply_device_scale(scale)
+        self._device_scale_timer.start()
+
+    def _apply_pending_device_scale(self) -> None:
+        self._device_scale_timer.stop()
+        try:
+            self._apply_device_scale(self._device_scale)
+        except RuntimeError:  # pragma: no cover - widget closed before the timer fired
+            pass
+
+    def flush_pending_zoom(self) -> None:
+        """Apply a zoom change now instead of after DEVICE_SCALE_DELAY_MS."""
+        if self._device_scale_timer.isActive():
+            self._apply_pending_device_scale()
 
     # -- sizes drawn in device pixels --------------------------------------
 
@@ -1365,6 +1391,7 @@ class Plot2DWidget(pg.PlotWidget):
             self.grab()
         QApplication.sendPostedEvents()
         QApplication.processEvents()
+        self.flush_pending_zoom()
         self._update_arrow_heads()
 
     @contextmanager

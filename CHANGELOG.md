@@ -19,7 +19,9 @@ exported from existing graphs have heavier lines than before.
   4× (macOS) or 3× (Windows) smaller than in a 300 dpi export. The
   **Display: W × H px** badge is now a **Zoom** badge (100 % = the output's
   physical size on this screen). **Canvas (px) → Set** and **Match output** are
-  gone; they are no longer needed.
+  gone; they are no longer needed. While the window is being resized, line
+  widths and symbol sizes catch up 0.1 s after resizing stops, which keeps
+  resizing smooth with large data.
 - **Output preview zoom matches the graph's Zoom badge.** The preview has
   **Fit**, **100 %** and **Actual pixels**, and its header gives the zoom
   shown. 100 % is the output's physical size, the same size as the graph at

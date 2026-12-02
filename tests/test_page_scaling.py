@@ -206,3 +206,36 @@ def test_output_preview_100_percent_is_the_graph_at_zoom_100(qapp):
     assert dialog.image_label.width() <= viewport.width() + 1
     assert dialog.image_label.height() <= viewport.height() + 1
     dialog.close()
+
+
+def test_resizing_restyles_once_the_zoom_settles(qapp):
+    """Line widths follow a window resize after a short delay, not per step."""
+    import time
+
+    from bernardyn.renderers import Plot2DWidget
+    from bernardyn.renderers.plot2d import DEVICE_SCALE_DELAY_MS
+
+    graph, snapshots = _graph()
+    view = graph.series[0]
+    graph = replace(
+        graph,
+        series=(replace(view, style=replace(view.style, line_style="solid", line_width=2.0)),),
+    )
+    widget = Plot2DWidget()
+    widget.resize(468, 324)  # zoom 1
+    widget.render(graph, snapshots)
+    widget.settle_layout()
+    item = widget._curve_items[view.id]
+    assert item.opts["pen"].widthF() == pytest.approx(2.0, rel=0.01)
+    for width in (600, 750, 936):  # a drag: zoom 2 at the end
+        widget.resize(width, round(width * 324 / 468))
+        qapp.processEvents()
+    assert widget.zoom == pytest.approx(2.0, rel=0.01)
+    assert item.opts["pen"].widthF() == pytest.approx(2.0, rel=0.01)  # not yet
+    deadline = time.monotonic() + 5 * DEVICE_SCALE_DELAY_MS / 1000
+    while item.opts["pen"].widthF() < 3.9 and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert item.opts["pen"].widthF() == pytest.approx(4.0, rel=0.01)
+    assert item.opts["symbolSize"] == pytest.approx(40.0, rel=0.01)
+    widget.close()
