@@ -20,6 +20,11 @@ exported from existing graphs have heavier lines than before.
   **Display: W × H px** badge is now a **Zoom** badge (100 % = the output's
   physical size on this screen). **Canvas (px) → Set** and **Match output** are
   gone; they are no longer needed.
+- **Output preview zoom matches the graph's Zoom badge.** The preview has
+  **Fit**, **100 %** and **Actual pixels**, and its header gives the zoom
+  shown. 100 % is the output's physical size, the same size as the graph at
+  Zoom 100 %. Before, the preview opened fitted to its window and its
+  "100 %" meant actual pixels, so neither matched the graph's size.
 - **Output (px)** replaces **Canvas (px)** on the Graph tab. It is the
   exported image size. Typing pixels keeps the DPI and changes the size in
   inches, so pixel sizes required by a journal can be entered directly.

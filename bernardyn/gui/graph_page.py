@@ -128,23 +128,51 @@ class GraphCanvas(QWidget):
 
 
 class OutputPreviewDialog(QDialog):
-    """A disposable, exact-pixel raster output preview."""
+    """A disposable preview of the exact output raster.
 
-    def __init__(self, image: QImage, title: str, parent=None) -> None:
+    Its zoom means the same as the graph's Zoom badge: 100 % shows the
+    output's physical size on this screen (``width_in`` inches as the OS
+    draws an inch), so a graph at Zoom 100 % and this preview at 100 % are
+    the same size.  **Fit** scales to the window; **Actual pixels** shows one
+    image pixel per screen pixel, for checking pixel detail.
+    """
+
+    FIT, PHYSICAL, PIXELS = "fit", "physical", "pixels"
+
+    def __init__(self, image: QImage, title: str, parent=None, *, dpi: int = 300) -> None:
         super().__init__(parent)
         self._image = image
-        self._fit = True
+        self._dpi = dpi
+        self._mode = self.FIT
         self.setWindowTitle(f"Output preview — {title}")
         self.image_label = QLabel(self)
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.scroll = QScrollArea(self)
         self.scroll.setWidget(self.image_label)
         self.scroll.setWidgetResizable(False)
-        self.info = QLabel(f"Exact output: {image.width()} × {image.height()} px (shown fitted)", self)
-        fit = QPushButton("Fit", self)
-        fit.setCheckable(True)
-        fit.setChecked(True)
-        fit.toggled.connect(self._set_fit)
+        self.info = QLabel(self)
+        modes = QWidget(self)
+        modes_layout = QHBoxLayout(modes)
+        modes_layout.setContentsMargins(0, 0, 0, 0)
+        self.mode_buttons: dict[str, QPushButton] = {}
+        for mode, text, tip in (
+            (self.FIT, "Fit", "Scale the image to this window"),
+            (
+                self.PHYSICAL,
+                "100 %",
+                "The output's physical size on this screen: the same size as the graph "
+                "at Zoom 100 %",
+            ),
+            (self.PIXELS, "Actual pixels", "One image pixel per screen pixel"),
+        ):
+            button = QPushButton(text, modes)
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setToolTip(tip)
+            button.setChecked(mode == self._mode)
+            button.toggled.connect(lambda checked, mode=mode: checked and self.set_mode(mode))
+            modes_layout.addWidget(button)
+            self.mode_buttons[mode] = button
         copy = QPushButton("Copy image", self)
         copy.clicked.connect(lambda: QApplication.clipboard().setImage(self._image))
         print_button = QPushButton("Print…", self)
@@ -152,7 +180,7 @@ class OutputPreviewDialog(QDialog):
         close = QPushButton("Close", self)
         close.clicked.connect(self.close)
         buttons = QHBoxLayout()
-        buttons.addWidget(fit)
+        buttons.addWidget(modes)
         buttons.addStretch(1)
         buttons.addWidget(copy)
         buttons.addWidget(print_button)
@@ -162,32 +190,65 @@ class OutputPreviewDialog(QDialog):
         layout.addWidget(self.scroll, 1)
         layout.addLayout(buttons)
         self.resize(1050, 760)
+        self._refresh_image()
         QTimer.singleShot(0, self._refresh_image)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
-        if self._fit:
+        if self._mode == self.FIT:
             self._refresh_image()
 
-    def _set_fit(self, fit: bool) -> None:
-        self._fit = fit
-        self.info.setText(
-            f"Exact output: {self._image.width()} × {self._image.height()} px "
-            f"({'shown fitted' if fit else 'shown at 100%'})"
-        )
+    def set_mode(self, mode: str) -> None:
+        """Show the image fitted, at physical size (100 %) or at actual pixels."""
+        self._mode = mode
+        self.mode_buttons[mode].setChecked(True)
         self._refresh_image()
+
+    def _physical_width(self) -> float:
+        """Logical screen pixels of the output's physical width (Zoom 100 %)."""
+        return self._image.width() / self._dpi * (self.logicalDpiX() or 96)
+
+    def _shown_width(self) -> float:
+        """Logical pixels the image is shown at in the current mode."""
+        image = self._image
+        if self._mode == self.PHYSICAL:
+            return self._physical_width()
+        if self._mode == self.PIXELS:
+            return image.width() / self.devicePixelRatioF()
+        viewport = self.scroll.viewport().size()
+        if viewport.width() <= 0 or viewport.height() <= 0:
+            return image.width()
+        return min(viewport.width() / image.width(), viewport.height() / image.height()) * (
+            image.width()
+        )
+
+    def zoom_percent(self) -> float:
+        """Shown size relative to the output's physical size, as the Zoom badge."""
+        return 100.0 * self._shown_width() / self._physical_width()
 
     def _refresh_image(self) -> None:
         image = self._image
-        if self._fit and self.scroll.viewport().size().isValid():
+        ratio = self.devicePixelRatioF()
+        # Scale to device pixels and tag the ratio, so the preview stays sharp
+        # on high-DPI screens at the logical size the mode asks for.
+        width = max(1, round(self._shown_width() * ratio))
+        height = max(1, round(width * image.height() / image.width()))
+        if (width, height) != (image.width(), image.height()):
             image = image.scaled(
-                self.scroll.viewport().size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
+                width,
+                height,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
         pixmap = QPixmap.fromImage(image)
+        pixmap.setDevicePixelRatio(ratio)
         self.image_label.setPixmap(pixmap)
-        self.image_label.resize(pixmap.size())
+        self.image_label.resize(pixmap.deviceIndependentSize().toSize())
+        self.info.setText(
+            f"Exact output: {self._image.width()} × {self._image.height()} px "
+            f"({self._image.width() / self._dpi:.3g} × {self._image.height() / self._dpi:.3g} in "
+            f"at {self._dpi} dpi), shown at {round(self.zoom_percent())} %"
+        )
 
     def _print_image(self) -> None:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)

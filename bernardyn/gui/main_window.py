@@ -2434,7 +2434,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Preview output", str(exc))
             return
-        dialog = OutputPreviewDialog(image, graph.title, self)
+        dialog = OutputPreviewDialog(image, graph.title, self, dpi=graph.dpi)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.destroyed.connect(
             lambda *_: self._output_previews.remove(dialog)

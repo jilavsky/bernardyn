@@ -376,9 +376,16 @@ text on screen is small, just as it will be in print. A mouse zoom shown on
 screen is kept in the output; the File browser preview never is.
 
 Use **Preview output…** beside the output controls (or in the File/Graph menu)
-to open a separate, exact-pixel raster preview. It is generated only on demand;
-the preview window can be closed independently and has its own **Copy image**
-and **Print…** buttons.
+to open a separate preview of the exact output image. It is generated only on
+demand; the preview window can be closed independently and has its own
+**Copy image** and **Print…** buttons. Its zoom means the same as the graph's
+**Zoom** badge, and the header says which zoom is shown:
+
+- **Fit** scales the image to the preview window (the default).
+- **100 %** shows the output's physical size on your screen. A graph at
+  Zoom 100 % and the preview at 100 % are the same size.
+- **Actual pixels** shows one image pixel per screen pixel, for checking
+  pixel detail. At 300 dpi this is three to four times the physical size.
 
 Use the export actions for images (PNG/JPEG/SVG), displayed data (CSV/Igor
 ITX), or canonical datasets (Igor H5XP). These exports serve different

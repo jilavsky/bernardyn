@@ -177,3 +177,32 @@ def test_svg_has_the_png_proportions_and_physical_size(qapp, tmp_path):
     # pixels (see TODO.md).
     for name in ("title", "symbol"):
         assert vector[name] == pytest.approx(raster[name], rel=0.15), name
+
+
+def test_output_preview_100_percent_is_the_graph_at_zoom_100(qapp):
+    """Preview zoom and the graph's Zoom badge mean the same thing.
+
+    Fit used to be the only scaled mode, and "100 %" meant actual pixels
+    (300 dpi at screen pixels: 3-4x the graph at Zoom 100 %).
+    """
+    from bernardyn.gui._qt import QColor, QImage
+    from bernardyn.gui.graph_page import OutputPreviewDialog
+
+    image = QImage(1950, 1350, QImage.Format.Format_ARGB32)
+    image.fill(QColor("white"))
+    dialog = OutputPreviewDialog(image, "test", dpi=300)
+    dpi = dialog.logicalDpiX()
+    dialog.set_mode(dialog.PHYSICAL)
+    # The graph at Zoom 100 % is width_in * logical DPI wide (see the badge).
+    assert dialog.image_label.width() == pytest.approx(6.5 * dpi, abs=1)
+    assert dialog.zoom_percent() == pytest.approx(100)
+    assert "shown at 100 %" in dialog.info.text()
+    dialog.set_mode(dialog.PIXELS)
+    assert dialog.zoom_percent() == pytest.approx(
+        100 * 300 / (dpi * dialog.devicePixelRatioF())
+    )
+    dialog.set_mode(dialog.FIT)
+    viewport = dialog.scroll.viewport().size()
+    assert dialog.image_label.width() <= viewport.width() + 1
+    assert dialog.image_label.height() <= viewport.height() + 1
+    dialog.close()
