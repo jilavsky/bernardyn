@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import h5py
@@ -171,6 +172,9 @@ class DataSelectorWidget(QWidget):
 
     #: Double-click or Enter on a file.
     activated = Signal()
+    #: The file shown in the I(Q) and results lists changed (None: no file),
+    #: including when it leaves the list (another folder, or filtered out).
+    currentPathChanged = Signal(object)
 
     def __init__(
         self,
@@ -485,6 +489,11 @@ class DataSelectorWidget(QWidget):
             self.file_list.itemSelectionChanged.emit()
         else:
             self._update_count()
+        current = self.file_list.currentItem()
+        if self._current_path is not None and (current is None or current.isHidden()):
+            # The shown file was filtered out: its contents and its preview
+            # must go too (review 2026-12, L7).
+            self._file_selected(None)
 
     def _update_count(self) -> None:
         total = self.file_list.count()
@@ -530,9 +539,12 @@ class DataSelectorWidget(QWidget):
         return self._locations.get(path, [])
 
     def _file_selected(self, current: QListWidgetItem | None, previous=None) -> None:
+        before = self._current_path
         self._current_path = None if current is None else Path(current.data(Qt.ItemDataRole.UserRole))
         self._populate_data_list()
         self._populate_results_list()
+        if self._current_path != before:
+            self.currentPathChanged.emit(self._current_path)
 
     def _populate_data_list(self) -> None:
         self._syncing = True
@@ -1111,14 +1123,16 @@ class AnnotationDialog(QDialog):
         self.color = QPushButton("Choose…", self)
         self.color.clicked.connect(self._choose_color)
         self._update_color_button()
+        # Ranges wide enough for any stored value, and no fixed decimals:
+        # opening and accepting the dialog must not change line width 0.05,
+        # font size 4 or slope 3.66667891 (review 2026-12, L6).
         self.line_width = self._spin(annotation.line_width if annotation else 1.5)
-        self.line_width.setRange(0.1, 50)
+        self.line_width.setRange(0.0, 50)
         self.slope = self._spin(annotation.slope if annotation and annotation.slope is not None else 4.0)
         self.slope.setRange(-1000, 1000)
-        self.slope.setDecimals(4)
         self.slope_label = QLabel("Power exponent P:", self)
         self.font_size = QSpinBox(self)
-        self.font_size.setRange(6, 144)
+        self.font_size.setRange(1, 144)
         self.font_size.setValue(annotation.font_size if annotation else 11)
         self.font_size_label = QLabel("Font size:", self)
         self.z_order = QSpinBox(self)
@@ -1200,7 +1214,9 @@ class AnnotationDialog(QDialog):
             "slope": self.slope.value() if kind is AnnotationKind.POWER_LAW else None,
         }
         if self.annotation is not None:
-            options["id"] = self.annotation.id
+            # replace() keeps fields this dialog does not edit, including
+            # ``extras`` written by a newer Bernardyn.
+            return replace(self.annotation, **options)
         return Annotation(**options)
 
     def _choose_color(self) -> None:

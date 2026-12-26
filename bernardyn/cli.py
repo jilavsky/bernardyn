@@ -99,7 +99,15 @@ def _request_from_args(args: argparse.Namespace) -> PlotRequest:
             for index, path in enumerate(args.input)
         )
         results = ()
-        parameter_rows = tuple(parameters for _ in inputs) if parameters else ()
+        if parameters and len(inputs) > 1:
+            # View parameters (Dimensionless Kratky I0 and Rg) belong to one
+            # sample; giving every file the same values is wrong (L23).
+            raise ValueError(
+                "--parameter values belong to one sample; give a single --input, or use "
+                "the Python API's series_parameters (one row per input). Values stored "
+                "with the data (pyIrena Guinier fits) are used without --parameter."
+            )
+        parameter_rows = (parameters,) if parameters else ()
     return PlotRequest(
         recipe_id=args.recipe,
         inputs=inputs,

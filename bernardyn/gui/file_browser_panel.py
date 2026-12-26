@@ -171,6 +171,9 @@ class FileBrowserPanel(QWidget):
         self._preview_timer.timeout.connect(self._emit_preview)
         self.preview_box.toggled.connect(self._preview_toggled)
         self.selector.file_list.currentItemChanged.connect(self.schedule_preview)
+        # Also when the file leaves the list without a current-item change
+        # (another folder, or filtered out): the preview is then removed.
+        self.selector.currentPathChanged.connect(self.schedule_preview)
         self.selector.data_list.itemChanged.connect(self.schedule_preview)
         # Every input that changes what the preview shows refreshes it.
         self.selector.results_list.itemChanged.connect(self.schedule_preview)

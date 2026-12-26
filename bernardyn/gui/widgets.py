@@ -24,6 +24,7 @@ __all__ = [
     "color_swatch_qss",
     "format_scientific",
     "guard_wheel",
+    "parse_number",
 ]
 
 # Anything that can still become a number while the user types: "", "-",
@@ -59,7 +60,8 @@ def format_scientific(value: float) -> str:
     return text
 
 
-def _parse(text: str) -> float | None:
+def parse_number(text: str) -> float | None:
+    """A finite number typed as ``1.5``, ``1,5`` or ``3.2e-10``, else None."""
     stripped = text.strip()
     if "," in stripped and "." not in stripped:
         # Decimal comma, as typed in many locales.
@@ -94,11 +96,11 @@ class ScientificSpinBox(QDoubleSpinBox):
         return format_scientific(value)
 
     def valueFromText(self, text: str) -> float:  # noqa: N802 - Qt API
-        value = _parse(text)
+        value = parse_number(text)
         return self.value() if value is None else value
 
     def validate(self, text: str, position: int):
-        value = _parse(text)
+        value = parse_number(text)
         if value is not None:
             if self.minimum() <= value <= self.maximum():
                 return QValidator.State.Acceptable, text, position
@@ -116,7 +118,10 @@ class ScientificSpinBox(QDoubleSpinBox):
             step = 0.1
         else:
             step = 10.0 ** (math.floor(math.log10(abs(value))) - 1)
-        self.setValue(min(self.maximum(), max(self.minimum(), value + steps * step)))
+        # Rounded to 12 significant digits: 1 → 1.1 → 1.2, not
+        # 1.2000000000000002 (review 2026-12, L8).
+        stepped = float(f"{value + steps * step:.12g}")
+        self.setValue(min(self.maximum(), max(self.minimum(), stepped)))
 
 
 class WheelGuard(QObject):

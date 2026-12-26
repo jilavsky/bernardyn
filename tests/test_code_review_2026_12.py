@@ -700,3 +700,142 @@ def test_l17_package_suffix_is_not_doubled():
 
     for name in ("foo", "foo.h5", "foo.hdf5", "foo.bernardyn", "foo.bernardyn.h5"):
         assert ensure_package_suffix(name).name == "foo.bernardyn.h5"
+
+
+def test_l6_annotation_dialog_keeps_values_and_extras(qapp):
+    from bernardyn.core.models import Annotation, AnnotationKind
+    from bernardyn.gui.dialogs import AnnotationDialog
+
+    original = Annotation(
+        kind=AnnotationKind.POWER_LAW, position=(0.01, 10.0), slope=3.66667891,
+        line_width=0.05, font_size=4, extras={"future_field": 1},
+    )
+    value = AnnotationDialog(original).value()
+    assert (value.slope, value.line_width, value.font_size) == (3.66667891, 0.05, 4)
+    assert value.extras == {"future_field": 1}
+    assert value.id == original.id
+
+
+def test_l8_arrow_steps_have_no_float_noise(qapp):
+    from bernardyn.gui.widgets import ScientificSpinBox
+
+    box = ScientificSpinBox()
+    box.setValue(1.0)
+    box.stepBy(1)
+    box.stepBy(1)
+    assert box.value() == 1.2
+
+
+def test_l9_remove_acts_on_every_selected_series(window):
+    graph_id = window._current_graph().id
+    for index in range(3):
+        window.controller.add_dataset(_dataset(f"s{index}"), graph_id=graph_id)
+    window._sync_inspector()
+    inspector = window.inspector
+    for row in range(inspector.series_list.count()):
+        inspector.series_list.item(row).setSelected(row < 2)
+    inspector._remove_series()
+    assert len(window._current_graph().series) == 1
+
+
+@pytest.mark.parametrize("text", ["nan", "inf", "abc"])
+def test_l10_q_range_refuses_non_numbers_with_a_message(window, text):
+    inspector = _window_with_data(window)
+    inspector.series_list.setCurrentRow(0)
+    inspector.q_min.setText(text)
+    inspector.q_min.editingFinished.emit()
+    assert window._current_graph().series[0].q_range == (None, None)
+    assert "not a finite number" in inspector.range_message.text()
+    inspector.q_min.setText("0,01")  # decimal comma
+    inspector.q_min.editingFinished.emit()
+    assert window._current_graph().series[0].q_range == (0.01, None)
+    assert inspector.range_message.isHidden()
+
+
+def test_l11_case_only_template_rename(tmp_path):
+    from bernardyn.core.models import GraphDocument
+    from bernardyn.template.graph_templates import rename_template, save_template
+
+    path = save_template(tmp_path / "mytemplate", GraphDocument(), "mytemplate")
+    renamed = rename_template(path, "MyTemplate")
+    assert renamed.name.startswith("MyTemplate")
+    assert [item.name for item in tmp_path.iterdir()] == [renamed.name]
+
+
+def test_l13_doctor_refuses_pyside6_below_the_floor():
+    from bernardyn.diagnostics import _pyside6_supported
+
+    assert not _pyside6_supported("6.7.3")
+    assert not _pyside6_supported("6.9.1")
+    assert not _pyside6_supported("6.10.0")
+    assert _pyside6_supported("6.9.3")
+
+
+def test_l16_bw_preset_keeps_symbol_only_series_and_c5_scales_visible_series():
+    from bernardyn.core.colorscales import apply_series_preset, sample_scale
+    from bernardyn.core.controller import PALETTE
+    from bernardyn.core.models import SeriesStyle, SeriesView
+
+    points = SeriesView(dataset_id="1" * 32, style=SeriesStyle(line_style="none", symbol="o"))
+    line = SeriesView(dataset_id="2" * 32, style=SeriesStyle(symbol=None))
+    first, second = apply_series_preset([points, line], "bw", PALETTE)
+    assert first.style.line_style == "none" and first.style.symbol == "o"
+    assert second.style.symbol is None
+    hidden = replace(line, visible=False)
+    shown = SeriesView(dataset_id="3" * 32)
+    result = apply_series_preset([points, hidden, shown], "viridis", PALETTE)
+    assert [view.style.color for view in (result[0], result[2])] == sample_scale("viridis", 2)
+    assert result[1].style.color == hidden.style.color
+
+
+def test_l19_headless_render_does_not_leave_the_platform_variable(monkeypatch, tmp_path):
+    import os
+
+    from bernardyn.api import render_2d_image
+
+    # A QApplication already exists in the test process; the variable must
+    # not be changed when one does.
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
+    from bernardyn.core.models import GraphDocument
+
+    render_2d_image(GraphDocument(), {}, tmp_path / "x.png")
+    assert "QT_QPA_PLATFORM" not in os.environ
+
+
+def test_l20_itx_strings_and_non_finite_numbers():
+    from bernardyn.io.curve_export import _igor_number, _igor_string
+
+    assert _igor_string('a\\b "q"\nnext') == "a\\\\b 'q' next"
+    assert [_igor_number(v) for v in (float("nan"), float("inf"), -float("inf"))] == [
+        "NaN", "INF", "-INF",
+    ]
+
+
+def test_l22_corrupt_snapshot_is_recomputed(tmp_path):
+    import h5py
+
+    from bernardyn.io.container import load_package
+
+    controller = ApplicationController()
+    graph_id = controller.workspace.graphs[0].id
+    controller.add_dataset(_dataset(), graph_id=graph_id)
+    path = controller.save(tmp_path / "p.bernardyn.h5")
+    series_id = controller.workspace.graphs[0].series[0].id
+    with h5py.File(path, "r+") as handle:
+        del handle[f"graphs/{graph_id}/series/{series_id}"].attrs["dataset_id"]
+    loaded = load_package(path)
+    assert any("snapshot unreadable" in warning for warning in loaded.warnings)
+    reopened = ApplicationController()
+    reopened.open_package(path)
+    assert series_id in reopened.snapshots[graph_id]
+
+
+def test_l23_cli_refuses_one_parameter_set_for_several_inputs(tmp_path):
+    from bernardyn.cli import build_parser, _request_from_args
+
+    args = build_parser().parse_args(
+        ["create", "--recipe", "dimensionless_kratky", "--input", "a.dat", "--input", "b.dat",
+         "--parameter", "I0=1", "--parameter", "Rg=30"]
+    )
+    with pytest.raises(ValueError, match="one sample"):
+        _request_from_args(args)

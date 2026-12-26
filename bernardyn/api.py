@@ -590,13 +590,23 @@ def render_2d_image(
     """Render one 2-D graph offscreen without creating a Bernardyn main window."""
     if graph.renderer_id != "plot2d":
         raise ValueError("headless image output currently supports only 2-D graphs")
-    # Must happen before the first QApplication is constructed.  Existing GUI
-    # callers keep their own platform integration and can reuse this helper.
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from bernardyn.gui._qt import QApplication
     from bernardyn.renderers.plot2d import Plot2DWidget
 
-    QApplication.instance() or QApplication(["bernardyn-headless"])
+    if QApplication.instance() is None:
+        # The offscreen platform is chosen only for the application created
+        # here, and the variable is restored at once: left set, it would be
+        # inherited by child processes, and a Bernardyn or pyIrena GUI
+        # started from the same process tree would have no window (L19).
+        previous = os.environ.get("QT_QPA_PLATFORM")
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        try:
+            QApplication(["bernardyn-headless"])
+        finally:
+            if previous is None:
+                os.environ.pop("QT_QPA_PLATFORM", None)
+            else:
+                os.environ["QT_QPA_PLATFORM"] = previous
     # Laid out in points at the graph's physical size and settled (painted
     # until axis widths and tick labels stop changing) before export.
     widget = Plot2DWidget(output_layout=True)

@@ -75,24 +75,47 @@ def sample_scale(name: str, count: int) -> list[Color]:
 SERIES_PRESETS: tuple[str, ...] = ("color", "bw", *COLOR_SCALES)
 
 _BW_LINES = ("solid", "dash", "dot", "dash-dot")
+_BW_SYMBOLS = ("o", "s", "t", "d", "+")
 
 
 def apply_series_preset(series: Sequence[SeriesView], preset: str, palette: Sequence[Color]) -> list[SeriesView]:
     """Restyle ``series`` with one Series presets choice, in series order.
 
     ``color`` cycles ``palette``; ``bw`` makes every curve black with cycling
-    line styles; a continuous scale is sampled for the current series count,
-    so it must be re-applied after series are added.
+    line styles, and cycling symbols for curves that have symbols (a
+    symbol-only series stays symbol-only); a continuous scale is sampled
+    over the visible series, so the visible curves span it, and must be
+    re-applied after series are added or shown.  Hidden series keep their
+    colour.
     """
     if preset not in SERIES_PRESETS:
         raise ValueError(f"Unknown series preset {preset!r}; use one of {', '.join(SERIES_PRESETS)}")
-    scale = sample_scale(preset, len(series)) if preset in COLOR_SCALES else None
+    shown = [view for view in series if view.visible] or list(series)
+    scale = sample_scale(preset, len(shown)) if preset in COLOR_SCALES else None
+    positions = {view.id: index for index, view in enumerate(shown)}
     changed = []
     for index, view in enumerate(series):
         if preset == "bw":
-            style = replace(view.style, color=(0, 0, 0, 255), line_style=_BW_LINES[index % len(_BW_LINES)])
+            symbol = view.style.symbol
+            has_symbol = symbol not in (None, "none")
+            style = replace(
+                view.style,
+                color=(0, 0, 0, 255),
+                # Measured points drawn as symbols only must not get a line
+                # (review 2026-12, L16).
+                line_style=(
+                    "none"
+                    if view.style.line_style == "none"
+                    else _BW_LINES[index % len(_BW_LINES)]
+                ),
+                symbol=_BW_SYMBOLS[index % len(_BW_SYMBOLS)] if has_symbol else symbol,
+            )
+        elif scale:
+            if view.id not in positions:
+                changed.append(view)
+                continue
+            style = replace(view.style, color=scale[positions[view.id]])
         else:
-            color = scale[index] if scale else palette[index % len(palette)]
-            style = replace(view.style, color=color)
+            style = replace(view.style, color=palette[index % len(palette)])
         changed.append(replace(view, style=style))
     return changed

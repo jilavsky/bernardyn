@@ -45,6 +45,7 @@ from bernardyn.gui.widgets import (
     color_swatch_qss,
     format_scientific,
     guard_wheel,
+    parse_number,
 )
 
 
@@ -429,7 +430,9 @@ class InspectorWidget(QScrollArea):
         )
         self.opacity = self._double(0, 1, 1)
         self.opacity.setSingleStep(0.1)
-        self.opacity.editingFinished.connect(self._edit_style)
+        # The arrows act at once, like the other spin boxes (review L8).
+        self.opacity.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_style))
+        self.opacity.editingFinished.connect(lambda: self._finish_live_edit(self._edit_style))
         self.show_y_error_bars = QCheckBox(group)
         self.show_y_error_bars.setToolTip("Show intensity uncertainty bars")
         self.show_x_error_bars = QCheckBox(group)
@@ -464,11 +467,23 @@ class InspectorWidget(QScrollArea):
             "Scales the measured intensity (and its uncertainty) before the view is "
             "computed, as in Irena. Accepts values such as 2.5e-9."
         )
-        self.multiplier.editingFinished.connect(self._edit_series_transform)
+        # Keyboard tracking is off, so valueChanged means an arrow step or a
+        # committed value: the arrows act at once (review 2026-12, L8).
+        self.multiplier.valueChanged.connect(
+            lambda _: self._schedule_live_edit(self._edit_series_transform)
+        )
+        self.multiplier.editingFinished.connect(
+            lambda: self._finish_live_edit(self._edit_series_transform)
+        )
         self.offset = ScientificSpinBox(group)
         self.offset.setValue(0.0)
         self.offset.setToolTip("Added to the displayed Y value, after the view is computed.")
-        self.offset.editingFinished.connect(self._edit_series_transform)
+        self.offset.valueChanged.connect(
+            lambda _: self._schedule_live_edit(self._edit_series_transform)
+        )
+        self.offset.editingFinished.connect(
+            lambda: self._finish_live_edit(self._edit_series_transform)
+        )
         self.q_min = QLineEdit(group)
         self.q_max = QLineEdit(group)
         self.q_min.setPlaceholderText("automatic")
@@ -487,6 +502,11 @@ class InspectorWidget(QScrollArea):
         form.addRow("Offset:", self.offset)
         form.addRow("Q minimum:", self.q_min)
         form.addRow("Q maximum:", self.q_max)
+        self.range_message = QLabel(group)
+        self.range_message.setWordWrap(True)
+        self.range_message.setStyleSheet("color: #b42318")
+        self.range_message.setVisible(False)
+        form.addRow("", self.range_message)
         details_layout.addLayout(form)
         self.series_controls = [
             self.series_label, self.color, self.line_style, self.line_width, self.symbol,
@@ -661,12 +681,17 @@ class InspectorWidget(QScrollArea):
         self.camera_elevation.setValue(float(camera.get("elevation", 25.0)))
         self.camera_azimuth.setValue(float(camera.get("azimuth", -45.0)))
         self._populate_series_list(self.current_series_id())
+        current = self.annotations.currentItem()
+        selected_annotation = current.data(Qt.ItemDataRole.UserRole) if current else None
         self.annotations.clear()
         for annotation in graph.annotations:
             label = annotation.text or self._annotation_label(annotation)
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, annotation.id)
             self.annotations.addItem(item)
+            # Keep the selection across the rebuild after Edit (C13).
+            if annotation.id == selected_annotation:
+                self.annotations.setCurrentItem(item)
         self._sync_series_controls()
         self._syncing = False
 
@@ -1151,24 +1176,40 @@ class InspectorWidget(QScrollArea):
 
     @staticmethod
     def _optional_float(field: QLineEdit) -> float | None:
+        """Empty text is None; otherwise a finite number (decimal comma too)."""
         text = field.text().strip()
-        return None if not text else float(text)
+        if not text:
+            return None
+        value = parse_number(text)
+        if value is None:
+            raise ValueError(f"{text!r} is not a finite number")
+        return value
 
     def _edit_series_transform(self) -> None:
         if self._syncing or (series := self._series()) is None:
             return
         try:
             q_range = (self._optional_float(self.q_min), self._optional_float(self.q_max))
+            if None not in q_range and q_range[0] > q_range[1]:
+                raise ValueError("Q minimum must not exceed Q maximum")
             replacement = replace(
                 series,
                 multiplier=self.multiplier.value(),
                 offset=self.offset.value(),
                 q_range=q_range,
             )
-        except ValueError:
+        except ValueError as error:
+            # Say why instead of silently putting the old value back, and
+            # never store NaN, which emptied the curve (review 2026-12, L10).
             self._sync_series_controls()
+            self._show_range_problem(f"Q range not changed: {error}")
             return
+        self._show_range_problem(None)
         self._replace_series(replacement, recompute=True, text="Change displayed data")
+
+    def _show_range_problem(self, message: str | None) -> None:
+        self.range_message.setText(message or "")
+        self.range_message.setVisible(bool(message))
 
     def _move_series(self, offset: int) -> None:
         if self._graph is None or (series_id := self.current_series_id()) is None:
@@ -1184,11 +1225,21 @@ class InspectorWidget(QScrollArea):
         self.graphChanged.emit(graph, False, "Reorder datasets")
 
     def _remove_series(self) -> None:
-        if self._graph is None or (series_id := self.current_series_id()) is None:
+        """Remove every selected series in one undo step (review 2026-12, L9)."""
+        if self._graph is None:
             return
-        graph = self._graph.replace_series(item for item in self._graph.series if item.id != series_id)
+        selected = {
+            item.data(Qt.ItemDataRole.UserRole) for item in self.series_list.selectedItems()
+        } or ({self.current_series_id()} - {None})
+        if not selected:
+            return
+        remaining = [item for item in self._graph.series if item.id not in selected]
+        graph = self._graph.replace_series(remaining)
         self._graph = graph
-        self.seriesListChanged.emit(graph, False, "Remove dataset from graph")
+        text = "Remove dataset from graph" if len(selected) == 1 else (
+            f"Remove {len(selected)} datasets from graph"
+        )
+        self.seriesListChanged.emit(graph, False, text)
 
     def _add_annotation(self) -> None:
         if self._graph is None:
@@ -1303,7 +1354,10 @@ class InspectorWidget(QScrollArea):
         annotation = self._selected_annotation()
         if annotation is None or self._graph is None:
             return
-        dialog = AnnotationDialog(annotation, parent=self)
+        # A data-based end point, used if a text annotation becomes an arrow
+        # or a box (instead of the fixed (2, 2), often off the plot).
+        _, end = self._annotation_defaults()
+        dialog = AnnotationDialog(annotation, default_end=end, parent=self)
         dialog.previewRequested.connect(
             lambda replacement: self._preview_annotation(dialog, replacement)
         )

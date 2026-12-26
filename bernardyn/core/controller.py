@@ -1105,13 +1105,24 @@ class ApplicationController:
         if loaded.future_schema:
             raise ValueError(loaded.warnings[0] if loaded.warnings else "unsupported package")
         selected = list(graph_ids) if graph_ids is not None else [g.id for g in loaded.workspace.graphs]
-        graph_map, snapshots = import_graphs(self.workspace, loaded, selected)
-        imported = [self.workspace.graph(graph_id) for graph_id in graph_map.values()]
+        # Import into a copy and recover snapshots there; only then commit, so
+        # a failure leaves no graph without snapshots behind (review L18).
+        staging = replace(
+            self.workspace,
+            datasets=dict(self.workspace.datasets),
+            graphs=list(self.workspace.graphs),
+        )
+        graph_map, snapshots = import_graphs(staging, loaded, selected)
+        imported = [staging.graph(graph_id) for graph_id in graph_map.values()]
         notes, preview_only, recovered = self._recover_snapshots(
-            imported, self.workspace.datasets, snapshots, {
+            imported, staging.datasets, snapshots, {
                 new: loaded.previews[old] for old, new in graph_map.items() if old in loaded.previews
             }
         )
+        self.workspace.datasets = staging.datasets
+        self.workspace.graphs = staging.graphs
+        self.workspace.active_graph_id = staging.active_graph_id
+        self.workspace.dirty = staging.dirty
         self.snapshots.update(snapshots)
         self.preview_only_graphs |= preview_only
         for old_id, imported_graph_id in graph_map.items():

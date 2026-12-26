@@ -89,11 +89,18 @@ def rename_template(path: str | Path, new_name: str) -> Path:
         raise ValueError("a template name cannot be empty")
     document = load_template(source)
     destination = source.with_name(template_file_name(name))
-    if destination != source and destination.exists():
+    # On macOS and Windows a case-only rename finds the source itself.
+    if destination != source and destination.exists() and not destination.samefile(source):
         raise FileExistsError(f"a template is already saved as {destination.name}")
     document["name"] = name
+    if destination != source and destination.exists():
+        # Case-only rename on a case-insensitive file system: replace() onto
+        # the same file keeps the old spelling, so move the source first.
+        interim = source.with_name(f".{source.name}.renaming")
+        source.rename(interim)
+        source = interim
     written = _write_document(destination, document)
-    if written != source:
+    if written != source and source.exists():
         source.unlink()
     return written
 
