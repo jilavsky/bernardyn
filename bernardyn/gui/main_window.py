@@ -929,6 +929,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                         )
                     page = GraphPage(graph, self, renderers=self.renderers)
                     page.powerLawMoved.connect(self._move_power_law)
+                    page.legendMoved.connect(self._move_legend)
                     page.statusMessage.connect(self.statusBar().showMessage)
                     page.cursorMoved.connect(self._show_cursor)
                     self.tabs.addTab(page, graph.title)
@@ -962,6 +963,14 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 self._render_page(page, graph)
                 self.tabs.setTabText(index, graph.title)
                 return
+
+    def _move_legend(self, graph_id: str, offset: tuple[float, float]) -> None:
+        """Keep a dragged legend's place, one Undo step (TODO N08)."""
+        graph = self.controller.workspace.graph(graph_id)
+        if graph.legend.offset == tuple(offset):
+            return
+        after = replace(graph, legend=replace(graph.legend, offset=tuple(offset)))
+        self._push_edit(GraphEditCommand(self, graph, after, False, "Move legend"), "Move legend")
 
     def _move_power_law(
         self, graph_id: str, annotation_id: str, position: tuple[float, float]

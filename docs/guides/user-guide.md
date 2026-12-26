@@ -232,6 +232,9 @@ is also covered there).
 - Right-click a selected group and choose **Check selected** or **Uncheck
   selected** to show or hide the whole selection.
 - Use the **Legend** group to show, position, frame, and arrange the legend.
+  Drag the legend with the mouse to put it anywhere in the plot area; the
+  place is saved with the graph and used in exports (Undo puts it back).
+  Choosing a corner in **Position** returns it to that corner.
   Its text uses the Graph tab's font family, its color matches the axes, and
   its marker size can be made independent of the plotted markers.
 - In the per-dataset **Show errors** controls, choose intensity uncertainty

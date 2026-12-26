@@ -1047,12 +1047,17 @@ class InspectorWidget(QScrollArea):
     def _edit_legend(self) -> None:
         if self._syncing or self._graph is None:
             return
+        position = self.legend_position.currentData()
         graph = replace(
             self._graph,
             legend=replace(
                 self._graph.legend,
                 visible=self.legend.isChecked(),
-                position=self.legend_position.currentData(),
+                position=position,
+                # Choosing a corner puts back a dragged legend (TODO N08).
+                offset=None
+                if position != self._graph.legend.position
+                else self._graph.legend.offset,
                 framed=self.legend_frame.isChecked(),
                 columns=self.legend_columns.value(),
                 symbol_size=self.legend_symbol_size.value(),

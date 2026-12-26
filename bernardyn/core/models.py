@@ -453,6 +453,11 @@ class LegendSpec:
     framed: bool = True
     columns: int = 1
     symbol_size: float = 8.0
+    # Where the legend was dragged to (TODO N08): points from the nearest
+    # corner of the plot area, PyQtGraph's convention (x < 0: from the right,
+    # y < 0: from the bottom).  None places it at ``position``.  Added in 1.4;
+    # older versions keep it as an extra and use ``position``.
+    offset: tuple[float, float] | None = None
     # Fields written by a newer Bernardyn that this version does not know.
     # They are kept, and written back unchanged, so an older reader never
     # strips a newer reader's settings.  See ``split_known_fields``.
@@ -463,6 +468,14 @@ class LegendSpec:
             raise ValueError("legend columns must be at least one")
         if self.symbol_size <= 0:
             raise ValueError("legend symbol size must be positive")
+        if self.offset is not None:
+            try:
+                offset = (float(self.offset[0]), float(self.offset[1]))
+            except (TypeError, ValueError, IndexError):
+                offset = None
+            if offset is not None and not all(math.isfinite(value) for value in offset):
+                offset = None
+            object.__setattr__(self, "offset", offset)
 
 
 @dataclass(frozen=True)

@@ -282,3 +282,49 @@ def test_view_parameters_show_value_unit_origin_and_can_be_edited(window):
         d for d in window.controller.view_parameter_details(graph_id, view.id) if d.id == "Rg"
     )
     assert rg.origin == "entered"
+
+
+def test_dragged_legend_place_is_kept(window, qapp):
+    """TODO N08: the legend's dragged position is stored and used again."""
+    from dataclasses import replace
+
+    graph_id = _window_with_curve(window)
+    window.show()
+    qapp.processEvents()
+    renderer = window._current_page().renderer
+    graph = window.controller.workspace.graph(graph_id)
+    placed = replace(graph, legend=replace(graph.legend, offset=(40.0, -30.0)))
+    window.controller.update_graph(placed)
+    window._render_graph(graph_id)
+    qapp.processEvents()
+    assert renderer._legend_offset(renderer._legend) == pytest.approx((40.0, -30.0), abs=0.2)
+
+    moved = []
+    renderer.legendMoved.connect(moved.append)
+
+    class Finished:
+        def isFinish(self):
+            return True
+
+        def button(self):
+            return None
+
+    renderer._legend.mouseDragEvent(Finished())
+    assert moved and moved[0] == pytest.approx((40.0, -30.0), abs=0.2)
+    window._move_legend(graph_id, (60.0, 20.0))
+    assert window.controller.workspace.graph(graph_id).legend.offset == (60.0, 20.0)
+    window.undo_stack.undo()
+    assert window.controller.workspace.graph(graph_id).legend.offset == (40.0, -30.0)
+
+
+def test_legend_offset_survives_save_and_old_documents_open(tmp_path):
+    from bernardyn.core.models import GraphDocument, LegendSpec
+
+    graph = GraphDocument()
+    data = graph.to_dict()
+    assert data["legend"]["offset"] is None
+    data["legend"]["offset"] = [12.5, -7]
+    assert GraphDocument.from_dict(data).legend.offset == (12.5, -7.0)
+    del data["legend"]["offset"]  # a document from before the field existed
+    assert GraphDocument.from_dict(data).legend.offset is None
+    assert LegendSpec(offset=(float("nan"), 1)).offset is None

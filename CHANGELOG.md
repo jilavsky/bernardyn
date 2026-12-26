@@ -34,6 +34,8 @@ behavior changes.
 
 ### Added
 
+- **Free legend position**: a dragged legend keeps its place, saved with the
+  graph and used in exports; choosing a corner puts it back.
 - **View parameters in the inspector**: each series' I₀ and Rg (dimensionless
   Kratky) with unit and origin, editable per series.
 - **Edit several series at once**: with several rows selected in the

@@ -693,6 +693,8 @@ class DraggablePowerLawGuide(QGraphicsItemGroup):
 class Plot2DWidget(pg.PlotWidget):
     renderer_id = "plot2d"
     powerLawMoved = Signal(str, object)
+    #: The legend was dragged: new LegendSpec.offset, points from a corner (TODO N08).
+    legendMoved = Signal(object)
     # One-line notice for the status bar, e.g. after "View All" ignored fixed limits.
     statusMessage = Signal(str)
     #: Cursor read-out text for the status bar, or None off the plot (TODO N04).
@@ -1056,8 +1058,9 @@ class Plot2DWidget(pg.PlotWidget):
                 "bottom-right": (-12, -12),
                 "bottom-left": (12, -12),
             }
+            offset = graph.legend.offset or offsets.get(graph.legend.position, (-12, 12))
             self._legend = plot.addLegend(
-                offset=offsets.get(graph.legend.position, (-12, 12)),
+                offset=offset,
                 colCount=graph.legend.columns,
                 frame=graph.legend.framed,
                 labelTextColor=_color(graph.x_axis.color),
@@ -1068,6 +1071,16 @@ class Plot2DWidget(pg.PlotWidget):
             # follow the page zoom on screen nor the export scale.  Anchored
             # to the ViewBox, they need no transformation of their own.
             self._legend.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, False)
+            # Report where a drag leaves it, so the place is saved (TODO N08).
+            legend = self._legend
+            drag = legend.mouseDragEvent
+
+            def legend_drag(event, legend=legend, drag=drag) -> None:
+                drag(event)
+                if event.isFinish():
+                    self.legendMoved.emit(self._legend_offset(legend))
+
+            legend.mouseDragEvent = legend_drag
             if graph.legend.framed:
                 self._legend.setBrush(pg.mkBrush(255, 255, 255, 220))
                 self._scaled_pen(("legend",), self._legend.setPen, QColor(90, 90, 90), 1.0)
@@ -1255,6 +1268,23 @@ class Plot2DWidget(pg.PlotWidget):
                 size=self._css_size(graph.typography.legend_size),
             )
         self._legend.updateSize()
+
+    @staticmethod
+    def _legend_offset(legend) -> tuple[float, float]:
+        """The legend's place as an offset from the nearest plot-area corner.
+
+        In the ViewBox's coordinates, which are points on the page, so the
+        same offset holds on screen and in every export.
+        """
+        parent = legend.parentItem().boundingRect()
+        box = legend.mapRectToParent(legend.boundingRect())
+        left, top = box.left() - parent.left(), box.top() - parent.top()
+        right, bottom = parent.right() - box.right(), parent.bottom() - box.bottom()
+        # PyQtGraph anchors an offset <= 0 to the right/bottom edge, so a
+        # legend flush with the left/top edge needs a (tiny) positive value.
+        x = max(round(left, 1), 0.1) if left <= right else -max(round(right, 1), 0.0)
+        y = max(round(top, 1), 0.1) if top <= bottom else -max(round(bottom, 1), 0.0)
+        return (x, y)
 
     def _remove_legend(self, plot) -> None:
         """Fully dispose of PyQtGraph's out-of-band legend item."""
