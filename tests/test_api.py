@@ -195,7 +195,7 @@ def test_unsupported_image_suffix_is_rejected_before_any_output(tmp_path):
         "raw_iq",
         inputs=(ScatteringInput(DATA),),
         package_path=tmp_path / "graph",
-        image_path=tmp_path / "graph.tif",
+        image_path=tmp_path / "graph.bmp",
     )
     with pytest.raises(ValueError, match="image_path"):
         create_plot(request)

@@ -381,7 +381,7 @@ graph…** opens the system print dialog and prints the same graph image while
 preserving its aspect ratio.
 
 **Output (in)**, **Output (px)** and **Output DPI** control the size and
-resolution of exported PNG/JPEG/SVG files, the clipboard image, printing and
+resolution of exported PNG/JPEG/TIFF files, the page size of SVG/PDF files, the clipboard image, printing and
 the stored package preview. Pixels are always inches × DPI. Editing inches or
 DPI recalculates the pixels; editing pixels keeps the DPI and recalculates
 the inches.
@@ -415,7 +415,8 @@ demand; the preview window can be closed independently and has its own
 - **Actual pixels** shows one image pixel per screen pixel, for checking
   pixel detail. At 300 dpi this is three to four times the physical size.
 
-Use the export actions for images (PNG/JPEG/SVG), displayed data (CSV/Igor
+Use the export actions for images (PNG, JPEG and TIFF raster; PDF and SVG vector, 2-D graphs only; the
+page of a PDF is exactly the figure's output size), displayed data (CSV/Igor
 ITX), or canonical datasets (Igor H5XP). These exports serve different
 purposes and do not replace a Bernardyn workspace package. CSV and ITX export
 the visible curves by default; hide a curve to omit it from a displayed-data

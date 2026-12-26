@@ -49,7 +49,7 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".svg"})
+IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".tif", ".tiff", ".svg", ".pdf"})
 
 
 @dataclass(frozen=True)
@@ -524,7 +524,7 @@ class PlotService:
             request.image_path is not None
             and request.image_path.suffix.lower() not in IMAGE_SUFFIXES
         ):
-            raise ValueError("image_path must end in .png, .jpg, .jpeg, or .svg")
+            raise ValueError("image_path must end in .png, .jpg, .jpeg, .tif, .tiff, .svg, or .pdf")
         for destination in destinations:
             if destination.exists() and not request.overwrite:
                 raise FileExistsError(f"output already exists: {destination}")

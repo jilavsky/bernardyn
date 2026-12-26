@@ -122,7 +122,7 @@ def bernardyn_export_plot(
     dpi: int | None = None,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Package: render one stored 2-D graph to PNG, JPEG, or SVG.
+    """Package: render one stored 2-D graph to PNG, JPEG, TIFF, SVG or PDF.
 
     dpi alone keeps the stored page size and changes the pixel count (a
     sharper image of the same figure); width_px/height_px set the pixels.

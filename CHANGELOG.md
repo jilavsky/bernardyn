@@ -34,6 +34,9 @@ behavior changes.
 
 ### Added
 
+- **PDF and TIFF export.** PDF is vector, on a page of exactly the figure's
+  output size; TIFF is LZW-compressed at the graph's DPI (3-D graphs: TIFF,
+  not PDF). Also in the Python API, `bernardyn-plot` and the MCP tools.
 - **Retry** in the load-error summary: loads the failed files again (Replace:
   the whole selection), with the same Q unit and uncertainty choices.
 - Text data with semicolons between columns and decimal commas (European

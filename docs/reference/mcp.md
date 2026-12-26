@@ -49,7 +49,7 @@ does not create one tool per scientific view or pyIrena result type.
 |---|---|---|
 | Discovery | `bernardyn_inspect_data` | Inspect one file's scattering selections, saved results, and warnings. |
 | Discovery | `bernardyn_list_plot_recipes` | List stable recipe IDs and their scientific purpose. |
-| Create | `bernardyn_create_plot` | Create one native package and PNG/JPEG/SVG preview through a recipe. |
+| Create | `bernardyn_create_plot` | Create one native package and PNG/JPEG/TIFF/SVG/PDF preview through a recipe. |
 | Package | `bernardyn_describe_package` | Inspect graphs, curve semantics, recipe identity, and warnings without returning arrays. |
 | Package | `bernardyn_export_plot` | Re-render one stored 2-D graph to an authorised output artifact. |
 

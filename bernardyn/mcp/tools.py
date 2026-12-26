@@ -28,6 +28,7 @@ from bernardyn.io.container import load_package
 from bernardyn.mcp.paths import PathSecurityError, output_path, resolve_input
 
 __all__ = [
+    "IMAGE_FORMATS",
     "TOOL_GROUPS",
     "UnknownGraphError",
     "create_plot_artifact",
@@ -40,6 +41,9 @@ __all__ = [
 ]
 
 log = logging.getLogger(__name__)
+
+#: Output formats; svg and pdf are vector (2-D graphs).
+IMAGE_FORMATS = frozenset({"png", "jpg", "jpeg", "tif", "tiff", "svg", "pdf"})
 
 TOOL_GROUPS = {
     "discovery": ("bernardyn_inspect_data", "bernardyn_list_plot_recipes"),
@@ -150,8 +154,8 @@ def create_plot_artifact(
     if recipe is None:
         raise ValueError(f"unknown recipe {recipe_id!r}")
     extension = image_format.lower().lstrip(".")
-    if extension not in {"png", "jpg", "jpeg", "svg"}:
-        raise ValueError("image_format must be png, jpg, jpeg, or svg")
+    if extension not in IMAGE_FORMATS:
+        raise ValueError("image_format must be png, jpg, jpeg, tif, tiff, svg, or pdf")
     package_path = output_path(output_name, ".bernardyn.h5")
     image_path = output_path(output_name, f".{extension}")
     if recipe.result_analysis is not None:
@@ -283,8 +287,8 @@ def export_plot(
 ) -> dict[str, Any]:
     """Package group: render one archived 2-D graph to an authorised output path."""
     extension = image_format.lower().lstrip(".")
-    if extension not in {"png", "jpg", "jpeg", "svg"}:
-        raise ValueError("image_format must be png, jpg, jpeg, or svg")
+    if extension not in IMAGE_FORMATS:
+        raise ValueError("image_format must be png, jpg, jpeg, tif, tiff, svg, or pdf")
     destination = output_path(output_name, f".{extension}")
     if destination.exists() and not overwrite:
         raise FileExistsError(f"output already exists: {destination}")

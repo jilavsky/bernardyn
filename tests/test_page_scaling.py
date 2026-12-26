@@ -308,3 +308,27 @@ def test_closing_during_a_resize_drops_the_pending_restyle(qapp):
     while time.monotonic() < deadline:
         qapp.processEvents()
         time.sleep(0.01)
+
+
+def test_pdf_page_is_the_figure_and_tiff_keeps_the_dpi(qapp, tmp_path):
+    """TODO N01: vector PDF on a page of width_in x height_in; LZW TIFF at the DPI."""
+    import re
+
+    from bernardyn.gui._qt import QImage
+    from bernardyn.renderers import Plot2DWidget
+
+    graph, snapshots = _graph()
+    widget = Plot2DWidget(output_layout=True)
+    widget.render_graph(graph, snapshots)
+    pdf = widget.save_image(tmp_path / "graph.pdf")
+    tif = widget.save_image(tmp_path / "graph.tif")
+    widget.close()
+
+    data = pdf.read_bytes()
+    assert data.startswith(b"%PDF")
+    box = [float(v) for v in re.search(rb"/MediaBox \[([^\]]*)\]", data).group(1).split()]
+    assert box[2] == pytest.approx(graph.width_in * 72, abs=0.5)
+    assert box[3] == pytest.approx(graph.width_in * 72 * graph.height_px / graph.width_px, abs=0.5)
+    image = QImage(str(tif))
+    assert (image.width(), image.height()) == (graph.width_px, graph.height_px)
+    assert round(image.dotsPerMeterX() * 0.0254) == graph.dpi

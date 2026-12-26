@@ -2039,7 +2039,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         graph = self._current_graph()
         is_3d = bool(graph and graph.renderer_id.startswith("opengl"))
         filter_value = (
-            "Images (*.png *.jpg *.jpeg)" if is_3d else "Images (*.png *.jpg *.jpeg *.svg)"
+            "Images (*.png *.jpg *.jpeg *.tif *.tiff)"
+            if is_3d
+            else "Images (*.png *.jpg *.jpeg *.tif *.tiff);;Vector (*.pdf *.svg)"
         )
         path, _ = QFileDialog.getSaveFileName(
             self,

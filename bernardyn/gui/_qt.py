@@ -37,6 +37,7 @@ from PySide6.QtCore import (
     QIODevice,
     QItemSelectionModel,
     QLockFile,
+    QMarginsF,
     QMimeData,
     QObject,
     QPointF,
@@ -45,6 +46,7 @@ from PySide6.QtCore import (
     QRunnable,
     QSignalBlocker,
     QSize,
+    QSizeF,
     QStandardPaths,
     Qt,
     QThreadPool,
@@ -61,10 +63,13 @@ from PySide6.QtGui import (
     QFont,
     QIcon,
     QImage,
+    QImageWriter,
     QKeySequence,
     QMatrix4x4,
+    QPageSize,
     QPainter,
     QPalette,
+    QPdfWriter,
     QPen,
     QPicture,
     QPixmap,
@@ -131,6 +136,11 @@ QT_BINDING = "PySide6"
 os.environ.setdefault("PYQTGRAPH_QT_LIB", QT_BINDING)
 
 __all__ = [
+    "QImageWriter",
+    "QMarginsF",
+    "QPageSize",
+    "QPdfWriter",
+    "QSizeF",
     "QT_BINDING",
     # submodules
     "QtCore",

@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--internal-path", action="append", default=[], help="Exact HDF5 scattering group"
     )
     create.add_argument("--package", type=Path, help="Output .bernardyn.h5 package")
-    create.add_argument("--image", type=Path, help="Optional PNG, JPEG, or SVG output")
+    create.add_argument("--image", type=Path, help="Optional PNG, JPEG, TIFF, SVG or PDF output")
     create.add_argument("--title")
     create.add_argument("--width-px", type=int)
     create.add_argument("--height-px", type=int)

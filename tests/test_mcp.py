@@ -99,3 +99,19 @@ def test_mcp_create_accepts_series_preset_labels_and_reports_styles(qapp, tmp_pa
             result_paths=[source.name],
             output_name="x",
         )
+
+
+def test_mcp_exports_pdf_and_tiff(qapp, tmp_path, monkeypatch):
+    source = tmp_path / FIXTURE.name
+    copy2(FIXTURE, source)
+    monkeypatch.setenv("BERNARDYN_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("BERNARDYN_OUTPUT_ROOT", str(tmp_path / "artifacts"))
+    created = tools.create_plot_artifact(
+        "unified_fit_residuals", result_path=source.name, output_name="r", image_format="pdf"
+    )
+    assert Path(created["preview_path"]).read_bytes().startswith(b"%PDF")
+    graph_id = tools.describe_package(created["package_path"])["graphs"][0]["id"]
+    exported = tools.export_plot(
+        created["package_path"], graph_id, output_name="r2", image_format="tif"
+    )
+    assert Path(exported["path"]).suffix == ".tif" and Path(exported["path"]).stat().st_size > 1000

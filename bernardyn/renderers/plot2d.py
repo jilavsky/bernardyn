@@ -29,14 +29,19 @@ from bernardyn.gui._qt import (
     QGraphicsItem,
     QGraphicsItemGroup,
     QGraphicsRectItem,
+    QImageWriter,
     QIODevice,
+    QMarginsF,
+    QPageSize,
     QPainter,
+    QPdfWriter,
     QPen,
     QPicture,
     QPointF,
     QRect,
     QRectF,
     QSize,
+    QSizeF,
     QSvgGenerator,
     Qt,
     QTimer,
@@ -1907,55 +1912,25 @@ class Plot2DWidget(pg.PlotWidget):
             except OSError:
                 pass
 
-        if destination.suffix.lower() == ".svg":
+        suffix = destination.suffix.lower()
+        if suffix in {".svg", ".pdf"}:
             # PyQtGraph caches each axis in a QPicture recorded at Qt's default
-            # logical DPI; a generator at any other resolution (the output DPI)
-            # replays it scaled, with giant, misplaced tick labels.  Write the
-            # SVG at that DPI instead.  It is a vector file, so its physical
-            # size (``width_in``, written in mm) is all that matters.
+            # logical DPI; a device at any other resolution (the output DPI)
+            # replays it scaled, with giant, misplaced tick labels.  Vector
+            # output is therefore written at that DPI.  Its physical size
+            # (``width_in``) is all that matters.
             resolution = QPicture().logicalDpiX() or OUTPUT_LAYOUT_DPI
             if self._graph is not None:
-                width = round(self._graph.width_in * resolution)
-                size = QSize(width, round(width * self._graph.height_px / self._graph.width_px))
+                width_in = self._graph.width_in
+                height_in = width_in * self._graph.height_px / self._graph.width_px
             else:
-                size = QSize(1600, 1000)
-            data = QByteArray()
-            buffer = QBuffer(data)
-            if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
-                discard_temporary()
-                raise OSError(f"could not create SVG output: {destination}")
-            generator = QSvgGenerator()
-            generator.setOutputDevice(buffer)
-            generator.setSize(size)
-            generator.setViewBox(QRect(0, 0, size.width(), size.height()))
-            generator.setResolution(resolution)
-            generator.setTitle(self._graph.title if self._graph else "Bernardyn graph")
-            painter = QPainter(generator)
-            try:
-                with self._output_widget() as output:
-                    source = output.getPlotItem().sceneBoundingRect()
-                    scale = size.width() / (source.width() or size.width())
-                    # QGraphicsScene.render does not paint the view's
-                    # background brush: without this a dark canvas is lost
-                    # and a white one is transparent (review 2026-12, M6).
-                    painter.fillRect(
-                        QRectF(0, 0, size.width(), size.height()), output.backgroundBrush()
-                    )
-                    with output._export_scale(scale, painter):
-                        output.scene().render(
-                            painter, QRectF(0, 0, size.width(), size.height()), source
-                        )
-            finally:
-                painter.end()
-                # Rendering to memory avoids an SVG-generator file handle
-                # locking the temporary file before its atomic replacement.
-                del painter
-                del generator
-                buffer.close()
-            if not data:
-                discard_temporary()
-                raise OSError(f"could not write image: {destination}")
-            temporary.write_bytes(bake_cosmetic_strokes(bytes(data)))
+                width_in, height_in = 1600 / resolution, 1000 / resolution
+            size = QSize(round(width_in * resolution), round(height_in * resolution))
+            title = self._graph.title if self._graph else "Bernardyn graph"
+            if suffix == ".svg":
+                self._write_svg(temporary, size, resolution, title, discard_temporary)
+            else:
+                self._write_pdf(temporary, size, resolution, (width_in, height_in), title)
         else:
             image = self.capture_output_image(width)
             if self._graph is None:
@@ -1969,9 +1944,18 @@ class Plot2DWidget(pg.PlotWidget):
             image.setDotsPerMeterX(round(dpi / 0.0254))
             image.setDotsPerMeterY(round(dpi / 0.0254))
             image_format = destination.suffix.lstrip(".").upper()
-            # Qt's default JPEG quality (about 75) shows artefacts around text.
-            quality = JPEG_QUALITY if image_format in {"JPG", "JPEG"} else -1
-            if not image.save(str(temporary), image_format, quality):
+            if image_format in {"TIF", "TIFF"}:
+                # LZW: lossless and accepted by journals; uncompressed TIFF of
+                # a 300 dpi figure is ~10 MB.
+                writer = QImageWriter(str(temporary), b"tiff")
+                writer.setCompression(1)
+                written = writer.write(image)
+                del writer
+            else:
+                # Qt's default JPEG quality (about 75) shows artefacts around text.
+                quality = JPEG_QUALITY if image_format in {"JPG", "JPEG"} else -1
+                written = image.save(str(temporary), image_format, quality)
+            if not written:
                 discard_temporary()
                 raise OSError(f"could not write image: {destination}")
         try:
@@ -1982,6 +1966,73 @@ class Plot2DWidget(pg.PlotWidget):
             discard_temporary()
             raise
         return destination
+
+    def _paint_vector(self, painter: QPainter, size: QSize) -> None:
+        """Paint the output page onto a vector device of *size* device units."""
+        with self._output_widget() as output:
+            source = output.getPlotItem().sceneBoundingRect()
+            scale = size.width() / (source.width() or size.width())
+            # QGraphicsScene.render does not paint the view's background
+            # brush: without this a dark canvas is lost and a white one is
+            # transparent (review 2026-12, M6).
+            painter.fillRect(QRectF(0, 0, size.width(), size.height()), output.backgroundBrush())
+            with output._export_scale(scale, painter):
+                output.scene().render(painter, QRectF(0, 0, size.width(), size.height()), source)
+
+    def _write_svg(self, temporary: Path, size: QSize, resolution: int, title: str, discard):
+        data = QByteArray()
+        buffer = QBuffer(data)
+        if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
+            discard()
+            raise OSError(f"could not create SVG output: {temporary}")
+        generator = QSvgGenerator()
+        generator.setOutputDevice(buffer)
+        generator.setSize(size)
+        generator.setViewBox(QRect(0, 0, size.width(), size.height()))
+        generator.setResolution(resolution)
+        generator.setTitle(title)
+        painter = QPainter(generator)
+        try:
+            self._paint_vector(painter, size)
+        finally:
+            painter.end()
+            # Rendering to memory avoids an SVG-generator file handle
+            # locking the temporary file before its atomic replacement.
+            del painter
+            del generator
+            buffer.close()
+        if not data:
+            discard()
+            raise OSError(f"could not write image: {temporary}")
+        temporary.write_bytes(bake_cosmetic_strokes(bytes(data)))
+
+    def _write_pdf(
+        self, temporary: Path, size: QSize, resolution: int, page_in: tuple, title: str
+    ) -> None:
+        """Vector PDF on a page of exactly the figure's size (TODO N01)."""
+        writer = QPdfWriter(str(temporary))
+        writer.setResolution(resolution)
+        writer.setPageSize(
+            QPageSize(
+                QSizeF(*page_in),
+                QPageSize.Unit.Inch,
+                "Bernardyn figure",
+                QPageSize.SizeMatchPolicy.ExactMatch,
+            )
+        )
+        writer.setPageMargins(QMarginsF(0, 0, 0, 0))
+        writer.setTitle(title)
+        writer.setCreator("Bernardyn")
+        painter = QPainter(writer)
+        try:
+            if not painter.isActive():
+                raise OSError(f"could not create PDF output: {temporary}")
+            self._paint_vector(painter, size)
+        finally:
+            painter.end()
+            # Release the file before the atomic replacement (Windows).
+            del painter
+            del writer
 
     def copy_to_clipboard(self) -> None:
         QApplication.clipboard().setImage(self.capture_output_image())

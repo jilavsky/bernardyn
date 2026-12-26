@@ -3,7 +3,7 @@
 
 Bernardyn's public recipe facade creates a validated graph package from existing
 data or a saved pyIrena result without opening the desktop main window. Optional
-PNG, JPEG, and SVG output uses the same 2-D Qt/PyQtGraph renderer as the desktop
+PNG, JPEG, TIFF, SVG and PDF output uses the same 2-D Qt/PyQtGraph renderer as the desktop
 application in an offscreen Qt runtime.
 
 The facade reads inputs only. It does not fit data, edit sources, or execute
