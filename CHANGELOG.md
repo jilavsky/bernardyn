@@ -6,6 +6,64 @@ behavior changes.
 
 ## Unreleased
 
+### Changed
+
+- **Files are read in the background.** Selecting a file in the File browser
+  or the data dialog, Add and Replace, the preview, importing saved results
+  and **File ▸ Open data** no longer freeze the window on a slow network
+  drive; the lists show **Reading …** meanwhile, and **Cancel loading** stops
+  it. Reads stay one at a time, as SSHFS-Win needs.
+- **Minor grid lines follow the graph's setting.** With the grid on, lines
+  were drawn at every minor tick, although the saved setting (off by default)
+  said otherwise. Graphs with a grid now show major lines only; check
+  **Graph inspector ▸ Grid ▸ Minor lines** for the previous look.
+- **Graph templates are kept in `~/.bernardyn/templates`**, next to
+  Bernardyn's settings and log (they were in the system's application-data
+  folder). Existing templates are copied there once; the old folder is left
+  as it was.
+- **MCP tools return errors instead of raising.** A failed call returns
+  `{"ok": false, "error", "error_type", "hint"}`, and every reply carries
+  `ok`. An unknown `graph_id` names the package's graph ids. Diagnostics'
+  `quantities` read like the axis labels (`Intensity·q⁴ [cm⁻¹·Å⁻⁴] vs q⁴ [Å⁻⁴]`).
+- **A saved-results file that cannot be read says so** ("Could not read the
+  saved results: …") instead of "No saved pyIrena results in this file".
+- Errors reported in a dialog are also written, with their traceback, to
+  `~/.bernardyn/logs/bernardyn.log`.
+
+### Added
+
+- **Retry** in the load-error summary: loads the failed files again (Replace:
+  the whole selection), with the same Q unit and uncertainty choices.
+- Text data with semicolons between columns and decimal commas (European
+  spreadsheet CSV) are read.
+- `BERNARDYN_HOME` names another folder for Bernardyn's settings, logs and
+  templates.
+
+### Fixed
+
+- **SVG line widths are points.** They were written as viewer pixels
+  ("non-scaling strokes"), so lines looked thinner or thicker depending on
+  the program and zoom; they now match the PNG.
+- **Several 3-D graphs draw.** With two 3-D views open, the second one's
+  lines failed to draw (shared OpenGL contexts are now used).
+- Text data read through pyIrena kept zero or negative uncertainties and
+  were labelled measured; such points are estimated (error fraction × I) and
+  the curve is partly estimated, as in Bernardyn's own reader.
+- Each import rendered its graph twice.
+- Copy/Move to a new graph could repeat an existing graph's title.
+- The conda recipe installs `bernardyn-plot` and `bernardyn-mcp` and has
+  the same PySide6 exclusions as the wheel.
+
+### Removed
+
+- The compatibility modules `bernardyn.plot`, `bernardyn.data`,
+  `bernardyn.export`, `bernardyn.utils` and `bernardyn/main.py`; import from
+  `bernardyn.core.transforms`, `bernardyn.io.sources`, `bernardyn.io.container`
+  and `bernardyn.io.igor`, and start with `bernardyn` or `python -m bernardyn`.
+- `Plot2DWidget.export_csv` (use `GraphPage.export_csv`, **File ▸ Export
+  displayed data as CSV**). Developers: the widgets' `render()` is now
+  `render_graph()`, so it no longer shadows `QWidget.render`.
+
 ## 1.3.0 — 2026-12-26
 
 Minor release. Fixes from the code review of 2026-12-24 (`git show f2d26e1:planning/code-review-2026-12-24.md`).

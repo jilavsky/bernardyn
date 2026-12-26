@@ -46,9 +46,17 @@ The data selector from **Open folder…**: files (1), the checked I(Q) data (2) 
 ```
 
 The selector recognises HDF5/NXcanSAS (`.h5`, `.hdf5`, `.hdf`, `.nxs`) and
-two-to-four-column text data (`.dat`, `.txt`, `.csv`). For HDF5 files, choose
+two-to-four-column text data (`.dat`, `.txt`, `.csv`; columns separated by
+spaces, tabs or commas, or by semicolons with decimal commas as European
+spreadsheets write them). For HDF5 files, choose
 the desired 1-D datasets. Bernardyn remembers the chosen dataset layout and
 can reuse that choice for later files with the same structure.
+
+Files are read in the background, so a slow network drive does not freeze the
+window: the lists show **Reading …** until a file is read, and **Add** first
+reads every selected file. **Cancel loading** stops reading. When some files
+cannot be loaded, one summary lists them; **Retry** loads them again (for
+example after the drive reconnects).
 
 For a standard NXcanSAS path such as
 `/entry/PP15_25C_1min/sasdata`, the curve and default legend label is
@@ -241,7 +249,8 @@ Use the **Graph** tab in the right-side inspector for graph-wide settings.
   context. On remote or headless X sessions where that is unavailable,
   Bernardyn remains open and shows a 2-D offset-waterfall fallback instead;
   the status bar explains why and the 3-D graph settings are retained.
-- Set axis labels, logarithmic axes, automatic or fixed ranges, grid lines,
+- Set axis labels, logarithmic axes, automatic or fixed ranges, grid lines
+  (major lines; check **Minor lines** for lines at the minor ticks too),
   axis colour, and width. Titles, axis labels and legend labels are shown as
   typed, except for the tags `<sup>`, `<sub>`, `<i>`, `<b>` (used in pairs)
   and `<br>`: `I·q<sup>4</sup>` gives a superscript 4. A fixed range may give only a minimum or only a
@@ -293,6 +302,10 @@ styles in order, colour included; when the graph has more series than the
 template has styles, the styles repeat. A template saved from a one-curve
 graph therefore gives every curve the same colour: save the template from a
 graph with as many curves as you plot, or apply a series preset afterwards.
+Templates are files in `~/.bernardyn/templates` (on Windows
+`C:\Users\<you>\.bernardyn\templates`), next to Bernardyn's settings and log.
+Templates saved by versions before 1.4 are copied there once; the old folder
+is left as it was.
 
 (user-guide-annotations)=
 ## Add and refine annotations
