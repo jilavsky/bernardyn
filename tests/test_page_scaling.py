@@ -210,10 +210,10 @@ def test_svg_has_the_png_proportions_and_physical_size(qapp, tmp_path):
     QSvgRenderer(str(path)).render(painter)
     painter.end()
     vector, raster = _measure(image), _measure(png)
-    # Line widths are not compared: Qt writes cosmetic pens as SVG
-    # non-scaling strokes, whose width each viewer applies in its own screen
-    # pixels (see TODO.md).
-    for name in ("title", "symbol"):
+    # Qt writes cosmetic pens as non-scaling strokes, drawn in each viewer's
+    # screen pixels; save_image bakes them into page coordinates instead.
+    assert "non-scaling-stroke" not in text
+    for name in ("title", "line", "symbol"):
         assert vector[name] == pytest.approx(raster[name], rel=0.15), (
             name, vector["details"], raster["details"]
         )

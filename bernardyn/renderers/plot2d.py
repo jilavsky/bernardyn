@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from xml.dom import minidom
 
 import numpy as np
 import pyqtgraph as pg
@@ -382,6 +383,118 @@ def rich_text(text: str | None) -> str:
         return f"<{match[1]}{name}{match[3]}>" if name in balanced else match[0]
 
     return _ESCAPED_TAG.sub(restore, escaped)
+
+
+_SVG_MATRIX = re.compile(r"matrix\(([^)]*)\)")
+_SVG_PAIR = re.compile(r"^([A-Za-z]?)([-+.\deE]+),([-+.\deE]+)$")
+_NON_SCALING = "non-scaling-stroke"
+
+
+def bake_cosmetic_strokes(svg: bytes) -> bytes:
+    """Make line widths in a Qt-written SVG physical, not viewer pixels.
+
+    Qt writes PyQtGraph's cosmetic pens as ``vector-effect=
+    "non-scaling-stroke"`` inside groups carrying the item transform, so
+    every viewer draws those widths in its own screen pixels.  The widths
+    Qt writes are already in the SVG's root units (points on the page here);
+    applying each group's matrix to the coordinates of such lines, paths and
+    rectangles and dropping the effect keeps them so.  Text and other
+    elements keep their group's transform.  The same approach as
+    PyQtGraph's ``SVGExporter`` with *scaling stroke*.
+    """
+    document = minidom.parseString(svg)
+    for group in list(document.getElementsByTagName("g")):
+        children = [child for child in group.childNodes if child.nodeType == child.ELEMENT_NODE]
+        if not any(child.getAttribute("vector-effect") == _NON_SCALING for child in children):
+            continue
+        matrix = _svg_matrix(group.getAttribute("transform"))
+        if matrix is None:
+            continue
+        runs: list[tuple[bool, list]] = []
+        for child in list(group.childNodes):
+            baked = None
+            if child.nodeType == child.ELEMENT_NODE:
+                baked = _baked_element(document, child, matrix)
+            if baked is None:
+                if runs and not runs[-1][0]:
+                    runs[-1][1].append(child)
+                else:
+                    runs.append((False, [child]))
+            elif runs and runs[-1][0]:
+                runs[-1][1].append(baked)
+            else:
+                runs.append((True, [baked]))
+        parent = group.parentNode
+        for baked_run, nodes in runs:
+            replacement = group.cloneNode(deep=False)
+            if baked_run:
+                replacement.removeAttribute("transform")
+            for node in nodes:
+                replacement.appendChild(node)
+            parent.insertBefore(replacement, group)
+        parent.removeChild(group)
+    return document.toxml(encoding="UTF-8")
+
+
+def _svg_matrix(transform: str) -> tuple[float, ...] | None:
+    if not transform.strip():
+        return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    match = _SVG_MATRIX.fullmatch(transform.strip())
+    if match is None:
+        return None
+    try:
+        values = tuple(float(value) for value in match.group(1).split(","))
+    except ValueError:
+        return None
+    return values if len(values) == 6 else None
+
+
+def _svg_point(matrix, x: float, y: float) -> str:
+    a, b, c, d, e, f = matrix
+    return f"{a * x + c * y + e:.6g},{b * x + d * y + f:.6g}"
+
+
+def _baked_element(document, element, matrix):
+    """A copy of *element* in root coordinates, or None to leave it as it is."""
+    if element.getAttribute("vector-effect") != _NON_SCALING:
+        return None
+    try:
+        if element.tagName == "polyline":
+            points = []
+            for pair in element.getAttribute("points").split():
+                x, y = pair.split(",")
+                points.append(_svg_point(matrix, float(x), float(y)))
+            baked = element.cloneNode(deep=False)
+            baked.setAttribute("points", " ".join(points))
+        elif element.tagName == "path":
+            tokens = []
+            for token in element.getAttribute("d").split():
+                match = _SVG_PAIR.match(token)
+                if match is None:
+                    if not token.isalpha():
+                        return None
+                    tokens.append(token)
+                    continue
+                command, x, y = match.groups()
+                tokens.append(command + _svg_point(matrix, float(x), float(y)))
+            baked = element.cloneNode(deep=False)
+            baked.setAttribute("d", " ".join(tokens))
+        elif element.tagName == "rect":
+            x, y = float(element.getAttribute("x") or 0), float(element.getAttribute("y") or 0)
+            width, height = float(element.getAttribute("width")), float(element.getAttribute("height"))
+            corners = ((x, y), (x + width, y), (x + width, y + height), (x, y + height))
+            baked = document.createElement("path")
+            for name, value in element.attributes.items():
+                if name not in {"x", "y", "width", "height", "rx", "ry"}:
+                    baked.setAttribute(name, value)
+            first, *rest = (_svg_point(matrix, *corner) for corner in corners)
+            baked.setAttribute("d", " ".join([f"M{first}", *(f"L{point}" for point in rest), "Z"]))
+        else:
+            return None
+    except ValueError:
+        return None
+    baked.removeAttribute("vector-effect")
+    return baked
 
 
 def _ascending(x) -> bool:
@@ -1830,7 +1943,7 @@ class Plot2DWidget(pg.PlotWidget):
             if not data:
                 discard_temporary()
                 raise OSError(f"could not write image: {destination}")
-            temporary.write_bytes(bytes(data))
+            temporary.write_bytes(bake_cosmetic_strokes(bytes(data)))
         else:
             image = self.capture_output_image(width)
             if self._graph is None:

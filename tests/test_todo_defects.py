@@ -178,3 +178,38 @@ def test_api_diagnostics_show_readable_units(qapp, tmp_path):
     (quantity,) = created.diagnostics.quantities
     assert quantity == "Intensity·q⁴ [cm⁻¹·Å⁻⁴] vs q⁴ [Å⁻⁴]"
     assert "angstrom" not in quantity and "[[" not in quantity
+
+
+def test_svg_cosmetic_strokes_are_baked_into_page_coordinates():
+    """TODO: SVG line widths were viewer pixels (non-scaling strokes)."""
+    from xml.dom import minidom
+
+    from bernardyn.renderers.plot2d import bake_cosmetic_strokes
+
+    svg = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+        b'<g stroke-width="2" transform="matrix(10,0,0,-5,1,90)">'
+        b'<polyline vector-effect="non-scaling-stroke" points="0,0 1,2 "/>'
+        b'<text x="0" y="0">label</text>'
+        b'<path vector-effect="non-scaling-stroke" d="M0,0 L1,1 C1,2 2,2 2,1 Z"/>'
+        b'<rect vector-effect="non-scaling-stroke" x="0" y="0" width="1" height="1"/>'
+        b'<polygon points="0,0 1,0 1,1"/>'
+        b"</g></svg>"
+    )
+    document = minidom.parseString(bake_cosmetic_strokes(svg))
+    groups = document.getElementsByTagName("g")
+
+    assert b"non-scaling-stroke" not in document.toxml().encode()
+    # Runs keep their order: baked, text (transformed), baked, other (transformed).
+    assert [group.getAttribute("transform") for group in groups] == [
+        "", "matrix(10,0,0,-5,1,90)", "", "matrix(10,0,0,-5,1,90)"
+    ]
+    assert all(group.getAttribute("stroke-width") == "2" for group in groups)
+    polyline, path, rect_path = (
+        document.getElementsByTagName("polyline")[0],
+        *document.getElementsByTagName("path"),
+    )
+    assert polyline.getAttribute("points") == "1,90 11,80"
+    assert path.getAttribute("d") == "M1,90 L11,85 C11,80 21,80 21,85 Z"
+    assert rect_path.getAttribute("d") == "M1,90 L11,90 L11,85 L1,85 Z"
+    assert document.getElementsByTagName("text")[0].parentNode.getAttribute("transform")
