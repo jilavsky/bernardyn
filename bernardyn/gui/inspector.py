@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import fields, replace
 
 from bernardyn.core.models import Dataset, GraphDocument, PlotSeries, SeriesView
 from bernardyn.core.transforms import TransformRegistry
@@ -367,6 +367,7 @@ class InspectorWidget(QScrollArea):
         self.series_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.series_list.customContextMenuRequested.connect(self._show_series_context_menu)
         self.series_list.currentItemChanged.connect(self._series_selected)
+        self.series_list.itemSelectionChanged.connect(self._update_mixed_note)
         self.series_list.itemChanged.connect(self._series_visibility)
         self.series_details = QWidget(self.series_splitter)
         details_layout = QVBoxLayout(self.series_details)
@@ -551,6 +552,12 @@ class InspectorWidget(QScrollArea):
         self.range_message.setStyleSheet("color: #b42318")
         self.range_message.setVisible(False)
         form.addRow("", self.range_message)
+        # With several series selected, which of their values differ (TODO N06).
+        self.mixed_note = QLabel(group)
+        self.mixed_note.setWordWrap(True)
+        self.mixed_note.setStyleSheet("color: #6b5900")
+        self.mixed_note.setVisible(False)
+        form.addRow("", self.mixed_note)
         details_layout.addLayout(form)
         self.series_controls = [
             self.series_label,
@@ -772,6 +779,11 @@ class InspectorWidget(QScrollArea):
             scrollbar.setValue(scroll_position)
 
     def _fill_series_list(self, selected_id: str | None) -> None:
+        # Keep a multi-selection across rebuilds: every edit rebuilds the
+        # list, and the next edit must still reach all of them (TODO N06).
+        kept = {item.data(Qt.ItemDataRole.UserRole) for item in self.series_list.selectedItems()}
+        if selected_id not in kept:
+            kept = set()
         self.series_list.clear()
         if self._graph is None:
             return
@@ -788,6 +800,10 @@ class InspectorWidget(QScrollArea):
             self.series_list.addItem(item)
             if series.id == selected_id:
                 self.series_list.setCurrentItem(item)
+        for index in range(self.series_list.count()):
+            item = self.series_list.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) in kept:
+                item.setSelected(True)
         if self.series_list.currentItem() is None and self.series_list.count():
             self.series_list.setCurrentRow(0)
 
@@ -813,13 +829,75 @@ class InspectorWidget(QScrollArea):
         return next((item for item in self._graph.series if item.id == series_id), None)
 
     def _replace_series(self, replacement: SeriesView, *, recompute: bool, text: str) -> None:
+        self._replace_many([replacement], recompute=recompute, text=text)
+
+    def _replace_many(self, replacements, *, recompute: bool, text: str) -> None:
+        """Replace several series in one graph change, so one Undo step."""
         if self._graph is None:
             return
-        graph = self._graph.replace_series(
-            replacement if item.id == replacement.id else item for item in self._graph.series
-        )
+        by_id = {item.id: item for item in replacements}
+        if not by_id:
+            return
+        graph = self._graph.replace_series(by_id.get(item.id, item) for item in self._graph.series)
+        try:
+            unchanged = bool(graph == self._graph)
+        except (TypeError, ValueError):  # free-form mappings may hold arrays
+            unchanged = False
+        if unchanged:
+            return
         self._graph = graph
         self.graphChanged.emit(graph, recompute, text)
+
+    def _selected_series(self) -> list[SeriesView]:
+        """The selected series in graph order; the shown one when none is selected."""
+        if self._graph is None:
+            return []
+        chosen = {item.data(Qt.ItemDataRole.UserRole) for item in self.series_list.selectedItems()}
+        current = self.current_series_id()
+        if current is not None and current not in chosen:
+            chosen = {current}
+        return [item for item in self._graph.series if item.id in chosen]
+
+    def _apply_to_selected(self, edit, *, recompute: bool, text: str) -> None:
+        """Apply ``edit(series) -> series`` to every selected series (TODO N06)."""
+        selected = self._selected_series()
+        if len(selected) > 1:
+            text = f"{text} ({len(selected)} series)"
+        self._replace_many([edit(series) for series in selected], recompute=recompute, text=text)
+
+    #: Value checks for the mixed-values note, with the names users see.
+    _MIXED_FIELDS = (
+        ("color", "colour", lambda s: s.style.color),
+        ("line_style", "line style", lambda s: s.style.line_style),
+        ("line_width", "line width", lambda s: s.style.line_width),
+        ("symbol", "symbol", lambda s: s.style.symbol),
+        ("symbol_size", "symbol size", lambda s: s.style.symbol_size),
+        ("opacity", "opacity", lambda s: s.style.opacity),
+        (
+            "error_bars",
+            "error bars",
+            lambda s: (s.style.show_x_error_bars, s.style.show_y_error_bars),
+        ),
+        ("multiplier", "multiplier", lambda s: s.multiplier),
+        ("offset", "offset", lambda s: s.offset),
+        ("q_range", "Q range", lambda s: tuple(s.q_range)),
+    )
+
+    def _update_mixed_note(self) -> None:
+        selected = self._selected_series()
+        if len(selected) < 2:
+            self.mixed_note.setVisible(False)
+            return
+        differing = [
+            name
+            for _key, name, value in self._MIXED_FIELDS
+            if len({repr(value(series)) for series in selected}) > 1
+        ]
+        text = f"{len(selected)} series selected: an edit sets that value on all of them."
+        if differing:
+            text += " Differing now (shown: the current series): " + ", ".join(differing) + "."
+        self.mixed_note.setText(text)
+        self.mixed_note.setVisible(True)
 
     def _edit_graph_text(self) -> None:
         if self._syncing or self._graph is None:
@@ -1089,6 +1167,7 @@ class InspectorWidget(QScrollArea):
     def _series_selected(self) -> None:
         if not self._syncing:
             self._sync_series_controls()
+        self._update_mixed_note()
 
     def _sync_series_controls(self) -> None:
         series = self._series()
@@ -1197,8 +1276,8 @@ class InspectorWidget(QScrollArea):
         if not selected.isValid():
             return
         color = (selected.red(), selected.green(), selected.blue(), selected.alpha())
-        self._replace_series(
-            replace(series, style=replace(series.style, color=color)),
+        self._apply_to_selected(
+            lambda item: replace(item, style=replace(item.style, color=color)),
             recompute=False,
             text="Change dataset color",
         )
@@ -1222,9 +1301,22 @@ class InspectorWidget(QScrollArea):
             error_cap_size=self.error_cap_size.value(),
             error_width=self.error_width.value(),
         )
-        self._replace_series(
-            replace(series, style=style), recompute=False, text="Change dataset style"
-        )
+        # Only what was edited goes to the other selected series (TODO N06).
+        changed = {
+            item.name: getattr(style, item.name)
+            for item in fields(style)
+            if item.name not in ("extras", "show_error_bars")
+            and getattr(style, item.name) != getattr(series.style, item.name)
+        }
+        if not changed:
+            return
+
+        def edit(item: SeriesView) -> SeriesView:
+            new = replace(item.style, **changed)
+            new = replace(new, show_error_bars=new.show_x_error_bars or new.show_y_error_bars)
+            return replace(item, style=new)
+
+        self._apply_to_selected(edit, recompute=False, text="Change dataset style")
 
     def _choose_error_color(self) -> None:
         series = self._series()
@@ -1239,8 +1331,8 @@ class InspectorWidget(QScrollArea):
         if not selected.isValid():
             return
         color = (selected.red(), selected.green(), selected.blue(), selected.alpha())
-        self._replace_series(
-            replace(series, style=replace(series.style, error_color=color)),
+        self._apply_to_selected(
+            lambda item: replace(item, style=replace(item.style, error_color=color)),
             recompute=False,
             text="Change error-bar color",
         )
@@ -1263,12 +1355,30 @@ class InspectorWidget(QScrollArea):
             q_range = (self._optional_float(self.q_min), self._optional_float(self.q_max))
             if None not in q_range and q_range[0] > q_range[1]:
                 raise ValueError("Q minimum must not exceed Q maximum")
-            replacement = replace(
-                series,
-                multiplier=self.multiplier.value(),
-                offset=self.offset.value(),
-                q_range=q_range,
-            )
+            # Only the edited values go to the other selected series, side by
+            # side for the Q range (TODO N06).
+            changed: dict[str, object] = {}
+            if self.multiplier.value() != series.multiplier:
+                changed["multiplier"] = self.multiplier.value()
+            if self.offset.value() != series.offset:
+                changed["offset"] = self.offset.value()
+            sides = [
+                (index, value)
+                for index, value in enumerate(q_range)
+                if value != series.q_range[index]
+            ]
+
+            def edit(item: SeriesView) -> SeriesView:
+                limits = list(item.q_range)
+                for index, value in sides:
+                    limits[index] = value
+                if None not in limits and limits[0] > limits[1]:
+                    raise ValueError(
+                        f"Q minimum would exceed Q maximum for {item.legend_label or item.id}"
+                    )
+                return replace(item, q_range=tuple(limits), **changed)
+
+            replacements = [edit(item) for item in self._selected_series()]
         except ValueError as error:
             # Say why instead of silently putting the old value back, and
             # never store NaN, which emptied the curve (review 2026-12, L10).
@@ -1276,7 +1386,10 @@ class InspectorWidget(QScrollArea):
             self._show_range_problem(f"Q range not changed: {error}")
             return
         self._show_range_problem(None)
-        self._replace_series(replacement, recompute=True, text="Change displayed data")
+        text = "Change displayed data"
+        if len(replacements) > 1:
+            text += f" ({len(replacements)} series)"
+        self._replace_many(replacements, recompute=True, text=text)
 
     def _show_range_problem(self, message: str | None) -> None:
         self.range_message.setText(message or "")

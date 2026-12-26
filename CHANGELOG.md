@@ -34,6 +34,9 @@ behavior changes.
 
 ### Added
 
+- **Edit several series at once**: with several rows selected in the
+  inspector, style, colour, multiplier, offset and Q-range edits apply to all
+  of them (only the changed value), one Undo step; a note lists differing values.
 - **Tick style per axis** (Auto, 10ⁿ / ×10ⁿ, Plain): powers of ten on log axes
   or a common ×10ⁿ after a linear axis label. Auto keeps today's labels.
 - **Cursor read-out** in the status bar: X and Y under the mouse and the

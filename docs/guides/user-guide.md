@@ -218,6 +218,12 @@ is also covered there).
 - Use **Shift-click** to select a contiguous block of rows.
 - Use **Command-click** on macOS or **Ctrl-click** on Windows/Linux to add or
   remove individual rows from the selection.
+- With several rows selected, a style, colour, multiplier, offset or Q-range
+  edit is applied to all of them as one Undo step. Only the value you change
+  is set: changing the line width keeps each series' symbol and colour. The
+  controls show the current row; a note below lists the values that differ
+  among the selected series. The legend label is edited for the current row
+  only.
 - Right-click a selected group and choose **Check selected** or **Uncheck
   selected** to show or hide the whole selection.
 - Use the **Legend** group to show, position, frame, and arrange the legend.

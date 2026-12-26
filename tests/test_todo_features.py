@@ -204,3 +204,44 @@ def test_inspector_tick_style_edits_the_axis(window):
     graph = window.controller.workspace.graph(graph_id)
     assert graph.y_axis.tick_labels == "plain"
     assert graph.x_axis.tick_labels == "auto"
+
+
+def test_edits_apply_to_all_selected_series_as_one_undo_step(window):
+    """TODO N06: style, multiplier, offset and range for every selected series."""
+    from dataclasses import replace
+
+    graph_id = _window_with_curve(window, _curve("a"), _curve("b", 2.0), _curve("c", 3.0))
+    controller = window.controller
+    graph = controller.workspace.graph(graph_id)
+    # Different symbols, which a line-width edit must keep.
+    styled = [
+        replace(view, style=replace(view.style, symbol=symbol))
+        for view, symbol in zip(graph.series, ("o", "s", "t"), strict=True)
+    ]
+    controller.update_graph(graph.replace_series(styled))
+    window._sync_inspector()
+    inspector = window.inspector
+    inspector.series_list.selectAll()
+    assert "3 series selected" in inspector.mixed_note.text()
+    assert "symbol" in inspector.mixed_note.text()
+    steps = window.undo_stack.count()
+
+    inspector.line_width.setValue(4.0)
+    inspector._finish_live_edit(inspector._edit_style)
+    graph = controller.workspace.graph(graph_id)
+    assert [view.style.line_width for view in graph.series] == [4.0, 4.0, 4.0]
+    assert [view.style.symbol for view in graph.series] == ["o", "s", "t"]
+    assert window.undo_stack.count() == steps + 1
+
+    inspector.multiplier.setValue(10.0)
+    inspector._finish_live_edit(inspector._edit_series_transform)
+    inspector.q_min.setText("0.01")
+    inspector.q_min.editingFinished.emit()
+    graph = controller.workspace.graph(graph_id)
+    assert [view.multiplier for view in graph.series] == [10.0, 10.0, 10.0]
+    assert [view.q_range[0] for view in graph.series] == [0.01, 0.01, 0.01]
+    assert all(view.q_range[1] is None for view in graph.series)
+
+    window.undo_stack.undo()  # the Q range, for all three at once
+    graph = controller.workspace.graph(graph_id)
+    assert all(view.q_range[0] is None for view in graph.series)
