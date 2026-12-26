@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import shutil
 import tempfile
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -17,6 +19,9 @@ from bernardyn.core.models import (
     merge_extras,
     split_known_fields,
 )
+from bernardyn.state import user_folder
+
+log = logging.getLogger(__name__)
 
 TEMPLATE_FORMAT = "BERNARDYN_GRAPH_TEMPLATE"
 TEMPLATE_VERSION = 1
@@ -44,6 +49,51 @@ def template_file_name(name: str) -> str:
     """Return the file name a template called ``name`` is stored under."""
     safe = "".join(char if char.isalnum() or char in "-_ " else "_" for char in name).strip()
     return f"{safe or 'template'}{TEMPLATE_SUFFIX}"
+
+
+#: Written to the templates folder once templates from the previous folder
+#: were copied, so a template deleted afterwards does not come back.
+MIGRATION_MARKER = ".copied-from-previous-folder"
+
+
+def template_folder(previous: str | Path | None = None) -> Path:
+    """Return (and create) the templates folder, ``templates/`` in the user folder.
+
+    Before 1.4 templates lived in Qt's application-data folder; pass that
+    folder as *previous* and its templates are copied over once (see
+    :func:`copy_previous_templates`).
+    """
+    folder = user_folder() / "templates"
+    folder.mkdir(parents=True, exist_ok=True)
+    if previous:
+        copy_previous_templates(Path(previous), folder)
+    return folder
+
+
+def copy_previous_templates(source: Path, target: Path) -> list[Path]:
+    """Copy templates from *source* into *target* once; return the copies.
+
+    Existing files in *target* are never replaced and *source* is left as it
+    is.  A marker file records the copy; it is written only when every
+    template was copied, so a failed copy is retried at the next start.
+    """
+    marker = target / MIGRATION_MARKER
+    try:
+        if marker.exists() or not source.is_dir() or source.resolve() == target.resolve():
+            return []
+        copied = []
+        for path in sorted(source.glob(f"*{TEMPLATE_SUFFIX}")):
+            destination = target / path.name
+            if not destination.exists():
+                shutil.copy2(path, destination)
+                copied.append(destination)
+        marker.write_text(f"Templates copied from {source}\n", encoding="utf-8")
+    except OSError as exc:
+        log.warning("Could not copy templates from %s: %s", source, exc)
+        return []
+    if copied:
+        log.info("Copied %d template(s) from %s to %s", len(copied), source, target)
+    return copied
 
 
 def _write_document(path: str | Path, document: dict[str, Any]) -> Path:

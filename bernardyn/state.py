@@ -8,9 +8,23 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+#: Environment variable naming another folder for Bernardyn's own files.
+USER_FOLDER_ENV = "BERNARDYN_HOME"
+
+
+def user_folder() -> Path:
+    """Return the folder for Bernardyn's own files.
+
+    It holds ``state.json``, ``logs/`` and ``templates/``.  The default is
+    ``~/.bernardyn``; the ``BERNARDYN_HOME`` environment variable names
+    another folder (used by the tests so they never touch the real one).
+    """
+    override = os.environ.get(USER_FOLDER_ENV, "").strip()
+    return Path(override).expanduser() if override else Path.home() / ".bernardyn"
+
 
 class UserState:
-    """Persist non-scientific UI choices in ``~/.bernardyn/state.json``.
+    """Persist non-scientific UI choices in ``state.json`` in :func:`user_folder`.
 
     This state is intentionally separate from portable graph packages. A bad
     or manually edited file is treated as an empty state rather than blocking
@@ -18,7 +32,7 @@ class UserState:
     """
 
     def __init__(self, path: str | Path | None = None) -> None:
-        self.path = Path(path) if path is not None else Path.home() / ".bernardyn" / "state.json"
+        self.path = Path(path) if path is not None else user_folder() / "state.json"
         self.values: dict[str, Any] = self._read()
         # Keys set since the last save.  Several windows (each with its own
         # UserState) share one file: save() writes only these keys over what

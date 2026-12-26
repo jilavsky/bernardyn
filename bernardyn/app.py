@@ -14,6 +14,7 @@ from bernardyn.gui import raised_buttons
 from bernardyn.gui._qt import QApplication, Qt, QTimer
 from bernardyn.gui.icon import set_app_icon
 from bernardyn.gui.main_window import MainWindow
+from bernardyn.state import user_folder
 
 
 class WorkspaceWindowManager:
@@ -60,7 +61,8 @@ class WorkspaceWindowManager:
         return window
 
 
-LOG_DIRECTORY = Path.home() / ".bernardyn" / "logs"
+#: Log folder inside :func:`bernardyn.state.user_folder`.
+LOG_FOLDER_NAME = "logs"
 LOG_FILE_NAME = "bernardyn.log"
 log = logging.getLogger("bernardyn")
 
@@ -83,7 +85,7 @@ def configure_logging(level: str = "INFO", directory: Path | None = None) -> Pat
         stream = logging.StreamHandler()
         stream.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
         root.addHandler(stream)
-    folder = directory or LOG_DIRECTORY
+    folder = directory or user_folder() / LOG_FOLDER_NAME
     try:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / LOG_FILE_NAME

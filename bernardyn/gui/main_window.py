@@ -91,6 +91,7 @@ from bernardyn.template.graph_templates import (
     rename_template,
     save_template,
     template_file_name,
+    template_folder,
     template_summary,
 )
 
@@ -2827,10 +2828,10 @@ class MainWindow(QMainWindow):
         )
 
     def _template_folder(self) -> Path:
-        root = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
-        folder = Path(root) / "templates"
-        folder.mkdir(parents=True, exist_ok=True)
-        return folder
+        # Templates moved from Qt's application-data folder to the user
+        # folder (next to state.json and logs) in 1.4; copy older ones once.
+        previous = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+        return template_folder(Path(previous) / "templates" if previous else None)
 
     def _save_template(self) -> None:
         graph = self._current_graph()
