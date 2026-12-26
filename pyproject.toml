@@ -83,3 +83,8 @@ line-length = 100
 select = ["E", "F", "W", "I", "UP", "B"]
 # E741 stays off: I, l, Q are physics notation (intensity, level, Q).
 ignore = ["E501", "E741", "E701", "E702", "E402"]
+
+[tool.ruff.format]
+# Byte-identical vendored copy of pyIrena's file (house rule): never reformat
+# it here; pyIrena's sync script compares the bytes.
+exclude = ["bernardyn/gui/raised_buttons.py"]
