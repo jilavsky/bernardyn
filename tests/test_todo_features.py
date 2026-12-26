@@ -148,9 +148,8 @@ def test_tick_label_styles_per_axis(qapp):
     """TODO N05: 10ⁿ on log axes, a common ×10ⁿ on linear axes, or plain numbers."""
     from dataclasses import replace
 
-    from bernardyn.renderers.plot2d import Plot2DWidget
-
     from bernardyn.core.models import GraphDocument
+    from bernardyn.renderers.plot2d import Plot2DWidget
 
     graph = GraphDocument()
     graph = replace(
