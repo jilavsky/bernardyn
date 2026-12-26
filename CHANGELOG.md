@@ -36,6 +36,9 @@ behavior changes.
 
 ### Added
 
+- **Result summary in the inspector** for curves from saved pyIrena results:
+  χ², time, program and key values (Unified Fit levels, volume fraction, Rg,
+  Simple Fits parameters …), also kept in saved packages.
 - **Apply template, choose parts…**: apply only a template's style (series
   styles, axis appearance, page) or any chosen parts, keeping the graph's
   title, labels, view and annotations.

@@ -48,6 +48,7 @@ from bernardyn.gui.widgets import (
     guard_wheel,
     parse_number,
 )
+from bernardyn.io.results import result_summary
 
 __all__ = [
     "InspectorWidget",
@@ -570,6 +571,13 @@ class InspectorWidget(QScrollArea):
         self.mixed_note.setStyleSheet("color: #6b5900")
         self.mixed_note.setVisible(False)
         form.addRow("", self.mixed_note)
+        # The saved result a curve came from: χ², time, program, key values (TODO N14).
+        self.result_note = QLabel(group)
+        self.result_note.setWordWrap(True)
+        self.result_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.result_note.setVisible(False)
+        form.addRow("Result:", self.result_note)
+        self._series_form = form
         # The view's parameters (I₀, Rg) for the current series, with unit and
         # origin (TODO N07).  Filled by _sync_view_parameters.
         self.parameters_box = QWidget(group)
@@ -1229,6 +1237,12 @@ class InspectorWidget(QScrollArea):
             "" if series.q_range[1] is None else format_scientific(series.q_range[1])
         )
         self._sync_view_parameters(series)
+        dataset = self._datasets.get(series.dataset_id)
+        summary = result_summary(dataset.metadata) if dataset is not None else None
+        self.result_note.setText(summary or "")
+        self.result_note.setVisible(bool(summary))
+        if caption := self._series_form.labelForField(self.result_note):
+            caption.setVisible(bool(summary))
         self._syncing = False
 
     def _sync_view_parameters(self, series: SeriesView) -> None:

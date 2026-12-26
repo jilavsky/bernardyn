@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -18,6 +19,9 @@ from bernardyn.io.access import SOURCE_ACCESS_LOCK, serialized
 from bernardyn.io.sources import ScatteringRecord
 
 __all__ = [
+    "KEY_VALUES_LIMIT",
+    "result_key_values",
+    "result_summary",
     "CUMUL_NUMBER_DIST_UNITS",
     "NUMBER_DIST_UNITS",
     "ResultBundle",
@@ -545,6 +549,9 @@ def _result_context(
         "program": result.get("program"),
         "chi_squared": result.get("chi_squared"),
         "fit_quality": result.get("fit_quality"),
+        # The few values users read first (TODO N14); kept with the curves
+        # in saved packages (free-form metadata, so older versions keep it).
+        "key_values": result_key_values(descriptor.analysis, result),
     }
     provenance = {
         "source_name": descriptor.path.name,
@@ -554,6 +561,83 @@ def _result_context(
         "result": result_metadata,
     }
     return fingerprint, result_metadata, provenance
+
+
+#: Most key values listed per result.
+KEY_VALUES_LIMIT = 16
+
+
+def _scalar(value):
+    """A finite float, a short string, or None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, str):
+        return value if len(value) <= 40 else None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def result_key_values(analysis: str, result: Mapping[str, Any]) -> dict[str, float | str]:
+    """The values a user reads first in a saved result, by Irena's names (TODO N14)."""
+    values: dict[str, Any] = {}
+
+    def take(name: str, value) -> None:
+        if (scalar := _scalar(value)) is not None and len(values) < KEY_VALUES_LIMIT:
+            values[name] = scalar
+
+    take("reduced χ²", result.get("reduced_chi_squared"))
+    if analysis == "unified_fit":
+        take("background", result.get("background"))
+        for level in result.get("levels") or []:
+            if isinstance(level, Mapping):
+                number = _scalar(level.get("level_number"))
+                label = f"L{int(number)}" if isinstance(number, float) else "L"
+                for key in ("Rg", "G", "B", "P"):
+                    take(f"{label} {key}", level.get(key))
+    elif analysis == "size_distribution":
+        for key in ("volume_fraction", "rg", "r_rms_volume", "shape", "method", "background"):
+            take(key, result.get(key))
+    elif analysis == "modeling":
+        take("background", result.get("background"))
+        for population in result.get("populations") or []:
+            if isinstance(population, Mapping) and population.get("enabled", True):
+                index = population.get("population_index", "")
+                derived = population.get("derived") or {}
+                take(f"P{index} volume_fraction", derived.get("volume_fraction"))
+                take(f"P{index} Rg", derived.get("Rg"))
+    elif analysis == "simple_fits":
+        take("model", result.get("model"))
+        for key, value in (result.get("params") or {}).items():
+            take(str(key), value)
+    elif analysis == "carbon_fit":
+        derived = result.get("derived") or {}
+        for key in ("L_a", "L_c", "N_layers", "S_mp_m2_g"):
+            take(key, derived.get(key))
+    elif analysis == "waxs_peakfit":
+        take("peaks", result.get("n_peaks"))
+        take("background", result.get("bg_shape"))
+    return values
+
+
+def result_summary(metadata: Mapping[str, Any]) -> str | None:
+    """One paragraph about the saved result a curve came from, or None."""
+    result = metadata.get("bernardyn_result") if isinstance(metadata, Mapping) else None
+    if not isinstance(result, Mapping) or not result.get("analysis"):
+        return None
+    head = [str(result.get("title") or result["analysis"])]
+    if result.get("program"):
+        head.append(str(result["program"]))
+    if stamp := str(result.get("timestamp") or "").strip():
+        head.append(stamp.replace("T", " ")[:16])
+    parts = [", ".join(head)]
+    if (chi := _scalar(result.get("chi_squared"))) is not None and not isinstance(chi, str):
+        parts.append(f"χ² = {chi:.4g}")
+    for name, value in (result.get("key_values") or {}).items():
+        parts.append(f"{name} = {value:.4g}" if isinstance(value, float) else f"{name} = {value}")
+    return " · ".join(parts)
 
 
 @serialized

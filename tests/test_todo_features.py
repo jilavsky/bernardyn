@@ -565,3 +565,24 @@ def test_live_edits_merge_into_one_undo_step(window, monkeypatch):
     assert window.controller.workspace.graph(graph_id).series[0].style.line_width == 3.0
     window.undo_stack.undo()
     assert window.controller.workspace.graph(graph_id).series[0].style.line_width == 1.5
+
+
+def test_result_summary_in_the_inspector(window):
+    """TODO N14: χ², timestamp, program and key values of a saved result."""
+    from pathlib import Path
+
+    fixture = Path(__file__).parents[1] / "testData" / "Al_Mg_Si__40C_0min_0498.h5"
+    if not fixture.is_file():
+        pytest.skip("testData fixture is not available")
+    window._import_result_selection([fixture], {"unified_fit": ("residuals",)})
+    window.wait_for_jobs()
+    window._sync_inspector()
+    note = window.inspector.result_note
+    assert not note.isHidden()
+    text = note.text()
+    assert text.startswith("Unified Fit, pyirena, 2026-09-15")
+    assert "χ² = 7275" in text and "L1 Rg = 5060" in text
+
+    from bernardyn.io.results import result_summary
+
+    assert result_summary({}) is None  # a plain curve has no result summary

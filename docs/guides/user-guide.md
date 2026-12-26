@@ -231,6 +231,10 @@ is also covered there).
   unit (I₀ in the data's intensity unit, Rg in Å) and where it came from
   (the file's pyIrena Simple Fits result, the data's metadata, or entered).
   Edit a value to change it for that series only.
+- A curve from a saved pyIrena result shows **Result**: the analysis,
+  program and time, χ² and the values read first in Irena (Unified Fit
+  levels' Rg, G, B, P; Size Distribution volume fraction and Rg; Simple Fits
+  parameters …).
 - Symbols: circle, square, four triangles, diamond, pentagon, hexagon, star,
   plus and cross; uncheck **Filled** for open symbols (a 1 pt outline).
 - With several rows selected, a style, colour, multiplier, offset or Q-range
