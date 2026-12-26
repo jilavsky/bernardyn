@@ -49,3 +49,20 @@ refuse such a package as invalid (they do not check
 `minimum_reader_version`, which is informational), so a writer that adds a
 kind or role should record `1.2.0` there. A change that alters the meaning of
 existing fields still needs a new schema version.
+
+## Optional fields added within version 3 (from Bernardyn 1.4)
+
+These fields have defaults, so packages written before them open unchanged.
+Readers from 1.0 on keep fields they do not know in `extras` and write them
+back on save, so an older Bernardyn draws its default and does not lose the
+setting:
+
+| Object | Field | Default | Meaning |
+|---|---|---|---|
+| axis (`x_axis`, `y_axis`) | `tick_labels` | `"auto"` | `"auto"`, `"power"` (10ⁿ on log axes, a common ×10ⁿ on linear axes) or `"plain"`; unknown values draw as `"auto"` |
+| `legend` | `offset` | `null` | `[x, y]` points from the nearest plot-area corner (negative x: from the right, negative y: from the bottom); `null` uses `position` |
+| series `style` | `symbol_filled` | `true` | `false` draws an open (outline) symbol |
+
+Curves from saved pyIrena results also carry `key_values` (a few named
+numbers and strings, such as `"L1 Rg"`) in their `bernardyn_result`
+metadata, which is free-form.

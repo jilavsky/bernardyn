@@ -71,37 +71,10 @@ Check by hand:
 
 ## 4. Small features (ranked by value)
 
-- **N01** PDF (vector) and TIFF export, also in API/CLI/MCP (`QPdfWriter`,
-  page = `width_in × height_in`). Journals ask for PDF/EPS/TIFF.
-- **N02** **Use current zoom as limits** button and an obvious reset; a mouse
-  zoom is lost on save/reopen and absent from headless output.
-- **N03** Open a package from the command line, by double-click
-  (`QFileOpenEvent` on macOS), and by dropping it on the window.
-- **N04** Cursor read-out in the status bar (X/Y in data units); later the
-  nearest point's series, source row and uncertainties.
-- **N05** Publication tick labels: uniform `10ⁿ` on log axes, a common
-  exponent on linear axes.
-- **N06** Apply style, multiplier, offset, range to all selected series, with
-  mixed-value indicators, one Undo step.
-- **N07** Per-series view parameters (I₀, Rg) in the inspector, with value,
-  unit and origin.
-- **N08** Free legend position: store the dragged offset in `LegendSpec`.
-- **N09** Open symbols and more shapes (×, star, triangle variants).
-- **N10** `q_unit` and `error_fraction` per input in API/CLI/MCP;
-  `bernardyn-plot --version`; a displayed-data CSV output.
-- **N11** Auto-refresh of the File browser list while data are collected.
-- **N12** Apply only a template's style (not title, labels, annotations,
-  notes), or choose what is applied.
-- **N13** Merge live spin-box edits into one Undo step (`mergeWith`).
-- **N14** Result summary in the inspector: χ², timestamp, program and key
-  scalars from `bernardyn_result` metadata.
-- Show batch intent beside Add: file count, eligible data/results, target
-  graph; for Replace, the pairing order.
-- Shared graph-compatibility rules for Add/Replace/Copy/Move/workspace
-  import, based on X/Y semantics, units and result role (preview already has
-  some); warn or route incompatible inputs.
-- Recolour by sample/result group so presets keep a file's data, fit and
-  components in one colour.
+N01-N14 and the batch-intent, compatibility-rule and recolour-by-sample
+items shipped on branch `chore/todo-defects-housekeeping` (see CHANGELOG,
+Unreleased). To discuss before any work:
+
 - Reduce duplicate controls between Data browser and Inspector; a compact
   "1D essentials" inspector; test laptop-size windows and keyboard use.
 - Optional, after feedback: linked data/fit + residual panels.
