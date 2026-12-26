@@ -643,3 +643,20 @@ def test_m15_recent_workspaces_on_a_missing_drive_are_kept(window, tmp_path):
     window.restore_last_workspace()
     assert window.user_state.get(RECENT_WORKSPACES_KEY) == [missing]
     assert window.user_state.get(LAST_WORKSPACE_PATH_KEY) == missing
+
+
+# ------------------------------------------------ M19 3-D scene scale
+
+
+def test_m19_3d_data_are_drawn_in_a_fixed_box():
+    from bernardyn.renderers.opengl import BOX_X, BOX_Z, OpenGLPlotWidget
+
+    x = np.linspace(0.001, 0.3, 50)
+    z = 1e4 * np.exp(-x * 30)
+    x_map, z_map = OpenGLPlotWidget._box_mapping([(x, z), (x, 2 * z)])
+    assert x_map(x).min() == pytest.approx(-BOX_X / 2)
+    assert x_map(x).max() == pytest.approx(BOX_X / 2)
+    assert z_map(2 * z).max() == pytest.approx(BOX_Z)
+    assert z_map(z).min() >= 0
+    constant_x, _ = OpenGLPlotWidget._box_mapping([(np.full(3, 5.0), np.ones(3))])
+    assert np.all(np.isfinite(constant_x(np.full(3, 5.0))))

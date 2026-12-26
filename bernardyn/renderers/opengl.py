@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -16,15 +18,25 @@ from bernardyn.core.models import GraphDocument, PlotSeries
 from bernardyn.gui._qt import (
     QBuffer,
     QByteArray,
+    QColor,
     QImage,
     QIODevice,
     QLabel,
     QMatrix4x4,
+    Qt,
     QVBoxLayout,
     QWidget,
 )
 
 log = logging.getLogger(__name__)
+
+#: Size of the box the data are drawn in, in scene units: X (Q) spans
+#: -BOX_X/2 … BOX_X/2 over the grid and Z (intensity) 0 … BOX_Z along the
+#: axis item, whatever the data units.  Raw plot coordinates (a curve 10⁴
+#: tall and 0.3 wide on linear axes) put the data outside a camera at
+#: distance 40 (review 2026-12, M19).  ``renderer_data`` keeps plot units.
+BOX_X = 20.0
+BOX_Z = 10.0
 
 
 _OPENGL_CONTEXT_PROBE = """
@@ -159,8 +171,9 @@ class OpenGLPlotWidget(QWidget):
         self._items.clear()
         self._renderer_data.clear()
         self.caption.setText(graph.title)
-        background = tuple(channel / 255 for channel in graph.background[:3])
-        self.view.setBackgroundColor(background)
+        # pg.mkColor reads a tuple as 0-255 channels: the former 0-1 floats
+        # made every 3-D background (nearly) black.
+        self.view.setBackgroundColor(QColor(*graph.background[:3]))
         camera = graph.renderer_config.get("camera", {})
         self.view.projection_mode = str(graph.renderer_config.get("projection", "perspective"))
         self.view.setCameraPosition(
@@ -189,7 +202,7 @@ class OpenGLPlotWidget(QWidget):
         else:
             self._render_waterfall(graph, visible)
         if bool(graph.renderer_config.get("show_grid", True)):
-            self._add_axes(len(visible))
+            self._add_axes(len(visible), graph.x_axis.color)
 
     # Deliberately not named ``update``: that is Qt's own repaint slot.
     apply_graph = render
@@ -214,6 +227,27 @@ class OpenGLPlotWidget(QWidget):
         return x, z
 
     @staticmethod
+    def _box_mapping(coordinates) -> tuple:
+        """Functions taking plot X and Z to the drawing box (see ``BOX_X``)."""
+
+        def mapping(values: list[np.ndarray], low_box: float, high_box: float):
+            finite = [value[np.isfinite(value)] for value in values]
+            finite = [value for value in finite if len(value)]
+            if not finite:
+                return lambda value: value
+            low = min(float(np.min(value)) for value in finite)
+            high = max(float(np.max(value)) for value in finite)
+            if not high > low:
+                middle = 0.5 * (low_box + high_box)
+                return lambda value: np.asarray(value, dtype=float) - low + middle
+            scale = (high_box - low_box) / (high - low)
+            return lambda value: (np.asarray(value, dtype=float) - low) * scale + low_box
+
+        x_map = mapping([x for x, _ in coordinates], -BOX_X / 2, BOX_X / 2)
+        z_map = mapping([z for _, z in coordinates], 0.0, BOX_Z)
+        return x_map, z_map
+
+    @staticmethod
     def _series_positions(graph: GraphDocument, visible) -> np.ndarray:
         spacing = float(graph.renderer_config.get("spacing", 1.0))
         configured = graph.renderer_config.get("series_positions", {})
@@ -224,14 +258,21 @@ class OpenGLPlotWidget(QWidget):
 
     def _render_waterfall(self, graph, visible) -> None:
         series_positions = self._series_positions(graph, visible)
+        coordinates = [self._display_coordinates(graph, snapshot) for _, snapshot in visible]
+        x_map, z_map = self._box_mapping(coordinates)
+        y_center = float(np.mean(series_positions)) if len(series_positions) else 0.0
         positions: list[np.ndarray] = []
-        for series_position, (series_view, snapshot) in zip(series_positions, visible, strict=True):
-            x, z = self._display_coordinates(graph, snapshot)
+        for series_position, (series_view, _), (x, z) in zip(
+            series_positions, visible, coordinates, strict=True
+        ):
             pos = np.column_stack((x, np.full_like(x, series_position), z))
+            drawn = np.column_stack(
+                (x_map(x), np.full_like(x, series_position - y_center), z_map(z))
+            )
             rgba = tuple(channel / 255 for channel in series_view.style.color)
             rgba = (*rgba[:3], rgba[3] * series_view.style.opacity)
             item = self._gl.GLLinePlotItem(
-                pos=pos,
+                pos=drawn,
                 color=rgba,
                 width=max(1.0, series_view.style.line_width),
                 antialias=True,
@@ -264,16 +305,21 @@ class OpenGLPlotWidget(QWidget):
             rows.append(np.interp(grid, unique_x, unique_z))
         y = self._series_positions(graph, visible)
         surface = np.asarray(rows).T
+        x_map, z_map = self._box_mapping([(grid, surface)])
+        y_center = float(np.mean(y)) if len(y) else 0.0
         colors = np.empty((*surface.shape, 4), dtype=float)
         for column, (series_view, _) in enumerate(visible):
             rgba = np.asarray(series_view.style.color, dtype=float) / 255.0
             rgba[3] *= series_view.style.opacity
             colors[:, column, :] = rgba
         item = self._gl.GLSurfacePlotItem(
-            x=grid,
-            y=y,
-            z=surface,
-            colors=colors,
+            x=x_map(grid),
+            y=y - y_center,
+            z=z_map(surface),
+            # Flattened per vertex: PyQtGraph 0.14 documents (len(x), len(y),
+            # 4) but hands the array to MeshData unflattened, and every
+            # surface failed with an IndexError while painting.
+            colors=colors.reshape(-1, 4),
             smooth=False,
             computeNormals=False,
         )
@@ -287,24 +333,52 @@ class OpenGLPlotWidget(QWidget):
             surface_colors=colors,
         )
 
-    def _add_axes(self, count: int) -> None:
+    def _add_axes(self, count: int, color=(30, 30, 30, 255)) -> None:
         grid = self._gl.GLGridItem()
-        grid.setSize(x=20, y=max(10, count * 2), z=1)
+        grid.setSize(x=BOX_X, y=max(10, count * 2), z=1)
+        # The axis colour, faint: PyQtGraph's default grid is white, which
+        # vanished on the (default) white background.
+        grid.setColor(QColor(*color[:3], 90))
         self.view.addItem(grid)
         self._items.append(grid)
         axis = self._gl.GLAxisItem()
-        axis.setSize(x=10, y=max(5, count), z=10)
+        axis.setSize(x=BOX_X / 2, y=max(5, count), z=BOX_Z)
         self.view.addItem(axis)
         self._items.append(axis)
 
-    def capture_preview(self, width: int = 1600) -> bytes:
+    def capture_output_image(self, width: int | None = None) -> QImage:
+        """The scene at the document's pixel size (or ``width`` with its aspect).
+
+        The view is resized to the output size while grabbing, and the grab
+        (twice the size on a Retina display) is scaled to the exact pixels,
+        so exports, previews and clipboard copies have the document's size
+        and aspect ratio rather than the window's (review 2026-12, M19).
+        """
+        graph = self._graph
+        image_width = width or (graph.width_px if graph else 1600)
+        image_height = (
+            max(1, round(image_width * graph.height_px / graph.width_px)) if graph else 1000
+        )
+        ratio = self.view.devicePixelRatioF() or 1.0
         old_size = self.view.size()
-        if old_size.width() and width > old_size.width():
-            height = max(1, round(old_size.height() * width / old_size.width()))
-            self.view.resize(width, height)
-        image = self.view.grabFramebuffer()
-        if self.view.size() != old_size:
+        self.view.resize(max(1, round(image_width / ratio)), max(1, round(image_height / ratio)))
+        try:
+            image = self.view.grabFramebuffer()
+        finally:
             self.view.resize(old_size)
+        if image.isNull():
+            return image
+        if (image.width(), image.height()) != (image_width, image_height):
+            image = image.scaled(
+                image_width,
+                image_height,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        return image
+
+    def capture_preview(self, width: int = 1600) -> bytes:
+        image = self.capture_output_image(width)
         data = QByteArray()
         buffer = QBuffer(data)
         buffer.open(QIODevice.OpenModeFlag.WriteOnly)
@@ -314,14 +388,38 @@ class OpenGLPlotWidget(QWidget):
     capture_snapshot = capture_preview
 
     def save_image(self, path: str | Path, width: int | None = None) -> Path:
+        """Write the output image atomically, like the 2-D renderer."""
         destination = Path(path)
-        data = self.capture_preview(width or (self._graph.width_px if self._graph else 1600))
-        image = QImage.fromData(data, "PNG")
-        dpi = self._graph.dpi if self._graph else 300
+        if not destination.parent.is_dir():
+            raise FileNotFoundError(f"output directory does not exist: {destination.parent}")
+        image = self.capture_output_image(width)
+        if image.isNull():
+            raise OSError(f"could not save OpenGL image to {destination}")
+        if self._graph is None:
+            dpi = 300.0
+        else:
+            dpi = image.width() / self._graph.width_in
         image.setDotsPerMeterX(round(dpi / 0.0254))
         image.setDotsPerMeterY(round(dpi / 0.0254))
-        if image.isNull() or not image.save(str(destination)):
-            raise OSError(f"could not save OpenGL image to {destination}")
+        image_format = destination.suffix.lstrip(".").upper() or "PNG"
+        if image_format == "SVG":
+            raise ValueError("3-D graphs are exported as PNG or JPEG, not SVG")
+        handle = tempfile.NamedTemporaryFile(
+            prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent, delete=False
+        )
+        temporary = Path(handle.name)
+        handle.close()
+        try:
+            quality = 95 if image_format in {"JPG", "JPEG"} else -1
+            if not image.save(str(temporary), image_format, quality):
+                raise OSError(f"could not save OpenGL image to {destination}")
+            os.replace(temporary, destination)
+        except Exception:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         return destination
 
     def renderer_data(self) -> dict[str, np.ndarray]:
