@@ -357,6 +357,22 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         )
         self.files_panel.stateChanged.connect(self._save_files_panel_state)
         self.files_panel.previewRequested.connect(self._preview_file)
+        # What Add / Replace would do, kept up to date (TODO §4 batch intent).
+        self._intent_timer = QTimer(self)
+        self._intent_timer.setSingleShot(True)
+        self._intent_timer.setInterval(150)
+        self._intent_timer.timeout.connect(self._update_batch_intent)
+        selector = self.files_panel.selector
+        for signal in (
+            selector.file_list.itemSelectionChanged,
+            selector.data_list.itemChanged,
+            selector.results_list.itemChanged,
+            selector.contentsRead,
+            self.dataset_list.itemSelectionChanged,
+            self.tabs.currentChanged,
+            self.undo_stack.indexChanged,
+        ):
+            signal.connect(self._schedule_batch_intent)
         self.files_dock.setWidget(self.files_panel)
         self.files_dock.setMinimumWidth(300)
         self._place_files_dock()
@@ -1797,6 +1813,61 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         self.user_state.set(FILES_PANEL_KEY, self.files_panel.state())
         self.user_state.save()
         self.files_panel.settings_changed = False
+
+    #: Selections up to this size are read ahead so the intent line can count
+    #: their data; larger ones are read when Add is pressed.
+    INTENT_READ_LIMIT = 50
+
+    def _schedule_batch_intent(self, *_args) -> None:
+        self._intent_timer.start()
+
+    def _update_batch_intent(self) -> None:
+        """Say what Add and Replace would do with the File browser selection."""
+        panel = self.files_panel
+        selector = panel.selector
+        paths = selector.selected_paths()
+        graph = self._current_graph()
+        if not paths or graph is None:
+            panel.intent.setText("")
+            return
+        unread = [path for path in paths if not selector._is_read(path)]
+        reading = bool(unread) and len(paths) <= self.INTENT_READ_LIMIT
+        if reading:
+            selector.read_files(unread)
+        known = [path for path in paths if selector._is_read(path)]
+        locations = selector.selected_locations(known)
+        results = selector.selected_results(known)
+        parts = [f"{len(locations)} I(Q) data set(s)"]
+        if results:
+            kinds = sum(len(value) for value in results.values())
+            parts.append(f"{kinds} saved result kind(s)")
+        text = f"Add {len(paths)} file(s) to “{graph.title}”: " + ", ".join(parts)
+        if unread:
+            text += (
+                f" (reading {len(unread)} more…)" if reading else f" ({len(unread)} not read yet)"
+            )
+        series_ids = self._selected_series_ids()
+        if series_ids:
+            catalog = self.controller.workspace.datasets
+            labels = {
+                view.id: view.legend_label or catalog[view.dataset_id].label
+                for view in graph.series
+            }
+            if not unread and len(locations) != len(series_ids):
+                text += (
+                    f"\nReplace needs one data set per selected series: {len(series_ids)} "
+                    f"series, {len(locations)} data set(s)."
+                )
+            else:
+                pairs = [
+                    f"{location.display_name} → {labels[series_id]}"
+                    for location, series_id in zip(locations, series_ids, strict=False)
+                ]
+                more = len(series_ids) - len(pairs[:3])
+                text += (
+                    "\nReplace: " + "; ".join(pairs[:3]) + (f"; … {more} more" if more > 0 else "")
+                )
+        panel.intent.setText(text)
 
     def _selected_series_ids(self) -> tuple[str, ...]:
         """Series selected in the Data browser, in graph order."""

@@ -115,6 +115,12 @@ Kratky view), the panel says so instead. Axes left on automatic range widen
 to show the preview and return afterwards; fixed ranges are kept. Preview
 works in 2D graphs.
 
+Above **Add to graph**, a line says what the buttons will do: how many
+files, how many I(Q) data sets and saved result kinds will be added, and to
+which graph; with series selected in the Data browser, which file replaces
+which series (or why Replace cannot pair them). Up to 50 selected files are
+read ahead in the background for this count.
+
 **Watch folder** (off by default) is for data being collected: every 5 s,
 while the File browser is visible, it looks for new, removed and changed
 files in the shown folder (and its listed subfolders), keeping the

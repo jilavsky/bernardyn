@@ -286,6 +286,8 @@ class DataSelectorWidget(QWidget):
     currentPathChanged = Signal(object)
     #: After a Watch-folder check: (files added, files changed).
     folderChecked = Signal(int, int)
+    #: A file's contents were read in the background.
+    contentsRead = Signal()
 
     def __init__(
         self,
@@ -600,6 +602,7 @@ class DataSelectorWidget(QWidget):
             self._read_waiters.remove(waiter)
         for _unread, callback in ready:
             callback()
+        self.contentsRead.emit()
 
     def _files_read(self, generation: int, cancelled: bool) -> None:
         self._read_jobs.pop(generation, None)

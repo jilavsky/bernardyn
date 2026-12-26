@@ -36,6 +36,8 @@ behavior changes.
 
 ### Added
 
+- **What Add and Replace will do** is shown above the File browser buttons:
+  file and data counts, the target graph, and Replace's file → series pairing.
 - **Result summary in the inspector** for curves from saved pyIrena results:
   χ², time, program and key values (Unified Fit levels, volume fraction, Rg,
   Simple Fits parameters …), also kept in saved packages.

@@ -225,6 +225,11 @@ class FileBrowserPanel(QWidget):
         self.replace_button.clicked.connect(self.request_replace)
         self.message = StatusLabel(parent=self)
         self.message.setObjectName("fileBrowserMessage")
+        # What Add and Replace would do with the current selection (set by
+        # the main window, which knows the graph and the selected series).
+        self.intent = StatusLabel(parent=self, lines=3)
+        self.intent.setObjectName("fileBrowserIntent")
+        self.intent.setStyleSheet("color: palette(placeholder-text)")
 
         self.splitter = QSplitter(Qt.Orientation.Vertical, self)
         self.splitter.setChildrenCollapsible(False)
@@ -251,6 +256,7 @@ class FileBrowserPanel(QWidget):
         options_row.addWidget(self.watch_box)
         options_row.addWidget(self.preview_box)
         layout.addLayout(options_row)
+        layout.addWidget(self.intent)
         layout.addLayout(buttons)
         layout.addWidget(self.message)
 

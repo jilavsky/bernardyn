@@ -586,3 +586,33 @@ def test_result_summary_in_the_inspector(window):
     from bernardyn.io.results import result_summary
 
     assert result_summary({}) is None  # a plain curve has no result summary
+
+
+def test_batch_intent_says_what_add_and_replace_will_do(window, qapp, tmp_path):
+    """TODO §4: show file count, eligible data, target graph and Replace pairing."""
+    for name in ("x1.dat", "x2.dat"):
+        (tmp_path / name).write_text("0.01 1 0.1\n0.02 2 0.2\n", encoding="utf-8")
+    graph_id = _window_with_curve(window, _curve("old1"), _curve("old2"))
+    selector = window.files_panel.selector
+    selector.set_folder(tmp_path)
+    selector.file_list.selectAll()
+    window._update_batch_intent()  # reads the selection ahead, in the background
+    assert "reading" in window.files_panel.intent.text()
+    selector.wait_for_reads()
+    window._update_batch_intent()
+    title = window.controller.workspace.graph(graph_id).title
+    text = window.files_panel.intent.text()
+    assert text.startswith(f"Add 2 file(s) to “{title}”: 2 I(Q) data set(s)")
+    assert "Replace" not in text
+
+    window.dataset_list.selectAll()
+    window._update_batch_intent()
+    text = window.files_panel.intent.text()
+    assert "Replace: x1.dat → old1; x2.dat → old2" in text
+
+    window.dataset_list.clearSelection()
+    window.dataset_list.item(0).setSelected(True)
+    window._update_batch_intent()
+    assert "Replace needs one data set per selected series: 1 series, 2" in (
+        window.files_panel.intent.text()
+    )
