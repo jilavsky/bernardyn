@@ -376,7 +376,8 @@ class PlotService:
             plotted_points=plotted,
             masked_points=loaded - plotted,
             quantities=tuple(
-                f"{snapshot.x_label} [{snapshot.x_unit}] vs {snapshot.y_label} [{snapshot.y_unit}]"
+                f"{axis_label(snapshot.y_label, snapshot.y_unit)} vs "
+                f"{axis_label(snapshot.x_label, snapshot.x_unit)}"
                 for snapshot in snapshots.values()
             ),
             warnings=tuple(controller.graph_warnings(graph.id)),

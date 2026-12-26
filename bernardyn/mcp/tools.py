@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import logging
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from typing import Any
 
@@ -24,13 +25,61 @@ from bernardyn.core.colorscales import SERIES_PRESETS
 from bernardyn.core.controller import ApplicationController
 from bernardyn.core.models import AxisSpec
 from bernardyn.io.container import load_package
-from bernardyn.mcp.paths import output_path, resolve_input
+from bernardyn.mcp.paths import PathSecurityError, output_path, resolve_input
+
+log = logging.getLogger(__name__)
 
 TOOL_GROUPS = {
     "discovery": ("bernardyn_inspect_data", "bernardyn_list_plot_recipes"),
     "create": ("bernardyn_create_plot",),
     "package": ("bernardyn_describe_package", "bernardyn_export_plot"),
 }
+
+
+class UnknownGraphError(ValueError):
+    """A graph id that the package does not contain."""
+
+
+def run_tool(operation: Callable[..., dict[str, Any]], *args, **kwargs) -> dict[str, Any]:
+    """Run one tool and return its result with ``ok``, or an error reply.
+
+    The functions in this module raise, as library functions should; the MCP
+    server calls them through here so an agent always gets
+    ``{"ok": false, "error": ..., "error_type": ..., "hint": ...}`` it can act
+    on, never a bare exception.
+    """
+    try:
+        result = operation(*args, **kwargs)
+    except Exception as exc:  # every failure becomes a reply the agent can read
+        return tool_error(exc)
+    return {"ok": True, **result}
+
+
+def tool_error(exc: BaseException) -> dict[str, Any]:
+    """Describe *exc* as an MCP error reply with a hint for the next call."""
+    message = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
+    if isinstance(exc, PathSecurityError):
+        hint = (
+            "Inputs must lie under BERNARDYN_DATA_ROOT when it is set; output_name must be a "
+            "simple file name (outputs go to BERNARDYN_OUTPUT_ROOT or the MCP cache)."
+        )
+    elif isinstance(exc, UnknownGraphError):
+        hint = "Call bernardyn_describe_package to list the package's graph ids."
+    elif isinstance(exc, FileExistsError):
+        hint = "Pass overwrite=true, or choose another output_name."
+    elif isinstance(exc, FileNotFoundError):
+        hint = "Check the path; it must name an existing file readable by the server."
+    elif isinstance(exc, PermissionError):
+        hint = "The file or graph cannot be used as requested; see the error text."
+    elif isinstance(exc, (ValueError, TypeError, KeyError)):
+        hint = (
+            "Check the arguments: call bernardyn_inspect_data for the file's capabilities and "
+            "bernardyn_list_plot_recipes for recipe ids and their inputs."
+        )
+    else:
+        log.exception("Unexpected error in a Bernardyn MCP tool")
+        hint = "Unexpected error; the server log (stderr) has the details."
+    return {"ok": False, "error": message, "error_type": type(exc).__name__, "hint": hint}
 
 
 def inspect_data(path: str) -> dict[str, Any]:
@@ -229,7 +278,13 @@ def export_plot(
         raise FileExistsError(f"output already exists: {destination}")
     controller = ApplicationController()
     loaded = controller.open_package(resolve_input(package_path))
-    graph = controller.workspace.graph(graph_id)
+    try:
+        graph = controller.workspace.graph(graph_id)
+    except KeyError:
+        known = ", ".join(graph.id for graph in controller.workspace.graphs) or "none"
+        raise UnknownGraphError(
+            f"package has no graph {graph_id!r} (graph ids: {known})"
+        ) from None
     if graph.id in loaded.read_only_graphs:
         raise PermissionError("cannot export a graph whose canonical data failed validation")
     graph = graph.with_output_size(width_px=width_px, height_px=height_px, dpi=dpi)

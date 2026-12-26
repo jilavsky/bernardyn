@@ -33,13 +33,13 @@ mcp = FastMCP(
 @mcp.tool()
 def bernardyn_inspect_data(path: str) -> dict[str, Any]:
     """Discovery: list one data file's scattering/result capabilities and warnings."""
-    return tools.inspect_data(path)
+    return tools.run_tool(tools.inspect_data, path)
 
 
 @mcp.tool()
 def bernardyn_list_plot_recipes() -> dict[str, Any]:
     """Discovery: list recipe IDs, tool groups, and concise guidance."""
-    return tools.list_plot_recipes()
+    return tools.run_tool(tools.list_plot_recipes)
 
 
 @mcp.tool()
@@ -73,7 +73,8 @@ def bernardyn_create_plot(
     show_legend: false hides the legend (useful for many curves).
     x_range/y_range: [min, max] in plotted units (Q in 1/angstrom); fixes the axis.
     """
-    return tools.create_plot_artifact(
+    return tools.run_tool(
+        tools.create_plot_artifact,
         recipe_id,
         input_paths=input_paths,
         result_path=result_path,
@@ -98,7 +99,7 @@ def bernardyn_create_plot(
 @mcp.tool()
 def bernardyn_describe_package(path: str) -> dict[str, Any]:
     """Package: inspect graphs, curve semantics and styles, recipes, and warnings without arrays."""
-    return tools.describe_package(path)
+    return tools.run_tool(tools.describe_package, path)
 
 
 @mcp.tool()
@@ -117,7 +118,8 @@ def bernardyn_export_plot(
     dpi alone keeps the stored page size and changes the pixel count (a
     sharper image of the same figure); width_px/height_px set the pixels.
     """
-    return tools.export_plot(
+    return tools.run_tool(
+        tools.export_plot,
         package_path,
         graph_id,
         output_name=output_name,

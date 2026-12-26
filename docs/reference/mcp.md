@@ -87,6 +87,13 @@ rejected unless `overwrite: true` is explicit. This avoids accidental output
 replacement during retries. Large canonical arrays remain in the package;
 tool responses contain only compact metadata and diagnostics.
 
+Every response carries `ok`. A failed call does not raise; it returns
+`{"ok": false, "error": "...", "error_type": "...", "hint": "..."}`, where
+`hint` names the next step (for example, an unknown `graph_id` points to
+`bernardyn_describe_package`, an existing output to `overwrite: true`). The
+diagnostics' `quantities` read like the axis labels, Y against X:
+`Intensity·q⁴ [cm⁻¹·Å⁻⁴] vs q⁴ [Å⁻⁴]`.
+
 ## Example workflow
 
 1. Call `bernardyn_inspect_data` for a saved `.h5` file.
