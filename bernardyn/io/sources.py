@@ -83,23 +83,65 @@ def _attrs(obj: h5py.Group | h5py.Dataset) -> dict[str, Any]:
     return {str(key): _decode(value) for key, value in obj.attrs.items()}
 
 
-def _q_unit_metadata(path: Path, internal_path: str | None) -> dict[str, Any]:
-    """Report a simple Q-unit hint while browsing, without reading arrays."""
-    if not internal_path:
-        return {}
+#: Intensity unit given to data whose file states none.  Text files never
+#: carry a unit, and HDF5 arrays may lack the ``units`` attribute.  Such data
+#: used to be labelled cm⁻¹ and to count as compatible with calibrated data,
+#: so the mixed-unit warning never fired (review 2026-12, M22); they are
+#: now arbitrary units, flagged ``intensity_unit_missing`` in metadata and
+#: provenance, as a missing Q unit is.
+MISSING_INTENSITY_UNIT = "arb"
+
+_INTENSITY_NAMES = ("i", "intensity", "r", "data")
+
+
+def _stated_unit(attrs: Mapping[str, Any]) -> str | None:
+    """The ``units`` attribute as text, or None when absent or blank."""
+    unit = str(_decode(attrs.get("units")) or "").strip()
+    return unit or None
+
+
+def _intensity_unit(attrs: Mapping[str, Any]) -> tuple[str, bool]:
+    """(unit, missing) for an intensity array's attributes."""
+    unit = _stated_unit(attrs)
+    return (unit, False) if unit is not None else (MISSING_INTENSITY_UNIT, True)
+
+
+def _group_unit_metadata(group: h5py.Group) -> dict[str, Any]:
+    """Q and intensity unit hints for one open group, without reading arrays."""
+    names = {key.lower(): key for key in group.keys()}
+    info: dict[str, Any] = {}
+    q_name = next((names[key] for key in ("q", "qvec", "q_vector") if key in names), None)
+    if q_name is not None and isinstance(group[q_name], h5py.Dataset):
+        unit = _decode(group[q_name].attrs.get("units"))
+        info.update({"q_unit_missing": not bool(str(unit or "").strip()), "q_unit": unit})
+    signal = _decode(group.attrs.get("signal"))
+    i_name = (
+        signal
+        if isinstance(signal, str) and signal in group
+        else next((names[key] for key in _INTENSITY_NAMES if key in names), None)
+    )
+    if i_name is not None and isinstance(group[i_name], h5py.Dataset):
+        info["intensity_unit_missing"] = _stated_unit(group[i_name].attrs) is None
+    return info
+
+
+def _unit_metadata(path: Path, internal_paths: list[str | None]) -> dict[str | None, dict[str, Any]]:
+    """Unit hints for several groups of one file, opening it once."""
+    found: dict[str | None, dict[str, Any]] = {}
     try:
         with h5py.File(path, "r") as handle:
-            group = handle[internal_path]
-            if not isinstance(group, h5py.Group):
-                return {}
-            names = {key.lower(): key for key in group.keys()}
-            q_name = next((names[key] for key in ("q", "qvec", "q_vector") if key in names), None)
-            if q_name is None or not isinstance(group[q_name], h5py.Dataset):
-                return {}
-            unit = _decode(group[q_name].attrs.get("units"))
-            return {"q_unit_missing": not bool(str(unit or "").strip()), "q_unit": unit}
-    except (OSError, KeyError):
+            for internal_path in internal_paths:
+                if not internal_path:
+                    continue
+                try:
+                    group = handle[internal_path]
+                except KeyError:
+                    continue
+                if isinstance(group, h5py.Group):
+                    found[internal_path] = _group_unit_metadata(group)
+    except OSError:
         return {}
+    return found
 
 
 #: pyIrena Simple Fits models whose fitted parameters *are* the Guinier I0
@@ -338,7 +380,7 @@ class HDF5SourceAdapter:
                         variant="slit-smeared" if "smr" in name.lower() else "default",
                         metadata={
                             "mapping": {"q": q_name, "intensity": i_name},
-                            **_q_unit_metadata(path, group_path),
+                            **_group_unit_metadata(obj),
                         },
                     )
                 )
@@ -372,6 +414,7 @@ class HDF5SourceAdapter:
             from pyirena.io import discover_scattering
 
             discovered_locations = discover_scattering(path)
+            units = _unit_metadata(path, [item.internal_path for item in discovered_locations])
             locations = [
                 ScatteringLocation(
                     path=item.path,
@@ -382,7 +425,7 @@ class HDF5SourceAdapter:
                     metadata={
                         **dict(item.metadata),
                         "discovery_index": index,
-                        **_q_unit_metadata(path, item.internal_path),
+                        **units.get(item.internal_path, {}),
                     },
                 )
                 for index, item in enumerate(discovered_locations)
@@ -403,6 +446,7 @@ class HDF5SourceAdapter:
                 return []
         except Exception:
             return []
+        units = _unit_metadata(path, [str(item["path"]) for item in discovered])
         locations = [
             ScatteringLocation(
                 path=path,
@@ -413,7 +457,7 @@ class HDF5SourceAdapter:
                 metadata={
                     "entry": item.get("entry"),
                     "name": item.get("name"),
-                    **_q_unit_metadata(path, str(item["path"])),
+                    **units.get(str(item["path"]), {}),
                 },
             )
             for item in discovered
@@ -457,13 +501,20 @@ class HDF5SourceAdapter:
             else:
                 provenance = record.provenance
                 record_q_unit = record.q_unit
+            # pyIrena's reader turns a missing unit into 1/cm; discovery
+            # recorded whether the file stated one.
+            record_intensity_unit = record.intensity_unit
+            if location.metadata.get("intensity_unit_missing"):
+                record_intensity_unit = MISSING_INTENSITY_UNIT
+                metadata["intensity_unit_missing"] = True
+                provenance = {**dict(provenance), "intensity_unit_missing": True}
             return ScatteringRecord(
                 q=record.q,
                 intensity=record.intensity,
                 uncertainty=record.uncertainty,
                 dq=record.dq,
                 q_unit=record_q_unit,
-                intensity_unit=record.intensity_unit,
+                intensity_unit=record_intensity_unit,
                 label=_dataset_label(location),
                 metadata=metadata,
                 provenance=provenance,
@@ -523,13 +574,16 @@ class HDF5SourceAdapter:
         missing_q_unit = not bool(source_q_unit)
         if missing_q_unit:
             metadata["q_unit_assumed"] = q_unit
+        intensity_unit, missing_intensity_unit = _intensity_unit(i_attrs)
+        if missing_intensity_unit:
+            metadata["intensity_unit_missing"] = True
         return ScatteringRecord(
             q=np.asarray(q, dtype=float),
             intensity=np.asarray(intensity, dtype=float),
             uncertainty=None if result.get("Error") is None else np.asarray(result["Error"], dtype=float),
             dq=None if result.get("dQ") is None else np.asarray(result["dQ"], dtype=float),
             q_unit=source_q_unit or q_unit,
-            intensity_unit=str(_decode(i_attrs.get("units", "1/cm"))),
+            intensity_unit=intensity_unit,
             label=_dataset_label(location),
             metadata=metadata,
             provenance={
@@ -538,6 +592,7 @@ class HDF5SourceAdapter:
                 "internal_path": location.internal_path,
                 "adapter": "pyirena.io.hdf5",
                 "variant": location.variant,
+                **({"intensity_unit_missing": True} if missing_intensity_unit else {}),
                 **({"q_unit_assumed": q_unit} if missing_q_unit else {}),
             },
             source_fingerprint=_fingerprint(location.path),
@@ -584,17 +639,19 @@ class HDF5SourceAdapter:
             dq = None if dq_name is None else np.asarray(group[dq_name][()], dtype=float)
             source_q_unit = str(_decode(q_dataset.attrs.get("units")) or "").strip()
             missing_q_unit = not bool(source_q_unit)
+            intensity_unit, missing_intensity_unit = _intensity_unit(i_dataset.attrs)
             return ScatteringRecord(
                 q=q,
                 intensity=intensity,
                 uncertainty=uncertainty,
                 dq=dq,
                 q_unit=source_q_unit or q_unit,
-                intensity_unit=str(_decode(i_dataset.attrs.get("units", "1/cm"))),
+                intensity_unit=intensity_unit,
                 label=_dataset_label(location),
                 metadata={
                     "group_attributes": _attrs(group),
                     **({"q_unit_assumed": q_unit} if missing_q_unit else {}),
+                    **({"intensity_unit_missing": True} if missing_intensity_unit else {}),
                     **_pyirena_fit_metadata(location.path, location.variant),
                 },
                 provenance={
@@ -604,6 +661,7 @@ class HDF5SourceAdapter:
                     "adapter": self.id,
                     "variant": location.variant,
                     **({"q_unit_assumed": q_unit} if missing_q_unit else {}),
+                    **({"intensity_unit_missing": True} if missing_intensity_unit else {}),
                 },
                 source_fingerprint=_fingerprint(location.path),
                 uncertainty_kind=_stored_uncertainty_kind(uncertainty),
@@ -652,15 +710,17 @@ class TextSourceAdapter:
                 uncertainty=record.uncertainty,
                 dq=record.dq,
                 q_unit=record.q_unit,
-                intensity_unit=record.intensity_unit,
+                # A text file states no intensity unit (pyIrena says 1/cm).
+                intensity_unit=MISSING_INTENSITY_UNIT,
                 label=record.label,
                 metadata={
                     **dict(record.metadata),
+                    "intensity_unit_missing": True,
                     # pyIrena fills a missing third column with
                     # error_fraction x I and does not say so.
                     "uncertainties_synthesized": 0 if measured else len(record.q),
                 },
-                provenance=record.provenance,
+                provenance={**dict(record.provenance), "intensity_unit_missing": True},
                 source_fingerprint=record.source_fingerprint,
                 uncertainty_kind=UNCERTAINTY_MEASURED if measured else UNCERTAINTY_ESTIMATED,
             )
@@ -703,9 +763,10 @@ class TextSourceAdapter:
             uncertainty=uncertainty,
             dq=dq,
             q_unit="1/angstrom",
-            intensity_unit="1/cm",
+            intensity_unit=MISSING_INTENSITY_UNIT,
             label=location.path.stem,
             metadata={
+                "intensity_unit_missing": True,
                 "rows_loaded": len(rows),
                 "rows_skipped": skipped,
                 "uncertainties_synthesized": int(np.count_nonzero(bad_error)),
@@ -716,6 +777,7 @@ class TextSourceAdapter:
                 "source_path": str(location.path),
                 "adapter": self.id,
                 "q_unit_assumed": q_unit,
+                "intensity_unit_missing": True,
             },
             source_fingerprint=_fingerprint(location.path),
             uncertainty_kind=(

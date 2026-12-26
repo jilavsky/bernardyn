@@ -531,3 +531,45 @@ def test_c2_glob_filters_match(tmp_path):
     assert not make_file_matcher("*.h5")("sample.dat")
     assert make_file_matcher("*_25C")("sample_25C.h5")
     assert make_file_matcher("_25C")("sample_25C.h5")
+
+
+# --------------------------------------------- M22 unitless intensity
+
+
+def test_m22_text_data_are_arbitrary_units(tmp_path):
+    from bernardyn.io.sources import builtin_sources
+
+    path = tmp_path / "s.dat"
+    np.savetxt(path, np.c_[Q, I, 0.05 * I])
+    sources = builtin_sources()
+    (location,) = sources.select_preferred_locations(sources.discover_path(path))
+    dataset = sources.load_location(location, q_unit="1/A", error_fraction=0.05).to_dataset()
+    assert dataset.intensity_unit == "arb"
+    assert dataset.metadata["intensity_unit_missing"] is True
+    controller = ApplicationController()
+    graph_id = controller.workspace.graphs[0].id
+    controller.add_dataset(dataset, graph_id=graph_id)
+    assert controller.workspace.graph(graph_id).y_axis.label == "Intensity [arb. units]"
+    controller.add_dataset(_dataset("calibrated"), graph_id=graph_id)
+    assert any("unit" in warning.lower() for warning in controller.graph_warnings(graph_id))
+
+
+@pytest.mark.parametrize("units", [None, "1/cm"])
+def test_m22_hdf5_intensity_unit_follows_the_file(tmp_path, units):
+    import h5py
+
+    from bernardyn.io.sources import builtin_sources
+
+    path = tmp_path / "plain.h5"
+    with h5py.File(path, "w") as handle:
+        group = handle.create_group("data")
+        group["q"] = Q
+        group["q"].attrs["units"] = "1/angstrom"
+        group["intensity"] = I
+        if units:
+            group["intensity"].attrs["units"] = units
+    sources = builtin_sources()
+    (location,) = sources.select_preferred_locations(sources.discover_path(path))
+    dataset = sources.load_location(location, q_unit="1/A").to_dataset()
+    assert dataset.intensity_unit == (units or "arb")
+    assert dataset.metadata.get("intensity_unit_missing", False) is (units is None)

@@ -224,6 +224,12 @@ is also covered there).
   hovering over a dataset shows whether its uncertainty is measured or
   estimated, the graph lists a warning while estimated error bars are shown,
   and Igor ITX and H5XP exports note it beside the data.
+- Intensity is labelled with the unit its file states. Text files state no
+  unit, and some HDF5 arrays lack a `units` attribute; such data are shown in
+  **arb. units**, never as cm⁻¹, and their provenance records
+  `intensity_unit_missing`. Adding them to a graph of calibrated (cm⁻¹) data
+  gives the mixed-units warning. Edit the Y axis label if you know the data
+  are calibrated.
 
 (user-guide-edit)=
 ## Edit a graph
@@ -236,7 +242,9 @@ Use the **Graph** tab in the right-side inspector for graph-wide settings.
   Bernardyn remains open and shows a 2-D offset-waterfall fallback instead;
   the status bar explains why and the 3-D graph settings are retained.
 - Set axis labels, logarithmic axes, automatic or fixed ranges, grid lines,
-  axis colour, and width. A fixed range may give only a minimum or only a
+  axis colour, and width. Titles, axis labels and legend labels are shown as
+  typed, except for the tags `<sup>`, `<sub>`, `<i>`, `<b>` (used in pairs)
+  and `<br>`: `I·q<sup>4</sup>` gives a superscript 4. A fixed range may give only a minimum or only a
   maximum; the other side follows the data. Limits on a log axis must be
   positive; an edit that breaks this is refused with an explanation below
   the range fields. Numeric arrow controls redraw while they are used,
@@ -249,10 +257,13 @@ Use the **Graph** tab in the right-side inspector for graph-wide settings.
   fixed axis limits. If limits are set, the status bar says so; they return
   when the data or axes change and are always used for exported images.
   Automatic ranges follow the data points only, not their error bars.
+  On a log axis, an error bar that reaches zero or below (dI ≥ I) runs to the
+  bottom of the axis, as in Igor.
 - Enable **Show top and right axes** under **Box axes** to draw a boxed 2-D
   plot. The added axes carry tick marks but no duplicate numeric labels.
 - Leave **Show minor tick labels** off for dense log plots. Major labels and
-  all tick marks remain visible. Enable it only when there is enough room for
+  all tick marks remain visible. A log axis showing less than two decades
+  labels multiples of the decade (2, 3, 5 …) so it is never without numbers. Enable it only when there is enough room for
   minor labels.
 - Tick labels always use the plotted data values; Bernardyn does not apply a
   hidden SI-prefix multiplier to a log axis.
