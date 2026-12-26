@@ -64,6 +64,7 @@ from PySide6.QtGui import (
     QIcon,
     QImage,
     QImageWriter,
+    QKeyEvent,
     QKeySequence,
     QMatrix4x4,
     QPageSize,
@@ -137,6 +138,7 @@ os.environ.setdefault("PYQTGRAPH_QT_LIB", QT_BINDING)
 
 __all__ = [
     "QImageWriter",
+    "QKeyEvent",
     "QMarginsF",
     "QPageSize",
     "QPdfWriter",

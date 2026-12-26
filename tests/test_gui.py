@@ -310,11 +310,8 @@ def test_dataset_filters_apply_to_the_browser_and_inspector(qapp):
     assert window.dataset_list.count() == 1
     assert "model" in window.dataset_list.item(0).text()
     assert not window.dataset_list.dragEnabled()
-    window.inspector.series_filter.setCurrentIndex(
-        window.inspector.series_filter.findData("unified_fit_fit")
-    )
-    assert window.inspector.series_list.count() == 1
-    assert window.inspector.series_splitter.count() == 2
+    # The Data browser is the one list; its rows show and hide curves.
+    assert window.dataset_list.item(0).flags() & Qt.ItemFlag.ItemIsUserCheckable
     window.controller.workspace.dirty = False
     window.close()
 
@@ -791,7 +788,7 @@ def test_legend_controls_are_grouped_with_datasets_and_autoscale_is_available(qa
     inspector = window.inspector
     assert inspector.autoscale.text() == "Autoscale"
     assert inspector.legend.parent().title() == "Legend"
-    assert inspector.legend.parent().parent().title() == "Datasets in graph"
+    assert inspector.legend.parent().parent().title() == "Selected series"
     window.close()
 
 
@@ -846,12 +843,13 @@ def test_dataset_inspector_bulk_visibility_uses_extended_selection(qapp):
     window = MainWindow()
     for label in ("one", "two", "three"):
         window.controller.add_dataset(Dataset(q=[1, 2], intensity=[3, 4], label=label))
-    window._sync_inspector()
-    series_list = window.inspector.series_list
+    window._refresh_dataset_list()
+    series_list = window.dataset_list
     assert series_list.selectionMode() == QAbstractItemView.SelectionMode.ExtendedSelection
+    series_list.clearSelection()
     series_list.item(0).setSelected(True)
     series_list.item(2).setSelected(True)
-    window.inspector._set_selected_series_visibility(False)
+    window._set_selected_visibility(False)
     graph = window.controller.workspace.graphs[0]
     assert [series.visible for series in graph.series] == [False, True, False]
     assert [series_list.item(index).checkState() for index in range(3)] == [
@@ -869,10 +867,10 @@ def test_dataset_visibility_toggle_preserves_inspector_list_scroll_position(qapp
         window.controller.add_dataset(Dataset(q=[1, 2], intensity=[3, 4], label=f"curve {index}"))
     window.resize(1200, 800)
     window.show()
-    window._sync_inspector()
+    window._refresh_dataset_list()
     qapp.processEvents()
 
-    series_list = window.inspector.series_list
+    series_list = window.dataset_list
     item = series_list.item(32)
     series_list.scrollToItem(item, QAbstractItemView.ScrollHint.PositionAtCenter)
     qapp.processEvents()

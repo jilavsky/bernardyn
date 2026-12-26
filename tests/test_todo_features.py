@@ -221,7 +221,8 @@ def test_edits_apply_to_all_selected_series_as_one_undo_step(window):
     controller.update_graph(graph.replace_series(styled))
     window._sync_inspector()
     inspector = window.inspector
-    inspector.series_list.selectAll()
+    window._refresh_dataset_list()
+    window.dataset_list.selectAll()
     assert "3 series selected" in inspector.mixed_note.text()
     assert "symbol" in inspector.mixed_note.text()
     steps = window.undo_stack.count()
@@ -702,3 +703,48 @@ def test_presets_colour_a_result_files_curves_alike(window):
     graph = window.controller.workspace.graph(graph_id)
     assert graph.series[0].style.color == sample_scale("rainbow", 2)[0]
     assert {view.style.color for view in graph.series[1:]} == {sample_scale("rainbow", 2)[1]}
+
+
+def _key(widget, key, modifiers=None):
+    from bernardyn.gui._qt import QEvent, QKeyEvent, Qt
+
+    event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers or Qt.KeyboardModifier.NoModifier)
+    widget.keyPressEvent(event)
+
+
+def test_data_browser_is_the_one_curve_list(window):
+    """PLAN step 1: the Data browser lists, shows/hides, orders and removes curves."""
+    from bernardyn.gui._qt import QItemSelectionModel, Qt
+
+    graph_id = _window_with_curve(window, _curve("a"), _curve("b", 2.0), _curve("c", 3.0))
+    browser = window.dataset_list
+    labels = lambda: [  # noqa: E731
+        view.legend_label for view in window.controller.workspace.graph(graph_id).series
+    ]
+    assert browser.count() == 3 and "SAS data" in browser.item(0).text()
+    assert not hasattr(window.inspector, "series_list")
+    # The first curve is current (the inspector shows it) but not selected.
+    assert window.inspector.current_series_id() is not None
+    assert window._selected_series_ids() == ()
+
+    browser.clearSelection()
+    browser.item(1).setSelected(True)
+    browser.item(2).setSelected(True)
+    browser.setCurrentItem(browser.item(1), QItemSelectionModel.SelectionFlag.NoUpdate)
+    assert [view.legend_label for view in window.inspector._selected_series()] == ["b", "c"]
+
+    _key(browser, Qt.Key.Key_Space)  # hide the selection
+    graph = window.controller.workspace.graph(graph_id)
+    assert [view.visible for view in graph.series] == [True, False, False]
+    assert browser.item(1).checkState() == Qt.CheckState.Unchecked
+
+    _key(browser, Qt.Key.Key_Up, Qt.KeyboardModifier.ControlModifier)
+    assert labels() == ["b", "c", "a"]
+
+    browser.item(2).setCheckState(Qt.CheckState.Unchecked)  # the check box hides "a"
+    assert not window.controller.workspace.graph(graph_id).series[2].visible
+
+    _key(browser, Qt.Key.Key_Delete)
+    assert labels() == ["a"]
+    window.undo_stack.undo()
+    assert labels() == ["b", "c", "a"]

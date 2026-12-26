@@ -10,7 +10,6 @@ from bernardyn.core.transforms import TransformRegistry
 from bernardyn.core.units import format_unit
 from bernardyn.gui import raised_buttons
 from bernardyn.gui._qt import (
-    QAbstractItemView,
     QCheckBox,
     QColor,
     QColorDialog,
@@ -25,13 +24,11 @@ from bernardyn.gui._qt import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSignalBlocker,
     QSpinBox,
-    QSplitter,
     Qt,
     QTabWidget,
     QTimer,
@@ -39,7 +36,6 @@ from bernardyn.gui._qt import (
     QWidget,
     Signal,
 )
-from bernardyn.gui.dataset_filters import DATASET_FILTERS, matches_dataset_filter
 from bernardyn.gui.dialogs import AnnotationDialog
 from bernardyn.gui.widgets import (
     ScientificSpinBox,
@@ -59,7 +55,6 @@ class InspectorWidget(QScrollArea):
     graphChanged = Signal(object, bool, str)
     #: Like graphChanged, for deliberate changes to which series the graph
     #: holds (Remove).  The window then accepts an emptied series list.
-    seriesListChanged = Signal(object, bool, str)
     transformRequested = Signal(str)
     resetRequested = Signal()
     outputPreviewRequested = Signal()
@@ -70,6 +65,9 @@ class InspectorWidget(QScrollArea):
         super().__init__(parent)
         self.transforms = transforms
         self._graph: GraphDocument | None = None
+        # The Data browser's current and selected series (set_series_selection).
+        self._series_current: str | None = None
+        self._series_chosen: tuple[str, ...] = ()
         self._datasets: Mapping[str, Dataset] = {}
         # These are the exact, resolved arrays passed to the renderer.  They
         # are deliberately kept separate from the canonical Dataset catalog.
@@ -347,48 +345,17 @@ class InspectorWidget(QScrollArea):
         return group
 
     def _build_series_group(self) -> QGroupBox:
-        group = QGroupBox("Datasets in graph", self)
+        group = QGroupBox("Selected series", self)
         layout = QVBoxLayout(group)
-        filter_row = QHBoxLayout()
-        filter_row.addWidget(QLabel("Show:", group))
-        self.series_filter = QComboBox(group)
-        for label, filter_id in DATASET_FILTERS:
-            self.series_filter.addItem(label, filter_id)
-        self.series_filter.setToolTip("Filter the datasets listed here without changing the graph.")
-        self.series_filter.currentIndexChanged.connect(self._refilter_series_list)
-        filter_row.addWidget(self.series_filter, 1)
-        layout.addLayout(filter_row)
-
-        # The list is deliberately in a splitter: a long graph can make its
-        # list taller by dragging the handle down, without losing the series
-        # controls below it.
-        self.series_splitter = QSplitter(Qt.Orientation.Vertical, group)
-        self.series_list = QListWidget(self.series_splitter)
-        self.series_list.setMinimumHeight(100)
-        self.series_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.series_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.series_list.customContextMenuRequested.connect(self._show_series_context_menu)
-        self.series_list.currentItemChanged.connect(self._series_selected)
-        self.series_list.itemSelectionChanged.connect(self._update_mixed_note)
-        self.series_list.itemChanged.connect(self._series_visibility)
-        self.series_details = QWidget(self.series_splitter)
+        # The series are listed (and selected, shown, ordered, removed) in the
+        # Data browser; these controls edit its selection (PLAN step 1).
+        self.series_hint = QLabel("Select series in the Data browser to edit them here.", group)
+        self.series_hint.setWordWrap(True)
+        layout.addWidget(self.series_hint)
+        self.series_details = QWidget(group)
         details_layout = QVBoxLayout(self.series_details)
         details_layout.setContentsMargins(0, 0, 0, 0)
-        self.series_splitter.addWidget(self.series_list)
-        self.series_splitter.addWidget(self.series_details)
-        self.series_splitter.setStretchFactor(0, 1)
-        self.series_splitter.setStretchFactor(1, 1)
-        layout.addWidget(self.series_splitter, 1)
-        row = QHBoxLayout()
-        for text, callback in (
-            ("Up", lambda: self._move_series(-1)),
-            ("Down", lambda: self._move_series(1)),
-            ("Remove", self._remove_series),
-        ):
-            button = QPushButton(text, group)
-            button.clicked.connect(callback)
-            row.addWidget(button)
-        details_layout.addLayout(row)
+        layout.addWidget(self.series_details, 1)
         legend_group = QGroupBox("Legend", group)
         legend_form = QFormLayout(legend_group)
         self.legend = QCheckBox("Show legend", legend_group)
@@ -697,7 +664,7 @@ class InspectorWidget(QScrollArea):
             "\n".join(warnings or ([] if not read_only else ["Read-only archival graph"]))
         )
         if graph is None:
-            self.series_list.clear()
+            self._series_current, self._series_chosen = None, ()
             self.annotations.clear()
             self._syncing = False
             return
@@ -778,7 +745,10 @@ class InspectorWidget(QScrollArea):
         self.camera_distance.setValue(float(camera.get("distance", 40.0)))
         self.camera_elevation.setValue(float(camera.get("elevation", 25.0)))
         self.camera_azimuth.setValue(float(camera.get("azimuth", -45.0)))
-        self._populate_series_list(self.current_series_id())
+        known = {view.id for view in graph.series}
+        if self._series_current not in known:
+            self._series_current = None
+        self._series_chosen = tuple(item for item in self._series_chosen if item in known)
         current = self.annotations.currentItem()
         selected_annotation = current.data(Qt.ItemDataRole.UserRole) if current else None
         self.annotations.clear()
@@ -793,65 +763,17 @@ class InspectorWidget(QScrollArea):
         self._sync_series_controls()
         self._syncing = False
 
-    def _populate_series_list(self, selected_id: str | None) -> None:
-        """Rebuild the visible subset while retaining the selected series.
-
-        The scroll position is kept so that checking or unchecking datasets
-        near the bottom of a long list does not jump the view elsewhere.
-        """
-        scrollbar = self.series_list.verticalScrollBar()
-        scroll_position = scrollbar.value()
-        try:
-            self._fill_series_list(selected_id)
-        finally:
-            # The scrollbar range is stale right after the rebuild (and
-            # setCurrentItem may have scrolled), so lay out first, then restore.
-            self.series_list.doItemsLayout()
-            scrollbar.setValue(scroll_position)
-
-    def _fill_series_list(self, selected_id: str | None) -> None:
-        # Keep a multi-selection across rebuilds: every edit rebuilds the
-        # list, and the next edit must still reach all of them (TODO N06).
-        kept = {item.data(Qt.ItemDataRole.UserRole) for item in self.series_list.selectedItems()}
-        if selected_id not in kept:
-            kept = set()
-        self.series_list.clear()
-        if self._graph is None:
-            return
-        filter_id = self.series_filter.currentData()
-        for series in self._graph.series:
-            dataset = self._datasets[series.dataset_id]
-            if not matches_dataset_filter(dataset, filter_id):
-                continue
-            label = series.legend_label or dataset.label
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, series.id)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if series.visible else Qt.CheckState.Unchecked)
-            self.series_list.addItem(item)
-            if series.id == selected_id:
-                self.series_list.setCurrentItem(item)
-        for index in range(self.series_list.count()):
-            item = self.series_list.item(index)
-            if item.data(Qt.ItemDataRole.UserRole) in kept:
-                item.setSelected(True)
-        if self.series_list.currentItem() is None and self.series_list.count():
-            self.series_list.setCurrentRow(0)
-
-    def _refilter_series_list(self) -> None:
-        if self._graph is None:
-            return
-        selected_id = self.current_series_id()
-        self._syncing = True
-        try:
-            self._populate_series_list(selected_id)
-        finally:
-            self._syncing = False
-        self._sync_series_controls()
-
     def current_series_id(self) -> str | None:
-        item = self.series_list.currentItem()
-        return item.data(Qt.ItemDataRole.UserRole) if item else None
+        """The series the controls show: the Data browser's current one."""
+        return self._series_current
+
+    def set_series_selection(self, current: str | None, selected) -> None:
+        """Follow the Data browser: its current series and its whole selection."""
+        self._series_current = current
+        self._series_chosen = tuple(selected)
+        if not self._syncing:
+            self._sync_series_controls()
+        self._update_mixed_note()
 
     def _series(self) -> SeriesView | None:
         series_id = self.current_series_id()
@@ -883,7 +805,7 @@ class InspectorWidget(QScrollArea):
         """The selected series in graph order; the shown one when none is selected."""
         if self._graph is None:
             return []
-        chosen = {item.data(Qt.ItemDataRole.UserRole) for item in self.series_list.selectedItems()}
+        chosen = set(self._series_chosen)
         current = self.current_series_id()
         if current is not None and current not in chosen:
             chosen = {current}
@@ -1201,15 +1123,12 @@ class InspectorWidget(QScrollArea):
         self._graph = graph
         self.graphChanged.emit(graph, False, "Change axis color")
 
-    def _series_selected(self) -> None:
-        if not self._syncing:
-            self._sync_series_controls()
-        self._update_mixed_note()
-
     def _sync_series_controls(self) -> None:
         series = self._series()
         for control in getattr(self, "series_controls", []):
             control.setEnabled(series is not None)
+        if hasattr(self, "series_hint"):
+            self.series_hint.setVisible(series is None)
         if series is None:
             return
         self._syncing = True
@@ -1290,62 +1209,6 @@ class InspectorWidget(QScrollArea):
             replace(series, transform_parameters=parameters),
             recompute=True,
             text=f"Change {parameter}",
-        )
-
-    def _series_visibility(self, item: QListWidgetItem) -> None:
-        if self._syncing or self._graph is None:
-            return
-        series_id = item.data(Qt.ItemDataRole.UserRole)
-        series = next(value for value in self._graph.series if value.id == series_id)
-        self._replace_series(
-            replace(series, visible=item.checkState() == Qt.CheckState.Checked),
-            recompute=False,
-            text="Toggle dataset visibility",
-        )
-
-    def _show_series_context_menu(self, position) -> None:
-        """Offer one visibility action for the current multi-selection."""
-        item = self.series_list.itemAt(position)
-        if item is not None and not item.isSelected():
-            self.series_list.clearSelection()
-            item.setSelected(True)
-            self.series_list.setCurrentItem(item)
-        selected = self.series_list.selectedItems()
-        if not selected:
-            return
-        menu = QMenu(self.series_list)
-        show_action = menu.addAction("Check selected")
-        hide_action = menu.addAction("Uncheck selected")
-        action = menu.exec(self.series_list.viewport().mapToGlobal(position))
-        if action is show_action:
-            self._set_selected_series_visibility(True)
-        elif action is hide_action:
-            self._set_selected_series_visibility(False)
-
-    def _set_selected_series_visibility(self, visible: bool) -> None:
-        if self._syncing or self._graph is None:
-            return
-        selected_ids = {
-            item.data(Qt.ItemDataRole.UserRole) for item in self.series_list.selectedItems()
-        }
-        if not selected_ids:
-            return
-        state = Qt.CheckState.Checked if visible else Qt.CheckState.Unchecked
-        self._syncing = True
-        try:
-            for item in self.series_list.selectedItems():
-                item.setCheckState(state)
-        finally:
-            self._syncing = False
-        graph = self._graph.replace_series(
-            replace(series, visible=visible) if series.id in selected_ids else series
-            for series in self._graph.series
-        )
-        self._graph = graph
-        self.graphChanged.emit(
-            graph,
-            False,
-            "Show selected datasets" if visible else "Hide selected datasets",
         )
 
     def _edit_series_label(self) -> None:
@@ -1487,38 +1350,6 @@ class InspectorWidget(QScrollArea):
     def _show_range_problem(self, message: str | None) -> None:
         self.range_message.setText(message or "")
         self.range_message.setVisible(bool(message))
-
-    def _move_series(self, offset: int) -> None:
-        if self._graph is None or (series_id := self.current_series_id()) is None:
-            return
-        items = list(self._graph.series)
-        old = next(index for index, item in enumerate(items) if item.id == series_id)
-        new = max(0, min(len(items) - 1, old + offset))
-        if old == new:
-            return
-        items.insert(new, items.pop(old))
-        graph = self._graph.replace_series(items)
-        self._graph = graph
-        self.graphChanged.emit(graph, False, "Reorder datasets")
-
-    def _remove_series(self) -> None:
-        """Remove every selected series in one undo step (review 2026-12, L9)."""
-        if self._graph is None:
-            return
-        selected = {
-            item.data(Qt.ItemDataRole.UserRole) for item in self.series_list.selectedItems()
-        } or ({self.current_series_id()} - {None})
-        if not selected:
-            return
-        remaining = [item for item in self._graph.series if item.id not in selected]
-        graph = self._graph.replace_series(remaining)
-        self._graph = graph
-        text = (
-            "Remove dataset from graph"
-            if len(selected) == 1
-            else (f"Remove {len(selected)} datasets from graph")
-        )
-        self.seriesListChanged.emit(graph, False, text)
 
     def _add_annotation(self) -> None:
         if self._graph is None:

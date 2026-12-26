@@ -722,18 +722,19 @@ def test_l9_remove_acts_on_every_selected_series(window):
     graph_id = window._current_graph().id
     for index in range(3):
         window.controller.add_dataset(_dataset(f"s{index}"), graph_id=graph_id)
-    window._sync_inspector()
-    inspector = window.inspector
-    for row in range(inspector.series_list.count()):
-        inspector.series_list.item(row).setSelected(row < 2)
-    inspector._remove_series()
+    window._refresh_dataset_list()
+    window.dataset_list.clearSelection()
+    for row in range(window.dataset_list.count()):
+        window.dataset_list.item(row).setSelected(row < 2)
+    window._remove_datasets()
     assert len(window._current_graph().series) == 1
 
 
 @pytest.mark.parametrize("text", ["nan", "inf", "abc"])
 def test_l10_q_range_refuses_non_numbers_with_a_message(window, text):
     inspector = _window_with_data(window)
-    inspector.series_list.setCurrentRow(0)
+    window._refresh_dataset_list()
+    window.dataset_list.setCurrentRow(0)
     inspector.q_min.setText(text)
     inspector.q_min.editingFinished.emit()
     assert window._current_graph().series[0].q_range == (None, None)

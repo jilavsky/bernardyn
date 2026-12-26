@@ -428,8 +428,8 @@ def test_f11_inspector_remove_can_empty_the_graph(qapp, tmp_path):
         (Dataset(q=[0.01, 0.02], intensity=[2.0, 1.0], label="only"),), graph_id=graph_id
     )
     window._rebuild_tabs()
-    window.inspector.series_list.setCurrentRow(0)
-    window.inspector._remove_series()
+    window.dataset_list.setCurrentRow(0)
+    window._remove_datasets()
     assert window.controller.workspace.graph(graph_id).series == ()
     assert len(window.controller.workspace.datasets) == 1
     window.undo_stack.undo()

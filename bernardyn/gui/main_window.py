@@ -33,6 +33,7 @@ from bernardyn.gui._qt import (
     QGridLayout,
     QHBoxLayout,
     QInputDialog,
+    QItemSelectionModel,
     QKeySequence,
     QLabel,
     QListWidget,
@@ -135,6 +136,24 @@ class DatasetListWidget(QListWidget):
     pathsDropped = Signal(object)
     #: Files dragged from the File browser; added with its current choices.
     browserPathsDropped = Signal(object)
+    #: Keyboard: Space (toggle visibility), Delete (remove), Ctrl+arrows (move).
+    toggleVisibilityRequested = Signal()
+    removeRequested = Signal()
+    moveRequested = Signal(int)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        key = event.key()
+        control = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        if key == Qt.Key.Key_Space and self.selectedItems():
+            self.toggleVisibilityRequested.emit()
+        elif key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.selectedItems():
+            self.removeRequested.emit()
+        elif control and key in (Qt.Key.Key_Up, Qt.Key.Key_Down) and self.selectedItems():
+            self.moveRequested.emit(-1 if key == Qt.Key.Key_Up else 1)
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -244,16 +263,19 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         self.dataset_list.pathsDropped.connect(self._dropped_data_paths)
         self.dataset_list.browserPathsDropped.connect(self._add_from_files_panel)
         self.dataset_list.customContextMenuRequested.connect(self._dataset_context_menu)
+        # The Data browser is the one list of the graph's curves; the
+        # inspector edits its selection (PLAN step 1).
+        self.dataset_list.itemSelectionChanged.connect(self._sync_series_selection)
+        self.dataset_list.currentItemChanged.connect(lambda *_: self._sync_series_selection())
+        self.dataset_list.itemChanged.connect(self._dataset_visibility_changed)
+        self.dataset_list.toggleVisibilityRequested.connect(self._toggle_selected_visibility)
+        self.dataset_list.removeRequested.connect(self._remove_datasets)
+        self.dataset_list.moveRequested.connect(self._move_selected_series)
         self.dataset_list.model().rowsMoved.connect(
             lambda *_: QTimer.singleShot(0, self._dataset_list_reordered)
         )
         self.inspector = InspectorWidget(self.controller.transforms, self)
         self.inspector.graphChanged.connect(self._queue_graph_change)
-        self.inspector.seriesListChanged.connect(
-            lambda graph, recompute, text: self._queue_graph_change(
-                graph, recompute, text, series_edit=True
-            )
-        )
         self.inspector.transformRequested.connect(self._set_transform)
         self.inspector.resetRequested.connect(self._reset_graph_defaults)
         self.inspector.outputPreviewRequested.connect(self._preview_output)
@@ -336,9 +358,23 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         button_grid.addWidget(add_catalog_button, 1, 0, 1, 2)
         layout.addLayout(button_grid)
         layout.addWidget(self.dataset_list, 1)
+        up_button = QPushButton("Up", data_widget)
+        up_button.setToolTip("Move the selected series up in plot and legend order (Ctrl+↑)")
+        up_button.clicked.connect(lambda: self._move_selected_series(-1))
+        down_button = QPushButton("Down", data_widget)
+        down_button.setToolTip("Move the selected series down (Ctrl+↓)")
+        down_button.clicked.connect(lambda: self._move_selected_series(1))
+        remove_button.setToolTip("Remove the selected series from this graph (Delete)")
+        self.dataset_list.setToolTip(
+            "Check boxes show or hide curves (Space for the selection). Select curves to edit "
+            "them in the Graph inspector; drag or Ctrl+↑/↓ to reorder; Delete removes them "
+            "from the graph; right-click for more."
+        )
         action_grid = QGridLayout()
-        action_grid.addWidget(remove_button, 0, 0)
-        action_grid.addWidget(cancel_button, 0, 1)
+        action_grid.addWidget(up_button, 0, 0)
+        action_grid.addWidget(down_button, 0, 1)
+        action_grid.addWidget(remove_button, 1, 0)
+        action_grid.addWidget(cancel_button, 1, 1)
         layout.addLayout(action_grid)
         self.datasets_dock.setWidget(data_widget)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.datasets_dock)
@@ -1184,6 +1220,8 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 in (self.controller.read_only_graphs | self.controller.preview_only_graphs)
             ),
         )
+        # The Data browser is the inspector's series list: keep them together.
+        self._refresh_dataset_list()
         self._refresh_preview()
 
     def _queue_graph_change(
@@ -1403,9 +1441,74 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         if not self.dataset_list.selectedItems():
             return
         menu = QMenu(self.dataset_list)
+        menu.addAction("Check selected (show)", lambda: self._set_selected_visibility(True))
+        menu.addAction("Uncheck selected (hide)", lambda: self._set_selected_visibility(False))
+        menu.addSeparator()
+        menu.addAction("Move up\tCtrl+↑", lambda: self._move_selected_series(-1))
+        menu.addAction("Move down\tCtrl+↓", lambda: self._move_selected_series(1))
+        menu.addAction("Remove from graph\tDelete", self._remove_datasets)
+        menu.addSeparator()
         menu.addAction("Copy selected to…", lambda: self._transfer_selected_series(move=False))
         menu.addAction("Move selected to…", lambda: self._transfer_selected_series(move=True))
         menu.exec(self.dataset_list.mapToGlobal(position))
+
+    def _sync_series_selection(self) -> None:
+        """Hand the Data browser's current row and selection to the inspector."""
+        if getattr(self, "_refreshing_dataset_list", False) or not hasattr(self, "inspector"):
+            return
+        current = self.dataset_list.currentItem()
+        selected = self._selected_series_ids()
+        current_id = current.data(Qt.ItemDataRole.UserRole) if current is not None else None
+        if current_id not in selected and selected:
+            current_id = selected[0]
+        self.inspector.set_series_selection(
+            current_id, selected or (() if current_id is None else (current_id,))
+        )
+
+    def _dataset_visibility_changed(self, item: QListWidgetItem) -> None:
+        if getattr(self, "_refreshing_dataset_list", False):
+            return
+        visible = item.checkState() == Qt.CheckState.Checked
+        self._set_visibility({item.data(Qt.ItemDataRole.UserRole)}, visible)
+
+    def _set_selected_visibility(self, visible: bool) -> None:
+        self._set_visibility(set(self._selected_series_ids()), visible)
+
+    def _toggle_selected_visibility(self) -> None:
+        """Space: hide the selection if any of it is shown, else show it."""
+        graph = self._current_graph()
+        chosen = set(self._selected_series_ids())
+        if graph is None or not chosen:
+            return
+        any_shown = any(view.visible for view in graph.series if view.id in chosen)
+        self._set_visibility(chosen, not any_shown)
+
+    def _set_visibility(self, series_ids: set, visible: bool) -> None:
+        graph = self._current_graph()
+        if graph is None or not series_ids:
+            return
+        after = graph.replace_series(
+            replace(view, visible=visible) if view.id in series_ids else view
+            for view in graph.series
+        )
+        text = "Show datasets" if visible else "Hide datasets"
+        if len(series_ids) == 1:
+            text = "Toggle dataset visibility"
+        self._queue_graph_change(after, False, text)
+
+    def _move_selected_series(self, offset: int) -> None:
+        """Move the selected series one place up (-1) or down (+1), keeping their order."""
+        graph = self._current_graph()
+        chosen = set(self._selected_series_ids())
+        if graph is None or not chosen:
+            return
+        items = list(graph.series)
+        indices = [index for index, view in enumerate(items) if view.id in chosen]
+        if (offset < 0 and indices[0] == 0) or (offset > 0 and indices[-1] == len(items) - 1):
+            return
+        for index in indices if offset < 0 else reversed(indices):
+            items[index + offset], items[index] = items[index], items[index + offset]
+        self._queue_graph_change(graph.replace_series(items), False, "Reorder datasets")
 
     def _transfer_selected_series(self, *, move: bool) -> None:
         source = self._current_graph()
@@ -1913,6 +2016,10 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         selected = {
             item.data(Qt.ItemDataRole.UserRole) for item in self.dataset_list.selectedItems()
         }
+        current_item = self.dataset_list.currentItem()
+        current = current_item.data(Qt.ItemDataRole.UserRole) if current_item else None
+        # Checking a curve near the bottom of a long list must not jump the view.
+        scroll = self.dataset_list.verticalScrollBar().value()
         filter_id = self.dataset_filter.currentData()
         self.dataset_list.setDragEnabled(filter_id == "all")
         self._refreshing_dataset_list = True
@@ -1924,10 +2031,17 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 dataset = self.controller.workspace.datasets[series.dataset_id]
                 if not matches_dataset_filter(dataset, filter_id):
                     continue
+                label = series.legend_label or dataset.label
                 item = QListWidgetItem(
-                    f"{index}. {dataset.label}  ({dataset.point_count:,} points)"
+                    f"{index}. {label}  — {dataset_category_label(dataset)}, "
+                    f"{dataset.point_count:,} points"
                 )
                 item.setData(Qt.ItemDataRole.UserRole, series.id)
+                # The check box shows or hides the curve (Space for the selection).
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(
+                    Qt.CheckState.Checked if series.visible else Qt.CheckState.Unchecked
+                )
                 item.setToolTip(
                     (
                         "Drag to change plot order. Select and remove to hide this data from the graph."
@@ -1938,10 +2052,23 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                     + describe_uncertainty(dataset)
                 )
                 self.dataset_list.addItem(item)
+                if series.id == current:
+                    self.dataset_list.setCurrentItem(
+                        item, QItemSelectionModel.SelectionFlag.NoUpdate
+                    )
                 if series.id in selected:
                     item.setSelected(True)
+            if self.dataset_list.currentItem() is None and self.dataset_list.count():
+                # The inspector shows the first curve, as its own list did, but
+                # it is not selected: Replace acts only on a chosen selection.
+                self.dataset_list.setCurrentItem(
+                    self.dataset_list.item(0), QItemSelectionModel.SelectionFlag.NoUpdate
+                )
         finally:
             self._refreshing_dataset_list = False
+            self.dataset_list.doItemsLayout()
+            self.dataset_list.verticalScrollBar().setValue(scroll)
+        self._sync_series_selection()
 
     def _remove_datasets(self) -> None:
         graph = self._current_graph()
