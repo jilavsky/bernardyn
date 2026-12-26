@@ -20,11 +20,11 @@ build:
 
 requirements:
   host:
-    - python >=3.10,<3.14
+    - python >=3.11
     - pip
     - setuptools >=77
   run:
-    - python >=3.10,<3.14
+    - python >=3.11
     - numpy >=2
     - h5py >=3
     # Same exclusions as pyproject.toml (see the comments there).

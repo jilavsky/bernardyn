@@ -73,7 +73,7 @@ def diagnose() -> dict[str, Any]:
     checks: dict[str, Any] = {
         "bernardyn": __version__,
         "python": platform.python_version(),
-        "supported_python": (3, 10) <= sys.version_info[:2] < (3, 14),
+        "supported_python": (3, 11) <= sys.version_info[:2] < (3, 14),
         "numpy": np.__version__,
         "h5py": h5py.__version__,
         "pyirena": _version("pyirena"),

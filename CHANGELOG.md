@@ -6,6 +6,8 @@ behavior changes.
 
 ## Unreleased
 
+- **Python 3.11 or newer is required** (was 3.10), the same floor as pyIrena, Aida and Anisa. Python 3.10 reached end of life in October 2026, and current NumPy and SciPy need 3.11. `requires-python` has no upper bound; the conda environment still caps Python below 3.14.
+
 ### Changed
 
 - **Files are read in the background.** Selecting a file in the File browser

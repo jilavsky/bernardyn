@@ -39,7 +39,7 @@ User-visible changes are recorded in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Install and run
 
-From PyPI (Python 3.10–3.13):
+From PyPI (Python 3.11–3.13):
 
 ```bash
 python -m pip install bernardyn
@@ -50,7 +50,7 @@ bernardyn
 
 From Conda (suggest using https://github.com/conda-forge/miniforge) 
 
-Bernardyn targets Python 3.10–3.13 and shares its Qt plotting dependencies with
+Bernardyn targets Python 3.11–3.13 and shares its Qt plotting dependencies with
 PyIrena. For development, keep the `Bernardyn` and `pyirena` repositories next
 to each other and create the pinned Conda environment from the Bernardyn root:
 
@@ -77,7 +77,7 @@ conda env create -f environment.yml
 conda activate bernardyn
 ```
 
-For an already compatible Python 3.10–3.13 environment, installation can also
+For an already compatible Python 3.11–3.13 environment, installation can also
 be performed manually:
 
 ```bash
