@@ -11,7 +11,11 @@ from typing import Any
 
 import numpy as np
 
-from bernardyn.core.compatibility import incompatibility, replacement_incompatibility
+from bernardyn.core.compatibility import (
+    in_residual_panel,
+    incompatibility,
+    replacement_incompatibility,
+)
 from bernardyn.core.models import (
     ESTIMATED_UNCERTAINTY_KINDS,
     UNCERTAINTY_MEASURED,
@@ -873,7 +877,10 @@ class ApplicationController:
             dataset = datasets[view.dataset_id]
             if isinstance(dataset, GenericCurve):
                 resolved[view.id] = self._resolve_generic_curve(
-                    dataset, view, x_log=graph.x_axis.log, y_log=graph.y_axis.log
+                    dataset,
+                    view,
+                    x_log=graph.x_axis.log,
+                    y_log=graph.y_axis.log and not in_residual_panel(graph, dataset),
                 )
             else:
                 resolved[view.id] = resolve_series(
@@ -898,9 +905,15 @@ class ApplicationController:
         """
         if len(graph.series) < 2:
             return resolved
-        reference = datasets[graph.series[0].dataset_id]
+        # Residuals in the panel have their own axis: not compared.
+        compared = [
+            view for view in graph.series if not in_residual_panel(graph, datasets[view.dataset_id])
+        ]
+        if len(compared) < 2:
+            return resolved
+        reference = datasets[compared[0].dataset_id]
         reference_units = _curve_units(reference)
-        for view in graph.series[1:]:
+        for view in compared[1:]:
             units = _curve_units(datasets[view.dataset_id])
             differences = [
                 f"{axis}: {format_unit(own) or 'dimensionless'} vs "
@@ -1090,7 +1103,10 @@ class ApplicationController:
                 dataset = datasets[view.dataset_id]
                 graph_snapshots[view.id] = (
                     self._resolve_generic_curve(
-                        dataset, view, x_log=graph.x_axis.log, y_log=graph.y_axis.log
+                        dataset,
+                        view,
+                        x_log=graph.x_axis.log,
+                        y_log=graph.y_axis.log and not in_residual_panel(graph, dataset),
                     )
                     if isinstance(dataset, GenericCurve)
                     else resolve_series(

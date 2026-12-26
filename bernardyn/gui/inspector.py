@@ -1075,7 +1075,8 @@ class InspectorWidget(QScrollArea):
             ),
         )
         self._graph = graph
-        self.graphChanged.emit(graph, False, "Change residual panel")
+        # Residuals are resolved on a linear Y in the panel: recompute.
+        self.graphChanged.emit(graph, True, "Change residual panel")
 
     def _edit_legend(self) -> None:
         if self._syncing or self._graph is None:

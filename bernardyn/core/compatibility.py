@@ -15,11 +15,13 @@ from collections.abc import Iterable, Mapping
 from bernardyn.core.models import Dataset, GenericCurve, GraphDocument
 
 __all__ = [
+    "RESIDUAL_SEMANTIC",
     "SEMANTIC_NAMES",
     "curve_semantics",
     "describe_semantics",
     "fits_graph",
     "graph_semantics",
+    "in_residual_panel",
     "incompatibility",
     "replacement_incompatibility",
 ]
@@ -115,4 +117,21 @@ def replacement_incompatibility(
     return (
         f"{replacement.label!r} is {describe_semantics(new)}; it cannot replace "
         f"{replaced.label!r}, which is {describe_semantics(old)}."
+    )
+
+
+#: Generic curves with this Y meaning go to the residual panel (PLAN step 2).
+RESIDUAL_SEMANTIC = "normalised_residual"
+
+
+def in_residual_panel(graph: GraphDocument, dataset: Dataset | GenericCurve) -> bool:
+    """Whether *dataset* is drawn in *graph*'s residual panel.
+
+    Such a curve is resolved on a linear Y axis (residuals can be negative)
+    and is not compared with the main plot's units.
+    """
+    return (
+        graph.residual_panel.visible
+        and isinstance(dataset, GenericCurve)
+        and dataset.y_semantic == RESIDUAL_SEMANTIC
     )

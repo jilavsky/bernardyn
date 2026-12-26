@@ -800,6 +800,10 @@ def test_residual_panel_headless_render_and_package(qapp, tmp_path):
         sid for sid, snapshot in snapshots.items() if snapshot.y_semantic == "normalised_residual"
     }
     assert len(residual_ids) == 1 and len(graph.series) == 3
+    residual = snapshots[next(iter(residual_ids))]
+    # Resolved on a linear Y: negative residuals are kept, no units warning.
+    assert np.any(residual.y < 0)
+    assert not any("log" in w or "units differ" in w for w in residual.warnings)
 
     widget = Plot2DWidget(output_layout=True)
     widget.render_graph(graph, snapshots)

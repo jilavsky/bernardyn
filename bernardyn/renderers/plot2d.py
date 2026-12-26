@@ -19,6 +19,7 @@ import pyqtgraph as pg
 import pyqtgraph.exporters
 from pyqtgraph.graphicsItems.LegendItem import ItemSample
 
+from bernardyn.core.compatibility import RESIDUAL_SEMANTIC
 from bernardyn.core.models import Annotation, AnnotationKind, GraphDocument, PlotSeries, SeriesStyle
 from bernardyn.core.units import axis_label, format_unit
 from bernardyn.gui._qt import (
@@ -367,9 +368,6 @@ class PublicationAxisItem(pg.AxisItem):
         taken = {round(value, 9) for value in labelled}
         return [(None, labelled), (None, [v for v in minor if round(v, 9) not in taken])]
 
-
-#: Generic curves with this Y meaning go to the residual panel (PLAN step 2).
-RESIDUAL_SEMANTIC = "normalised_residual"
 
 #: Outline width of open symbols, in points.
 OPEN_SYMBOL_WIDTH_PT = 1.0
@@ -1189,15 +1187,21 @@ class Plot2DWidget(pg.PlotWidget):
 
     @staticmethod
     def _residual_panel_ids(graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> set:
-        """Series drawn in the residual panel: shown residuals beside other curves."""
+        """Series drawn in the residual panel: the shown residual curves.
+
+        The same rule as ``core.compatibility.in_residual_panel``, which the
+        controller uses to resolve them on a linear Y; from the snapshots
+        here, as the renderer has no datasets.
+        """
         if not graph.residual_panel.visible:
             return set()
-        shown = [view.id for view in graph.series if view.visible and view.id in snapshots]
-        residual = {
-            series_id for series_id in shown if snapshots[series_id].y_semantic == RESIDUAL_SEMANTIC
+        return {
+            view.id
+            for view in graph.series
+            if view.visible
+            and view.id in snapshots
+            and snapshots[view.id].y_semantic == RESIDUAL_SEMANTIC
         }
-        # All residuals and nothing else: the main plot shows them.
-        return residual if residual and len(residual) < len(shown) else set()
 
     @staticmethod
     def _panel_graph(graph: GraphDocument) -> GraphDocument:
