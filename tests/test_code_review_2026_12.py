@@ -116,24 +116,8 @@ def test_h4_leaving_inspector_fields_without_typing(window):
     assert not window.controller.workspace.dirty
 
 
-# ----------------------------------------------------- M1 pending renders
-
-
-def test_m1_pending_render_for_a_missing_graph_is_skipped(window):
-    window._pending_graph_renders.add("0" * 32)
-    window._finish_idle_loading()
-    assert window._pending_graph_renders == set()
-    # A later load (here: the idle step alone) no longer raises.
-    window._finish_idle_loading()
-
-
-def test_m1_open_workspace_clears_pending_renders(window, tmp_path):
-    controller = ApplicationController()
-    controller.add_dataset(_dataset(), graph_id=controller.workspace.graphs[0].id)
-    path = controller.save(tmp_path / "other.bernardyn.h5")
-    window._pending_graph_renders.add("0" * 32)
-    assert window.open_workspace(path, remember=False, restore_layout=False)
-    assert window._pending_graph_renders == set()
+# M1 (stale pending render): the pending-render set is gone; each import renders
+# once from its command (tests/test_todo_defects.py).
 
 
 # --------------------------------------------------- M2 untouched window

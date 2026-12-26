@@ -156,17 +156,21 @@ class ApplicationController:
         self.new_graph()
         self.workspace.dirty = False
 
-    def new_graph(self, renderer_id: str = "plot2d", title: str | None = None) -> GraphDocument:
-        # One more than the highest default-numbered title, so closing a
-        # graph never produces two tabs with the same name.
+    def next_default_title(self) -> str:
+        """Return "Scattering plot N", one more than the highest N in use.
+
+        Counting graphs instead would repeat a title after a graph is closed.
+        """
         used = [
             int(match.group(1))
             for graph in self.workspace.graphs
             if (match := re.fullmatch(r"Scattering plot (\d+)", graph.title))
         ]
-        number = max(used, default=0) + 1
+        return f"Scattering plot {max(used, default=0) + 1}"
+
+    def new_graph(self, renderer_id: str = "plot2d", title: str | None = None) -> GraphDocument:
         graph = GraphDocument(
-            title=title or f"Scattering plot {number}",
+            title=title or self.next_default_title(),
             renderer_id=renderer_id,
             renderer_config={
                 "mode": "surface" if renderer_id == "opengl_surface" else "waterfall",

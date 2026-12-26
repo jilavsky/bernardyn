@@ -476,7 +476,6 @@ class MainWindow(QMainWindow):
         self._load_batches: dict[int, dict] = {}
         self._next_load_batch_id = 0
         self._output_previews: list[OutputPreviewDialog] = []
-        self._pending_graph_renders: set[str] = set()
         # File browser preview: the newest request wins; older results are dropped.
         self._preview_token = 0
         self._preview_worker: PreviewLoadWorker | None = None
@@ -1033,7 +1032,6 @@ class MainWindow(QMainWindow):
             self._locked_workspace_path = target
             if previous_lock is not None and previous_lock is not lock and previous_path != target:
                 previous_lock.unlock()
-        self._pending_graph_renders.clear()
         self.undo_stack.clear()
         self._mark_saved()
         self._rebuild_tabs()
@@ -1067,7 +1065,6 @@ class MainWindow(QMainWindow):
             return
         self._release_workspace_lock()
         self.controller.new_workspace()
-        self._pending_graph_renders.clear()
         self.undo_stack.clear()
         self._mark_saved()
         self._rebuild_tabs()
@@ -1683,9 +1680,7 @@ class MainWindow(QMainWindow):
         target_id = next(graph_id for label, graph_id in choices if label == selected)
         try:
             if target_id is None:
-                target = GraphDocument(
-                    title=f"Scattering plot {len(self.controller.workspace.graphs) + 1}"
-                )
+                target = GraphDocument(title=self.controller.next_default_title())
                 self.controller.validate_series_transfer(source.id, target, series_ids, move=move)
 
                 def action() -> None:
@@ -2214,7 +2209,12 @@ class MainWindow(QMainWindow):
             "finished": set(),
             "records": {},
             "failures": [],
+            "failed_locations": [],
             "replace_series_ids": replace_series_ids,
+            # Kept so the failure report can offer Retry with the same choices.
+            "locations": locations,
+            "q_unit": q_unit,
+            "error_fraction": error_fraction,
         }
         self._load_batches[batch_id] = batch
         for ordinal, location in enumerate(locations):
@@ -2249,6 +2249,9 @@ class MainWindow(QMainWindow):
         if batch is None or worker.cancelled:
             return
         batch.setdefault("failures", []).append(message)
+        location = getattr(worker, "location", None)
+        if location is not None:
+            batch.setdefault("failed_locations", []).append(location)
 
     def _worker_finished(self, worker) -> None:
         self._workers.discard(worker)
@@ -2264,27 +2267,32 @@ class MainWindow(QMainWindow):
         """Import a completed batch as one undo step; return the status text."""
         self._load_batches.pop(worker.batch_id, None)
         failures: list[str] = batch.get("failures", [])
-        if failures:
-            shown = failures[:12] + (
-                [f"… and {len(failures) - 12} more"] if len(failures) > 12 else []
-            )
-            QMessageBox.warning(
-                self,
-                "Load error",
-                f"{len(failures)} file(s) could not be loaded:\n\n" + "\n".join(shown),
-            )
-        failed_note = f"; {len(failures)} file(s) failed" if failures else ""
-        if worker.cancelled:
-            return "Loading cancelled"
         current = self.controller.workspace
         graph_id = batch["graph_id"]
-        if not (
+        graph_open = (
             current.id == batch["workspace_id"]
             and self.controller.workspace_generation == batch["workspace_generation"]
             and any(graph.id == graph_id for graph in current.graphs)
-        ):
+        )
+        retry = (
+            self._report_load_failures(batch, can_retry=graph_open and not worker.cancelled)
+            if failures
+            else None
+        )
+        failed_note = f"; {len(failures)} file(s) failed" if failures else ""
+        if worker.cancelled:
+            return "Loading cancelled"
+        if not graph_open:
             # Say so instead of dropping the data silently.
             return "Loaded data discarded: its graph or workspace was closed during loading"
+        if retry and batch.get("replace_series_ids"):
+            # Replace pairs files with series by position; it needs the whole
+            # selection, so the whole batch is loaded again.
+            self._requeue(batch, retry)
+            return f"Loading {len(retry)} file(s) again"
+        if retry:
+            self._requeue(batch, retry)
+            failed_note = f"; loading {len(retry)} failed file(s) again"
         if not batch["records"]:
             return f"Nothing loaded{failed_note}"
         datasets = [batch["records"][ordinal].to_dataset() for ordinal in sorted(batch["records"])]
@@ -2307,27 +2315,58 @@ class MainWindow(QMainWindow):
                 )
                 command = DatasetImportCommand(self, datasets, graph_id, parameters)
                 done = f"Loaded {len(datasets)} dataset(s)"
+            # The command renders the graph; nothing is left for later.
             self.undo_stack.push(command)
-            self._pending_graph_renders.add(graph_id)
             return done + failed_note
         except Exception as exc:
             QMessageBox.warning(self, "Load error", _edit_error_text(exc))
             return None
 
-    def _finish_idle_loading(self, message: str | None = None) -> None:
-        """Once no load is running, render the graphs that batches changed.
+    def _report_load_failures(self, batch: dict, *, can_retry: bool) -> list | None:
+        """Show a batch's failed files once; return the locations to load again.
 
-        The set is swapped out first, and graphs that no longer exist (closed,
-        undone, or replaced by another package during loading) are skipped, so
-        one stale id cannot make every later load fail (code review 2026-12,
-        M1).  Also reached when the parameter prompt is cancelled.
+        Retry is offered when the files can be loaded again into the same
+        graph: the failed ones for Add, the whole selection for Replace.
+        """
+        failures: list[str] = batch.get("failures", [])
+        shown = failures[:12] + ([f"… and {len(failures) - 12} more"] if len(failures) > 12 else [])
+        text = f"{len(failures)} file(s) could not be loaded:\n\n" + "\n".join(shown)
+        if batch.get("replace_series_ids"):
+            candidates = list(batch.get("locations") or ())
+            hint = "Retry loads the whole selection again (Replace needs every file)."
+        else:
+            candidates = list(batch.get("failed_locations") or ())
+            hint = "Retry loads the failed file(s) again, for example after a drive reconnects."
+        if not (can_retry and candidates and "q_unit" in batch):
+            QMessageBox.warning(self, "Load error", text)
+            return None
+        answer = QMessageBox.warning(
+            self,
+            "Load error",
+            f"{text}\n\n{hint}",
+            QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Close,
+            QMessageBox.StandardButton.Close,
+        )
+        return candidates if answer == QMessageBox.StandardButton.Retry else None
+
+    def _requeue(self, batch: dict, locations: list) -> None:
+        self._queue_locations(
+            locations,
+            batch["graph_id"],
+            batch["q_unit"],
+            batch["error_fraction"],
+            replace_series_ids=batch.get("replace_series_ids"),
+        )
+
+    def _finish_idle_loading(self, message: str | None = None) -> None:
+        """Once no load is running, refresh the lists and show *message*.
+
+        Each batch's import command renders its own graph, once.  (A set of
+        graphs to render again here made every import render twice, and a
+        stale id in it once broke all later loads, review 2026-12 M1.)
         """
         if self._workers:
             return
-        pending, self._pending_graph_renders = self._pending_graph_renders, set()
-        existing = {graph.id for graph in self.controller.workspace.graphs}
-        for graph_id in pending & existing:
-            self._render_graph(graph_id)
         self._refresh_dataset_list()
         self._sync_inspector()
         if message:

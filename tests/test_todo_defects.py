@@ -289,3 +289,127 @@ def test_main_shares_opengl_contexts():
     from bernardyn import app
 
     assert "AA_ShareOpenGLContexts" in inspect.getsource(app.main)
+
+
+# ------------------------------------------------------------- Q11 GUI items
+
+
+@pytest.fixture
+def window(qapp, monkeypatch):
+    from bernardyn.gui import main_window
+
+    for name in ("warning", "critical", "information"):
+        monkeypatch.setattr(main_window.QMessageBox, name, staticmethod(lambda *args, **kw: None))
+    created = main_window.MainWindow()
+    yield created
+    created.controller.workspace.dirty = False
+    created.close()
+
+
+def _wait_for_loads(qapp, window, timeout_s: float = 20.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout_s
+    while window._workers or window._load_batches:
+        window.thread_pool.waitForDone(50)
+        qapp.processEvents()
+        assert time.monotonic() < deadline, "loading did not finish"
+    qapp.processEvents()
+
+
+def _text_location(path):
+    from bernardyn.io.sources import ScatteringLocation
+
+    return ScatteringLocation(path=path, adapter_id="text", display_name=path.name)
+
+
+def test_import_renders_its_graph_once(qapp, window, tmp_path, monkeypatch):
+    """TODO Q11: each import rendered the graph twice."""
+    path = tmp_path / "one.dat"
+    path.write_text("0.01 10 1\n0.02 5 0.5\n0.03 2 0.2\n", encoding="utf-8")
+    rendered = []
+    original = window._render_page
+    monkeypatch.setattr(
+        window, "_render_page", lambda page, graph: rendered.append(graph.id) or original(page, graph)
+    )
+    graph_id = window.controller.workspace.graphs[0].id
+
+    window._queue_locations([_text_location(path)], graph_id, "1/A", 0.05)
+    _wait_for_loads(qapp, window)
+
+    assert len(window.controller.workspace.graph(graph_id).series) == 1
+    assert rendered == [graph_id]
+
+
+def test_failed_file_can_be_retried(qapp, window, tmp_path, monkeypatch):
+    """TODO Q11: the load-error summary had no Retry button."""
+    from bernardyn.gui import main_window
+
+    good = tmp_path / "good.dat"
+    good.write_text("0.01 10 1\n0.02 5 0.5\n", encoding="utf-8")
+    late = tmp_path / "late.dat"  # missing until the user presses Retry
+    reports = []
+
+    def warning(parent, title, text, *buttons):
+        reports.append((text, buttons))
+        if buttons and len(reports) == 1:
+            late.write_text("0.01 20 2\n0.02 9 0.9\n", encoding="utf-8")
+            return main_window.QMessageBox.StandardButton.Retry
+        return main_window.QMessageBox.StandardButton.Close
+
+    monkeypatch.setattr(main_window.QMessageBox, "warning", staticmethod(warning))
+    graph_id = window.controller.workspace.graphs[0].id
+
+    window._queue_locations([_text_location(good), _text_location(late)], graph_id, "1/A", 0.05)
+    _wait_for_loads(qapp, window)
+
+    assert len(reports) == 1 and "late.dat" in reports[0][0] and reports[0][1]
+    labels = [view.legend_label or window.controller.workspace.datasets[view.dataset_id].label
+              for view in window.controller.workspace.graph(graph_id).series]
+    assert len(labels) == 2  # good.dat, then late.dat after Retry
+
+
+def test_copy_to_new_graph_never_repeats_a_default_title(window):
+    """TODO Q11: Copy/Move numbered the new graph len + 1, repeating a title."""
+    from bernardyn.core.models import Dataset
+
+    controller = window.controller
+    first = controller.workspace.graphs[0]
+    controller.new_graph()
+    controller.new_graph()  # Scattering plot 1, 2, 3
+    controller.close_graph(first.id)  # 2 and 3 remain: len + 1 would give "3" again
+    assert [graph.title for graph in controller.workspace.graphs] == [
+        "Scattering plot 2", "Scattering plot 3"
+    ]
+    controller.add_dataset(
+        Dataset(q=[0.01, 0.02], intensity=[1.0, 2.0], label="d"),
+        graph_id=controller.workspace.graphs[0].id,
+    )
+    assert controller.next_default_title() == "Scattering plot 4"
+
+
+def test_copy_through_the_window_gets_a_new_title(window, monkeypatch):
+    from bernardyn.core.models import Dataset
+    from bernardyn.gui import main_window
+
+    controller = window.controller
+    first = controller.workspace.graphs[0]
+    controller.new_graph()
+    controller.new_graph()
+    controller.close_graph(first.id)
+    source = controller.workspace.graphs[0]
+    controller.add_dataset(Dataset(q=[0.01, 0.02], intensity=[1.0, 2.0], label="d"), graph_id=source.id)
+    controller.workspace.active_graph_id = source.id
+    window._rebuild_tabs()
+    window._refresh_dataset_list()
+    window.dataset_list.selectAll()
+    monkeypatch.setattr(
+        main_window.QInputDialog,
+        "getItem",
+        staticmethod(lambda *args, **kw: ("Create new 2D graph", True)),
+    )
+
+    window._transfer_selected_series(move=False)
+
+    titles = [graph.title for graph in controller.workspace.graphs]
+    assert len(titles) == 3 and len(set(titles)) == 3, titles
