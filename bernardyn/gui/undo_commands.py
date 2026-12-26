@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from bernardyn.core.models import GraphDocument
 from bernardyn.gui._qt import (
@@ -10,6 +11,7 @@ from bernardyn.gui._qt import (
 )
 
 __all__ = [
+    "MERGE_WINDOW_S",
     "DatasetImportCommand",
     "GraphEditCommand",
     "WorkspaceEditCommand",
@@ -18,7 +20,15 @@ __all__ = [
 log = logging.getLogger(__name__)
 
 
+#: Same-kind graph edits closer together than this merge into one Undo step
+#: (TODO N13): holding a spin-box arrow or typing in steps is one change.
+MERGE_WINDOW_S = 1.5
+
+
 class GraphEditCommand(QUndoCommand):
+    #: QUndoCommand.id() of mergeable graph edits.
+    MERGE_ID = 1001
+
     def __init__(
         self, window, before: GraphDocument, after: GraphDocument, recompute: bool, text: str
     ):
@@ -27,10 +37,33 @@ class GraphEditCommand(QUndoCommand):
         self.before = before
         self.after = after
         self.recompute = recompute
+        self.last_edit = time.monotonic()
         # The resolved arrays shown before the edit.  Undo puts these back
         # exactly instead of recomputing them, so undoing an edit never turns
         # archived older-version snapshots into current-version data.
         self.before_snapshots: dict | None = None
+
+    def id(self) -> int:  # noqa: A003 - Qt API
+        return self.MERGE_ID
+
+    def mergeWith(self, other) -> bool:  # noqa: N802 - Qt API
+        """Fold a following edit of the same kind into this one (TODO N13).
+
+        Same graph, same description, within MERGE_WINDOW_S of the last
+        merged edit.  ``other`` is already applied; this command now ends at
+        its result, and Undo still restores the state before the first edit.
+        """
+        if (
+            not isinstance(other, GraphEditCommand)
+            or other.text() != self.text()
+            or other.before.id != self.after.id
+            or other.last_edit - self.last_edit > MERGE_WINDOW_S
+        ):
+            return False
+        self.after = other.after
+        self.recompute = self.recompute or other.recompute
+        self.last_edit = other.last_edit
+        return True
 
     def redo(self) -> None:
         controller = self.window.controller

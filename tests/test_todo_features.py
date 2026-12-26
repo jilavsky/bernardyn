@@ -540,3 +540,28 @@ def test_apply_only_a_templates_style(window, tmp_path, monkeypatch):
     applied = window.controller.workspace.graph(graph_id)
     assert applied.series[0].style.color == (1, 2, 3, 255)
     assert applied.title == graph.title
+
+
+def test_live_edits_merge_into_one_undo_step(window, monkeypatch):
+    """TODO N13: holding a spin-box arrow is one Undo step, not one per redraw."""
+    from bernardyn.gui import undo_commands
+
+    graph_id = _window_with_curve(window)
+    inspector = window.inspector
+    clock = [100.0]
+    monkeypatch.setattr(undo_commands.time, "monotonic", lambda: clock[0])
+    steps = window.undo_stack.count()
+    for width in (2.0, 2.5, 3.0):
+        inspector.line_width.setValue(width)
+        inspector._finish_live_edit(inspector._edit_style)
+        clock[0] += 0.2
+    assert window.undo_stack.count() == steps + 1
+    clock[0] += 5.0  # a pause: the next edit is a new step
+    inspector.line_width.setValue(4.0)
+    inspector._finish_live_edit(inspector._edit_style)
+    assert window.undo_stack.count() == steps + 2
+
+    window.undo_stack.undo()
+    assert window.controller.workspace.graph(graph_id).series[0].style.line_width == 3.0
+    window.undo_stack.undo()
+    assert window.controller.workspace.graph(graph_id).series[0].style.line_width == 1.5

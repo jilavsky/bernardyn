@@ -10,6 +10,8 @@ behavior changes.
 
 ### Changed
 
+- **One Undo step per live edit**: holding a spin-box arrow or several quick
+  edits of one kind (within 1.5 s) undo together.
 - **Files are read in the background.** Selecting a file in the File browser
   or the data dialog, Add and Replace, the preview, importing saved results
   and **File ▸ Open data** no longer freeze the window on a slow network

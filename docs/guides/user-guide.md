@@ -282,6 +282,8 @@ Use the **Graph** tab in the right-side inspector for graph-wide settings.
   positive; an edit that breaks this is refused with an explanation below
   the range fields. Numeric arrow controls redraw while they are used,
   at no more than five updates per second; pressing Enter applies immediately.
+  Repeated changes of one kind (holding an arrow, several quick edits) are
+  one Undo step; after a pause of 1.5 s the next change is a new step.
 - **Autoscale** enables both automatic axes and immediately fits the displayed
   data (also **Graph → Autoscale axes**, Ctrl+Shift+A). Presentation-only
   choices such as grid, legend, or tick-label settings preserve an
