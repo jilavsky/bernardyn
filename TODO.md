@@ -80,13 +80,18 @@ Check by hand:
 
 ## 4. Small features (ranked by value)
 
-N01-N14 and the batch-intent, compatibility-rule and recolour-by-sample
-items shipped on branch `chore/todo-defects-housekeeping` (see CHANGELOG,
-Unreleased). To discuss before any work:
+Section 4 of the 2026-12 list shipped on branch
+`chore/todo-defects-housekeeping` (see CHANGELOG, Unreleased), including the
+one-list Data browser, the task-oriented inspector and the residual panel.
+Follow-ups noticed while building them:
 
-- Reduce duplicate controls between Data browser and Inspector; a compact
-  "1D essentials" inspector; test laptop-size windows and keyboard use.
-- Optional, after feedback: linked data/fit + residual panels.
+- **Residuals straight into the panel**: adding a file's Data + fit and
+  Residuals puts the residuals on their own graph; an option to add them to
+  the data graph's residual panel would save the Copy step.
+- **Residual panel legend**: residual curves are not listed in the legend
+  (it belongs to the main plot); decide whether they should be.
+- **User-guide screenshot of the residual panel** (none yet; add to
+  `planning/docs-screenshots/SHOTLIST.md`).
 
 ## 5. Larger planned features
 
