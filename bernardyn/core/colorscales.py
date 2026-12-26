@@ -28,12 +28,26 @@ Color = tuple[int, int, int, int]
 # Turbo (Google), Spectral (ColorBrewer, reversed to run red -> blue) and Viridis maps.
 _ANCHORS: dict[str, tuple[str, ...]] = {
     "turbo": (
-        "30123b", "4662d7", "36aaf9", "1ae4b6", "72fe5e",
-        "c7ef34", "faba39", "f66b19", "7a0403",
+        "30123b",
+        "4662d7",
+        "36aaf9",
+        "1ae4b6",
+        "72fe5e",
+        "c7ef34",
+        "faba39",
+        "f66b19",
+        "7a0403",
     ),
     "spectral": (
-        "d53e4f", "f46d43", "fdae61", "fee08b", "e6f598",
-        "abdda4", "66c2a5", "3288bd", "5e4fa2",
+        "d53e4f",
+        "f46d43",
+        "fdae61",
+        "fee08b",
+        "e6f598",
+        "abdda4",
+        "66c2a5",
+        "3288bd",
+        "5e4fa2",
     ),
     "viridis": ("440154", "3b528b", "21908d", "5dc863", "fde725"),
 }
@@ -87,7 +101,9 @@ _BW_LINES = ("solid", "dash", "dot", "dash-dot")
 _BW_SYMBOLS = ("o", "s", "t", "d", "+")
 
 
-def apply_series_preset(series: Sequence[SeriesView], preset: str, palette: Sequence[Color]) -> list[SeriesView]:
+def apply_series_preset(
+    series: Sequence[SeriesView], preset: str, palette: Sequence[Color]
+) -> list[SeriesView]:
     """Restyle ``series`` with one Series presets choice, in series order.
 
     ``color`` cycles ``palette``; ``bw`` makes every curve black with cycling
@@ -98,7 +114,9 @@ def apply_series_preset(series: Sequence[SeriesView], preset: str, palette: Sequ
     colour.
     """
     if preset not in SERIES_PRESETS:
-        raise ValueError(f"Unknown series preset {preset!r}; use one of {', '.join(SERIES_PRESETS)}")
+        raise ValueError(
+            f"Unknown series preset {preset!r}; use one of {', '.join(SERIES_PRESETS)}"
+        )
     shown = [view for view in series if view.visible] or list(series)
     scale = sample_scale(preset, len(shown)) if preset in COLOR_SCALES else None
     positions = {view.id: index for index, view in enumerate(shown)}
@@ -113,9 +131,7 @@ def apply_series_preset(series: Sequence[SeriesView], preset: str, palette: Sequ
                 # Measured points drawn as symbols only must not get a line
                 # (review 2026-12, L16).
                 line_style=(
-                    "none"
-                    if view.style.line_style == "none"
-                    else _BW_LINES[index % len(_BW_LINES)]
+                    "none" if view.style.line_style == "none" else _BW_LINES[index % len(_BW_LINES)]
                 ),
                 symbol=_BW_SYMBOLS[index % len(_BW_SYMBOLS)] if has_symbol else symbol,
             )

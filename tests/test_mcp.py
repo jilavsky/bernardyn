@@ -94,5 +94,8 @@ def test_mcp_create_accepts_series_preset_labels_and_reports_styles(qapp, tmp_pa
     assert graph["y_axis"]["range"] == [-5.0, 5.0]
     with pytest.raises(ValueError, match="not both"):
         tools.create_plot_artifact(
-            "unified_fit_residuals", result_path=source.name, result_paths=[source.name], output_name="x"
+            "unified_fit_residuals",
+            result_path=source.name,
+            result_paths=[source.name],
+            output_name="x",
         )

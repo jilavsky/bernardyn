@@ -87,8 +87,7 @@ def configure_logging(level: str = "INFO", directory: Path | None = None) -> Pat
     root.setLevel(getattr(logging, level.upper(), logging.INFO))
     formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     if sys.stderr is not None and not any(
-        isinstance(handler, logging.StreamHandler)
-        and not isinstance(handler, logging.FileHandler)
+        isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler)
         for handler in root.handlers
     ):
         stream = logging.StreamHandler()
@@ -102,9 +101,7 @@ def configure_logging(level: str = "INFO", directory: Path | None = None) -> Pat
             isinstance(handler, RotatingFileHandler) and Path(handler.baseFilename) == path
             for handler in root.handlers
         ):
-            handler = RotatingFileHandler(
-                path, maxBytes=1_000_000, backupCount=3, encoding="utf-8"
-            )
+            handler = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
             handler.setFormatter(formatter)
             root.addHandler(handler)
         return path
@@ -178,8 +175,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("Bernardyn")
     app.setApplicationVersion(__version__)
     app.setOrganizationName("Bernardyn")
-    raised_buttons.install(app)   # shared raised-button look (vendored from pyIrena)
-    set_app_icon(app)             # Dock / taskbar / title-bar icon for every workspace window
+    raised_buttons.install(app)  # shared raised-button look (vendored from pyIrena)
+    set_app_icon(app)  # Dock / taskbar / title-bar icon for every workspace window
     windows = WorkspaceWindowManager()
     window = windows.new_window()
     # Run after the window is visible so a stored dock layout can be restored

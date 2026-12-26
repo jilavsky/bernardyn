@@ -36,14 +36,21 @@ CSV_EXPORT_FORMAT = "bernardyn-displayed-data-csv"
 CSV_EXPORT_VERSION = 1
 
 
-def _write_atomically(destination: Path, newline: str | None, write: Callable[[TextIO], None]) -> Path:
+def _write_atomically(
+    destination: Path, newline: str | None, write: Callable[[TextIO], None]
+) -> Path:
     """Write a text export beside its destination, then replace it in one step.
 
     A failed export never leaves a truncated file in place of a good one.
     """
     handle = tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", newline=newline, prefix=f".{destination.name}.",
-        suffix=".tmp", dir=destination.parent, delete=False,
+        "w",
+        encoding="utf-8",
+        newline=newline,
+        prefix=f".{destination.name}.",
+        suffix=".tmp",
+        dir=destination.parent,
+        delete=False,
     )
     temporary = Path(handle.name)
     try:
@@ -189,7 +196,12 @@ def export_displayed_itx(
             escaped_label = _igor_string(snapshot.label)
             handle.write(f'X Note {names[1]}, "Bernardyn series: {escaped_label}"\n')
             # Data units (SetScale d); dx shares X's unit and dy shares Y's.
-            units = {"x": snapshot.x_unit, "dx": snapshot.x_unit, "y": snapshot.y_unit, "dy": snapshot.y_unit}
+            units = {
+                "x": snapshot.x_unit,
+                "dx": snapshot.x_unit,
+                "y": snapshot.y_unit,
+                "dy": snapshot.y_unit,
+            }
             for (suffix, _), name in zip(columns, names, strict=True):
                 unit = _igor_string(format_unit(units[suffix]))
                 if unit:

@@ -202,9 +202,7 @@ def test_m20_non_finite_parameter_is_refused():
     view = SeriesView(dataset_id=dataset.id, transform_id=transform.id)
     for bad in (float("nan"), float("inf")):
         with pytest.raises(ValueError, match="finite"):
-            transform.apply(
-                dataset, replace(view, transform_parameters={"I0": bad, "Rg": 30.0})
-            )
+            transform.apply(dataset, replace(view, transform_parameters={"I0": bad, "Rg": 30.0}))
 
 
 def test_m20_non_finite_metadata_counts_as_missing():
@@ -281,9 +279,7 @@ def test_m3_log_error_bar_reaching_zero_runs_to_the_axis_bottom(qapp):
     dy = np.array([1.0, 0.6, 0.1])
     style = SeriesStyle(show_error_bars=True)
     view = SeriesView(dataset_id="1" * 32, style=style)
-    snapshot = PlotSeries(
-        series_id=view.id, dataset_id=view.dataset_id, label="s", x=x, y=y, dy=dy
-    )
+    snapshot = PlotSeries(series_id=view.id, dataset_id=view.dataset_id, label="s", x=x, y=y, dy=dy)
     graph = GraphDocument(series=(view,))
     widget = Plot2DWidget(output_layout=True)
     widget.render_graph(graph, {view.id: snapshot})
@@ -417,9 +413,14 @@ def test_m11_wheel_over_an_unfocused_combo_does_not_change_it(window):
     combo = inspector.transform
     before = combo.currentIndex()
     event = QtGui.QWheelEvent(
-        QPointF(5, 5), QPointF(5, 5), QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
-        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
-        Qt.ScrollPhase.NoScrollPhase, False,
+        QPointF(5, 5),
+        QPointF(5, 5),
+        QtCore.QPoint(0, 0),
+        QtCore.QPoint(0, -120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
     )
     QApplication.sendEvent(combo, event)
     assert combo.currentIndex() == before
@@ -429,9 +430,7 @@ def test_m11_wheel_over_an_unfocused_combo_does_not_change_it(window):
 def test_l5_leaving_an_inch_box_keeps_the_pixel_size(window):
     inspector = _window_with_data(window)
     graph = window._current_graph()
-    window.controller.update_graph(
-        replace(graph, dpi=1200, width_px=2001, width_in=2001 / 1200)
-    )
+    window.controller.update_graph(replace(graph, dpi=1200, width_px=2001, width_in=2001 / 1200))
     window._sync_inspector()
     inspector.width_in.editingFinished.emit()
     assert window._current_graph().width_px == 2001
@@ -505,7 +504,10 @@ def test_m17_ties_sort_by_name_and_hidden_files_are_skipped(tmp_path):
     assert sorted(path.name for path in listed) == ["a_x.dat", "b_x.dat", "c_5.dat", "s_²_x.dat"]
     order_up = 6  # "Order number ↑"
     assert [path.name for path in sort_paths(listed, order_up)] == [
-        "c_5.dat", "a_x.dat", "b_x.dat", "s_²_x.dat"
+        "c_5.dat",
+        "a_x.dat",
+        "b_x.dat",
+        "s_²_x.dat",
     ]
     assert _order("s_²_x.dat") == float("inf")
 
@@ -693,8 +695,12 @@ def test_l6_annotation_dialog_keeps_values_and_extras(qapp):
     from bernardyn.gui.dialogs import AnnotationDialog
 
     original = Annotation(
-        kind=AnnotationKind.POWER_LAW, position=(0.01, 10.0), slope=3.66667891,
-        line_width=0.05, font_size=4, extras={"future_field": 1},
+        kind=AnnotationKind.POWER_LAW,
+        position=(0.01, 10.0),
+        slope=3.66667891,
+        line_width=0.05,
+        font_size=4,
+        extras={"future_field": 1},
     )
     value = AnnotationDialog(original).value()
     assert (value.slope, value.line_width, value.font_size) == (3.66667891, 0.05, 4)
@@ -793,7 +799,9 @@ def test_l20_itx_strings_and_non_finite_numbers():
 
     assert _igor_string('a\\b "q"\nnext') == "a\\\\b 'q' next"
     assert [_igor_number(v) for v in (float("nan"), float("inf"), -float("inf"))] == [
-        "NaN", "INF", "-INF",
+        "NaN",
+        "INF",
+        "-INF",
     ]
 
 
@@ -820,8 +828,19 @@ def test_l23_cli_refuses_one_parameter_set_for_several_inputs(tmp_path):
     from bernardyn.cli import _request_from_args, build_parser
 
     args = build_parser().parse_args(
-        ["create", "--recipe", "dimensionless_kratky", "--input", "a.dat", "--input", "b.dat",
-         "--parameter", "I0=1", "--parameter", "Rg=30"]
+        [
+            "create",
+            "--recipe",
+            "dimensionless_kratky",
+            "--input",
+            "a.dat",
+            "--input",
+            "b.dat",
+            "--parameter",
+            "I0=1",
+            "--parameter",
+            "Rg=30",
+        ]
     )
     with pytest.raises(ValueError, match="one sample"):
         _request_from_args(args)

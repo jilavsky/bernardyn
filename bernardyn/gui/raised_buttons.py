@@ -66,11 +66,27 @@ from __future__ import annotations
 __version__ = "0.5.0"
 
 __all__ = [
-    "DEFAULT_BEVEL", "DEFAULT_RADIUS", "ROLE_PROPERTY", "SIZE_PROPERTY",
-    "PALETTE", "FUNCTIONS", "DEFAULT_ROLES", "SIZES", "DARK_NEUTRAL", "DARK_DISABLED",
-    "resolve_roles", "button_qss", "size_qss", "stylesheet", "inline_qss",
-    "set_role", "get_role", "install",
-    "lighten", "darken", "mix",
+    "DEFAULT_BEVEL",
+    "DEFAULT_RADIUS",
+    "ROLE_PROPERTY",
+    "SIZE_PROPERTY",
+    "PALETTE",
+    "FUNCTIONS",
+    "DEFAULT_ROLES",
+    "SIZES",
+    "DARK_NEUTRAL",
+    "DARK_DISABLED",
+    "resolve_roles",
+    "button_qss",
+    "size_qss",
+    "stylesheet",
+    "inline_qss",
+    "set_role",
+    "get_role",
+    "install",
+    "lighten",
+    "darken",
+    "mix",
 ]
 
 #: Depth of the bevel, 0 (flat) … ~0.45 (strong). Chosen by Jan 2026-11-23.
@@ -86,15 +102,15 @@ SIZE_PROPERTY = "btnSize"
 #: colour name -> (face colour, text colour, bold label). The shared button
 #: palette: every package draws "green" with the same green.
 PALETTE: dict[str, tuple[str, str, bool]] = {
-    "neutral":    ("#e6eaed", "#20303c", False),
-    "green":      ("#27ae60", "#ffffff", True),
-    "mint":       ("#52c77a", "#ffffff", True),
-    "blue":       ("#2980b9", "#ffffff", True),
-    "teal":       ("#16a085", "#ffffff", True),
-    "purple":     ("#8e44ad", "#ffffff", True),
-    "orange":     ("#e67e22", "#ffffff", True),
-    "red":        ("#c0392b", "#ffffff", True),
-    "grey":       ("#7f8c8d", "#ffffff", True),
+    "neutral": ("#e6eaed", "#20303c", False),
+    "green": ("#27ae60", "#ffffff", True),
+    "mint": ("#52c77a", "#ffffff", True),
+    "blue": ("#2980b9", "#ffffff", True),
+    "teal": ("#16a085", "#ffffff", True),
+    "purple": ("#8e44ad", "#ffffff", True),
+    "orange": ("#e67e22", "#ffffff", True),
+    "red": ("#c0392b", "#ffffff", True),
+    "grey": ("#7f8c8d", "#ffffff", True),
     "soft-green": ("#cdeccd", "#20303c", False),
     "soft-amber": ("#ffe082", "#20303c", False),
 }
@@ -104,24 +120,25 @@ PALETTE: dict[str, tuple[str, str, bool]] = {
 #: colour in every tool and every package. A host may add functions or
 #: re-point one (see :func:`resolve_roles`); keep the names.
 FUNCTIONS: dict[str, str] = {
-    "neutral":  "neutral",     # utility, navigation, dialogs: Open…, Browse, All/None
-    "primary":  "green",       # the main action: Fit, Calculate, Grow, Save merged data
-    "graph":    "mint",        # put something on the graph: Graph model, Results to graph
-    "tool":     "blue",        # secondary tools and output files: Identify features, Report
-    "analysis": "teal",        # uncertainty, Monte Carlo, tabular results: Calc. MC, Copy
-    "helper":   "purple",      # helper sub-fits, special analyses: Fit background, Ask AI
-    "revert":   "orange",      # undo / reset: Revert back, Reset to defaults
-    "caution":  "orange",      # overwrites data or moves hardware: Save position to table
-    "stop":     "red",         # stop or destroy: Cancel fit, Remove, ×
+    "neutral": "neutral",  # utility, navigation, dialogs: Open…, Browse, All/None
+    "primary": "green",  # the main action: Fit, Calculate, Grow, Save merged data
+    "graph": "mint",  # put something on the graph: Graph model, Results to graph
+    "tool": "blue",  # secondary tools and output files: Identify features, Report
+    "analysis": "teal",  # uncertainty, Monte Carlo, tabular results: Calc. MC, Copy
+    "helper": "purple",  # helper sub-fits, special analyses: Fit background, Ask AI
+    "revert": "orange",  # undo / reset: Revert back, Reset to defaults
+    "caution": "orange",  # overwrites data or moves hardware: Save position to table
+    "stop": "red",  # stop or destroy: Cancel fit, Remove, ×
     "settings": "soft-green",  # settings to/from file: Store in File, Save/Load JSON
-    "setup":    "soft-amber",  # load a saved setup: Load setup from file…
-    "help":     "red",         # "? Help"
+    "setup": "soft-amber",  # load a saved setup: Load setup from file…
+    "help": "red",  # "? Help"
 }
 
 
-def resolve_roles(functions: dict[str, str] | None = None,
-                  palette: dict[str, tuple[str, str, bool]] | None = None,
-                  ) -> dict[str, tuple[str, str, bool]]:
+def resolve_roles(
+    functions: dict[str, str] | None = None,
+    palette: dict[str, tuple[str, str, bool]] | None = None,
+) -> dict[str, tuple[str, str, bool]]:
     """Turn a function table and a palette into ``role -> (face, text, bold)``.
 
     Args:
@@ -152,9 +169,9 @@ DEFAULT_ROLES: dict[str, tuple[str, str, bool]] = resolve_roles()
 SIZES: dict[str, tuple[int, int, str | None]] = {
     # Same padding the flat look used, so no existing layout reflows.
     "normal": (3, 8, None),
-    "small":  (1, 6, "10px"),
-    "large":  (3, 8, "12px"),
-    "tiny":   (0, 0, "10px"),   # glyph-only arrows (▲▼) in a fixed 16-22 px box
+    "small": (1, 6, "10px"),
+    "large": (3, 8, "12px"),
+    "tiny": (0, 0, "10px"),  # glyph-only arrows (▲▼) in a fixed 16-22 px box
 }
 
 # Disabled look: flat and grey on purpose — no bevel means "cannot press".
@@ -175,6 +192,7 @@ _CHECKED_TEXT = "#ffffff"
 # ---------------------------------------------------------------------------
 # Colour arithmetic (pure Python; runs once when the stylesheet is built)
 # ---------------------------------------------------------------------------
+
 
 def _rgb(colour: str) -> tuple[int, int, int]:
     h = colour.strip().lstrip("#")
@@ -207,17 +225,26 @@ def darken(colour: str, t: float) -> str:
 
 
 def _gradient(top: str, mid: str, bottom: str) -> str:
-    return (f"qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-            f"stop:0 {top}, stop:0.45 {mid}, stop:1 {bottom})")
+    return (
+        f"qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {top}, stop:0.45 {mid}, stop:1 {bottom})"
+    )
 
 
 # ---------------------------------------------------------------------------
 # Stylesheet builders
 # ---------------------------------------------------------------------------
 
-def button_qss(bg: str, text: str, *, selector: str = "QPushButton",
-               bold: bool = False, bevel: float = DEFAULT_BEVEL, radius: int = DEFAULT_RADIUS,
-               disabled: tuple[str, str, str] | None = None) -> str:
+
+def button_qss(
+    bg: str,
+    text: str,
+    *,
+    selector: str = "QPushButton",
+    bold: bool = False,
+    bevel: float = DEFAULT_BEVEL,
+    radius: int = DEFAULT_RADIUS,
+    disabled: tuple[str, str, str] | None = None,
+) -> str:
     """Colour and bevel rules for one button selector, all states.
 
     Sets no padding or font size — those come from :func:`size_qss`, so a
@@ -241,14 +268,17 @@ def button_qss(bg: str, text: str, *, selector: str = "QPushButton",
     hover = _gradient(lighten(bg, s + 0.10), lighten(bg, 0.06), darken(bg, s * 0.30))
     sunk = _gradient(darken(bg, s * 0.55), darken(bg, s * 0.25), bg)
     # border-color order: top right bottom left
-    raised_edge = (f"{darken(bg, 0.12 + s * 0.2)} {darken(bg, 0.28 + s * 0.4)} "
-                   f"{darken(bg, 0.36 + s * 0.5)} {darken(bg, 0.14 + s * 0.2)}")
-    sunk_edge = (f"{darken(bg, 0.36 + s * 0.5)} {darken(bg, 0.14 + s * 0.2)} "
-                 f"{darken(bg, 0.12 + s * 0.2)} {darken(bg, 0.30 + s * 0.4)}")
+    raised_edge = (
+        f"{darken(bg, 0.12 + s * 0.2)} {darken(bg, 0.28 + s * 0.4)} "
+        f"{darken(bg, 0.36 + s * 0.5)} {darken(bg, 0.14 + s * 0.2)}"
+    )
+    sunk_edge = (
+        f"{darken(bg, 0.36 + s * 0.5)} {darken(bg, 0.14 + s * 0.2)} "
+        f"{darken(bg, 0.12 + s * 0.2)} {darken(bg, 0.30 + s * 0.4)}"
+    )
     chk = _CHECKED_BG
     checked = _gradient(darken(chk, s * 0.55), darken(chk, s * 0.25), chk)
-    checked_edge = (f"{darken(chk, 0.45)} {darken(chk, 0.2)} "
-                    f"{darken(chk, 0.15)} {darken(chk, 0.4)}")
+    checked_edge = f"{darken(chk, 0.45)} {darken(chk, 0.2)} {darken(chk, 0.15)} {darken(chk, 0.4)}"
     # Only ever *add* bold: writing `font-weight: normal` would override a
     # bold font a panel set in code (QSS beats QWidget.setFont).
     dis_bg, dis_text, dis_border = disabled or (_DISABLED_BG, _DISABLED_TEXT, _DISABLED_BORDER)
@@ -281,10 +311,14 @@ def size_qss(selector: str, pad_v: int, pad_h: int, font_size: str | None = None
     )
 
 
-def stylesheet(roles: dict[str, tuple[str, str, bool]] | None = None, *,
-               bevel: float = DEFAULT_BEVEL, radius: int = DEFAULT_RADIUS,
-               selectors: tuple[str, ...] = ("QPushButton",),
-               disabled: tuple[str, str, str] | None = None) -> str:
+def stylesheet(
+    roles: dict[str, tuple[str, str, bool]] | None = None,
+    *,
+    bevel: float = DEFAULT_BEVEL,
+    radius: int = DEFAULT_RADIUS,
+    selectors: tuple[str, ...] = ("QPushButton",),
+    disabled: tuple[str, str, str] | None = None,
+) -> str:
     """The complete application-level button stylesheet.
 
     Unroled buttons get the ``neutral`` role; ``btnRole`` / ``btnSize``
@@ -305,14 +339,20 @@ def stylesheet(roles: dict[str, tuple[str, str, bool]] | None = None, *,
     bg, fg, bold = roles.get("neutral", DEFAULT_ROLES["neutral"])
     parts: list[str] = []
     for sel in selectors:
-        parts.append(button_qss(bg, fg, selector=sel, bold=bold, bevel=bevel, radius=radius,
-                                disabled=disabled))
+        parts.append(
+            button_qss(
+                bg, fg, selector=sel, bold=bold, bevel=bevel, radius=radius, disabled=disabled
+            )
+        )
         pad_v, pad_h, font = SIZES["normal"]
         parts.append(size_qss(sel, pad_v, pad_h, font))
     for name, (rbg, rfg, rbold) in roles.items():
         sel = f'QPushButton[{ROLE_PROPERTY}="{name}"]'
-        parts.append(button_qss(rbg, rfg, selector=sel, bold=rbold, bevel=bevel, radius=radius,
-                                disabled=disabled))
+        parts.append(
+            button_qss(
+                rbg, rfg, selector=sel, bold=rbold, bevel=bevel, radius=radius, disabled=disabled
+            )
+        )
     for name, (pad_v, pad_h, font) in SIZES.items():
         if name != "normal":
             sel = f'QPushButton[{SIZE_PROPERTY}="{name}"]'
@@ -320,8 +360,15 @@ def stylesheet(roles: dict[str, tuple[str, str, bool]] | None = None, *,
     return "".join(parts)
 
 
-def inline_qss(role_or_colour: str, text: str | None = None, *, size: str = "normal",
-               bold: bool | None = None, bevel: float = DEFAULT_BEVEL, radius: int = DEFAULT_RADIUS) -> str:
+def inline_qss(
+    role_or_colour: str,
+    text: str | None = None,
+    *,
+    size: str = "normal",
+    bold: bool | None = None,
+    bevel: float = DEFAULT_BEVEL,
+    radius: int = DEFAULT_RADIUS,
+) -> str:
     """Self-contained stylesheet for one widget's ``setStyleSheet``.
 
     Use only where the app-level stylesheet may be absent (a panel embedded
@@ -342,9 +389,9 @@ def inline_qss(role_or_colour: str, text: str | None = None, *, size: str = "nor
         bg, fg, rbold = role_or_colour, text or "#ffffff", True
     fg = text or fg
     pad_v, pad_h, font = SIZES[size]
-    return (button_qss(bg, fg, bold=rbold if bold is None else bold,
-                       bevel=bevel, radius=radius)
-            + size_qss("QPushButton", pad_v, pad_h, font))
+    return button_qss(
+        bg, fg, bold=rbold if bold is None else bold, bevel=bevel, radius=radius
+    ) + size_qss("QPushButton", pad_v, pad_h, font)
 
 
 _MARKER = "/* raised_buttons */"
@@ -353,12 +400,17 @@ _MARKER = "/* raised_buttons */"
 def _palette_is_dark(app) -> bool:
     try:
         return app.palette().window().color().lightness() < 128
-    except Exception:   # not a real QApplication (tests) or no palette yet
+    except Exception:  # not a real QApplication (tests) or no palette yet
         return False
 
 
-def install(app, roles: dict[str, tuple[str, str, bool]] | None = None, *,
-            dark: bool | None = None, **kwargs) -> None:
+def install(
+    app,
+    roles: dict[str, tuple[str, str, bool]] | None = None,
+    *,
+    dark: bool | None = None,
+    **kwargs,
+) -> None:
     """Append the button stylesheet to *app*'s own stylesheet, once.
 
     Duck-typed (anything with ``styleSheet()``/``setStyleSheet()``). A second

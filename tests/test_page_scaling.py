@@ -47,9 +47,7 @@ def _pixels(image):
 
     image = image.convertToFormat(QImage.Format.Format_RGB32)
     width, height = image.width(), image.height()
-    data = np.frombuffer(image.constBits(), np.uint8).reshape(
-        height, image.bytesPerLine() // 4, 4
-    )
+    data = np.frombuffer(image.constBits(), np.uint8).reshape(height, image.bytesPerLine() // 4, 4)
     return data[:, :width, :3].astype(int)  # B, G, R
 
 
@@ -135,7 +133,10 @@ def test_screen_shows_the_output_proportions_at_any_window_size(qapp):
         screen = _measure(image)
         for name in ("title", "line", "symbol"):
             assert screen[name] == pytest.approx(exported[name], rel=0.15), (
-                name, size, screen["details"], exported["details"]
+                name,
+                size,
+                screen["details"],
+                exported["details"],
             )
 
 
@@ -145,21 +146,21 @@ def test_exported_line_widths_are_points_at_any_dpi(qapp):
 
     measured = {}
     for dpi in (150, 300):
-        graph, snapshots = _graph(
-            dpi=dpi, width_px=round(6.5 * dpi), height_px=round(4.5 * dpi)
-        )
+        graph, snapshots = _graph(dpi=dpi, width_px=round(6.5 * dpi), height_px=round(4.5 * dpi))
         widget = Plot2DWidget(output_layout=True)
         widget.render_graph(graph, snapshots)
         image = widget.capture_output_image()
         widget.close()
         assert image.width() == round(6.5 * dpi)
         measured[dpi] = _measure(image)
-        assert measured[dpi]["line"] * image.width() == pytest.approx(
-            3 * dpi / 72, rel=0.15
-        ), measured[dpi]["details"]
+        assert measured[dpi]["line"] * image.width() == pytest.approx(3 * dpi / 72, rel=0.15), (
+            measured[dpi]["details"]
+        )
     for name in ("title", "line", "symbol"):
         assert measured[150][name] == pytest.approx(measured[300][name], rel=0.1), (
-            name, measured[150]["details"], measured[300]["details"]
+            name,
+            measured[150]["details"],
+            measured[300]["details"],
         )
 
 
@@ -215,7 +216,9 @@ def test_svg_has_the_png_proportions_and_physical_size(qapp, tmp_path):
     assert "non-scaling-stroke" not in text
     for name in ("title", "line", "symbol"):
         assert vector[name] == pytest.approx(raster[name], rel=0.15), (
-            name, vector["details"], raster["details"]
+            name,
+            vector["details"],
+            raster["details"],
         )
 
 
@@ -238,9 +241,7 @@ def test_output_preview_100_percent_is_the_graph_at_zoom_100(qapp):
     assert dialog.zoom_percent() == pytest.approx(100)
     assert "shown at 100 %" in dialog.info.text()
     dialog.set_mode(dialog.PIXELS)
-    assert dialog.zoom_percent() == pytest.approx(
-        100 * 300 / (dpi * dialog.devicePixelRatioF())
-    )
+    assert dialog.zoom_percent() == pytest.approx(100 * 300 / (dpi * dialog.devicePixelRatioF()))
     dialog.set_mode(dialog.FIT)
     viewport = dialog.scroll.viewport().size()
     assert dialog.image_label.width() <= viewport.width() + 1

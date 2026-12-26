@@ -107,13 +107,16 @@ def survey_results(paths: list[str | Path]) -> ResultSurvey:
         path = Path(value).expanduser().resolve()
         try:
             descriptors = discover_results(path)
-            files.append(FileResults(
-                path=path,
-                kinds={
-                    item.analysis: (IQ_KIND, *available_curve_kinds(item)) for item in descriptors
-                },
-                descriptors={item.analysis: item for item in descriptors},
-            ))
+            files.append(
+                FileResults(
+                    path=path,
+                    kinds={
+                        item.analysis: (IQ_KIND, *available_curve_kinds(item))
+                        for item in descriptors
+                    },
+                    descriptors={item.analysis: item for item in descriptors},
+                )
+            )
         except Exception as exc:
             log.debug("Could not survey results in %s", path, exc_info=True)
             files.append(FileResults(path=path, error=str(exc) or type(exc).__name__))
@@ -144,16 +147,21 @@ def load_result_batch(survey: ResultSurvey, analysis: str, kinds: tuple[str, ...
     """
     skipped = list(survey.skipped(analysis, kinds))
     iq: list[tuple[int, ResultBundle]] = []
-    curves: dict[str, list[tuple[int, ResultCurveBundle]]] = {kind: [] for kind in kinds if kind != IQ_KIND}
+    curves: dict[str, list[tuple[int, ResultCurveBundle]]] = {
+        kind: [] for kind in kinds if kind != IQ_KIND
+    }
     contributing = [
-        item for item in survey.files
+        item
+        for item in survey.files
         if item.error is None and set(kinds) & set(item.kinds.get(analysis, ()))
     ]
     for index, item in enumerate(contributing):
         descriptor = item.descriptors[analysis]
         try:
             loaded_iq = (
-                load_result_bundle(descriptor) if IQ_KIND in kinds and IQ_KIND in item.kinds[analysis] else None
+                load_result_bundle(descriptor)
+                if IQ_KIND in kinds and IQ_KIND in item.kinds[analysis]
+                else None
             )
             loaded = {
                 kind: load_result_curves(descriptor, kind)

@@ -42,7 +42,10 @@ def test_frozen_b7_workspace_opens_unchanged():
     kratky, residuals = controller.workspace.graphs
     assert kratky.view_transform_id == "kratky"
     assert kratky.box_axes
-    assert [item.kind for item in kratky.annotations] == [AnnotationKind.TEXT, AnnotationKind.POWER_LAW]
+    assert [item.kind for item in kratky.annotations] == [
+        AnnotationKind.TEXT,
+        AnnotationKind.POWER_LAW,
+    ]
     assert kratky.series[0].legend_label == "A renamed"
     assert controller.snapshots[kratky.id][kratky.series[0].id].label == "A renamed"
     assert controller.snapshots[residuals.id][residuals.series[0].id].y.min() < 0
@@ -79,7 +82,9 @@ def test_fields_from_a_newer_writer_are_kept_through_open_and_save(tmp_path):
         document["annotations"][0]["future_halo"] = [1, 2]
 
     _rewrite_json(source, f"/graphs/{graph_id}", add_future_fields)
-    _rewrite_json(source, f"/datasets/{dataset_id}", lambda document: document.update(future_tag="x"))
+    _rewrite_json(
+        source, f"/datasets/{dataset_id}", lambda document: document.update(future_tag="x")
+    )
 
     controller = ApplicationController()
     loaded = controller.open_package(source)

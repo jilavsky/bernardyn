@@ -130,7 +130,9 @@ class _FileListWidget(QListWidget):
 
     def mimeData(self, items) -> QMimeData:  # noqa: N802 - Qt API
         data = QMimeData()
-        data.setUrls([QUrl.fromLocalFile(str(item.data(Qt.ItemDataRole.UserRole))) for item in items])
+        data.setUrls(
+            [QUrl.fromLocalFile(str(item.data(Qt.ItemDataRole.UserRole))) for item in items]
+        )
         data.setData(FILE_BROWSER_MIME_TYPE, b"1")
         return data
 
@@ -568,7 +570,9 @@ class DataSelectorWidget(QWidget):
         self.group_by_folder.setEnabled(listing_folder and self.include_subfolders.isChecked())
         file_type = str(self.file_type.currentData())
         self._all_paths = (
-            list(self._fixed_paths) if not listing_folder else files_in_folder(self.folder, file_type)
+            list(self._fixed_paths)
+            if not listing_folder
+            else files_in_folder(self.folder, file_type)
         )
         self._listing_note = ""
         if listing_folder and self.include_subfolders.isChecked():
@@ -639,7 +643,6 @@ class DataSelectorWidget(QWidget):
         if current_item is None or current_item.isHidden():
             if current is not None or self.file_list.currentItem() is None:
                 self._file_selected(None)
-
 
     def _apply_filter(self) -> None:
         matches = make_file_matcher(self.filter.text())
@@ -719,7 +722,9 @@ class DataSelectorWidget(QWidget):
 
     def _file_selected(self, current: QListWidgetItem | None, previous=None) -> None:
         before = self._current_path
-        self._current_path = None if current is None else Path(current.data(Qt.ItemDataRole.UserRole))
+        self._current_path = (
+            None if current is None else Path(current.data(Qt.ItemDataRole.UserRole))
+        )
         if self._current_path is not None and not self._is_read(self._current_path):
             # Read in the background; _file_read fills the lists if the file
             # is still the current one by then.
@@ -768,7 +773,9 @@ class DataSelectorWidget(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, index)
             item.setToolTip(f"{location.display_name}\nHDF5 path: {path_text}")
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if index in checked else Qt.CheckState.Unchecked)
+            item.setCheckState(
+                Qt.CheckState.Checked if index in checked else Qt.CheckState.Unchecked
+            )
             self.data_list.addItem(item)
         instruction = "Select one or more data sets to load."
         if profile is not None:
@@ -917,7 +924,10 @@ class DataSelectorWidget(QWidget):
                 f"No selection has been made for: {unresolved[0].name}",
             )
         if not self.selected_locations(paths):
-            return "Choose data", "Check I(Q) data or saved results to add, then press Add selected."
+            return (
+                "Choose data",
+                "Check I(Q) data or saved results to add, then press Add selected.",
+            )
         return None
 
 
@@ -953,8 +963,17 @@ class DataFileSelectorDialog(QDialog):
         self.selector.activated.connect(self._accept_selection)
         # The dialog's long-standing attribute names stay available.
         for name in (
-            "file_type", "sort", "filter", "count", "file_list", "data_list", "data_status",
-            "results_list", "results_status", "q_unit", "error_fraction",
+            "file_type",
+            "sort",
+            "filter",
+            "count",
+            "file_list",
+            "data_list",
+            "data_status",
+            "results_list",
+            "results_status",
+            "q_unit",
+            "error_fraction",
         ):
             setattr(self, name, getattr(self.selector, name))
         self.setWindowTitle(f"Select data — {self.folder.name}")
@@ -1334,7 +1353,9 @@ class AnnotationDialog(QDialog):
         # font size 4 or slope 3.66667891 (review 2026-12, L6).
         self.line_width = self._spin(annotation.line_width if annotation else 1.5)
         self.line_width.setRange(0.0, 50)
-        self.slope = self._spin(annotation.slope if annotation and annotation.slope is not None else 4.0)
+        self.slope = self._spin(
+            annotation.slope if annotation and annotation.slope is not None else 4.0
+        )
         self.slope.setRange(-1000, 1000)
         self.slope_label = QLabel("Power exponent P:", self)
         self.font_size = QSpinBox(self)
@@ -1375,7 +1396,11 @@ class AnnotationDialog(QDialog):
         scroll.setWidget(form_widget)
         scroll.setMaximumHeight(300)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Coordinates are in the plotted data units; defaults are placed within the data."))
+        layout.addWidget(
+            QLabel(
+                "Coordinates are in the plotted data units; defaults are placed within the data."
+            )
+        )
         layout.addWidget(scroll, 1)
         layout.addWidget(buttons)
         self.resize(460, 420)

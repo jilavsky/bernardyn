@@ -56,10 +56,7 @@ def builtin_renderers(*, discover_plugins: bool = True) -> RendererRegistry:
     registry.register(
         RendererRegistration("opengl_waterfall", "3D waterfall", "1.0", OpenGLPlotWidget)
     )
-    registry.register(
-        RendererRegistration("opengl_surface", "3D surface", "1.0", OpenGLPlotWidget)
-    )
+    registry.register(RendererRegistration("opengl_surface", "3D surface", "1.0", OpenGLPlotWidget))
     if discover_plugins:
         registry.discover()
     return registry
-

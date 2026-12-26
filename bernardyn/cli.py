@@ -25,15 +25,21 @@ __all__ = [
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="bernardyn-plot", description="Create Bernardyn plot recipes")
+    parser = argparse.ArgumentParser(
+        prog="bernardyn-plot", description="Create Bernardyn plot recipes"
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list-recipes", help="List supported plot recipes")
     inspect = commands.add_parser("inspect", help="Inspect available scattering/results selections")
     inspect.add_argument("path", type=Path)
     create = commands.add_parser("create", help="Create a package and optional image")
     create.add_argument("--recipe", required=True, choices=[item.id for item in list_recipes()])
-    create.add_argument("--input", action="append", type=Path, default=[], help="Source or result file")
-    create.add_argument("--internal-path", action="append", default=[], help="Exact HDF5 scattering group")
+    create.add_argument(
+        "--input", action="append", type=Path, default=[], help="Source or result file"
+    )
+    create.add_argument(
+        "--internal-path", action="append", default=[], help="Exact HDF5 scattering group"
+    )
     create.add_argument("--package", type=Path, help="Output .bernardyn.h5 package")
     create.add_argument("--image", type=Path, help="Optional PNG, JPEG, or SVG output")
     create.add_argument("--title")
@@ -42,8 +48,14 @@ def build_parser() -> argparse.ArgumentParser:
     create.add_argument("--dpi", type=int)
     create.add_argument("--parameter", action="append", default=[], metavar="NAME=VALUE")
     create.add_argument("--template", type=Path)
-    create.add_argument("--label", action="append", default=[], help="Legend text per scattering --input")
-    create.add_argument("--series-preset", choices=SERIES_PRESETS, help="Series colouring, as Graph > Series presets")
+    create.add_argument(
+        "--label", action="append", default=[], help="Legend text per scattering --input"
+    )
+    create.add_argument(
+        "--series-preset",
+        choices=SERIES_PRESETS,
+        help="Series colouring, as Graph > Series presets",
+    )
     create.add_argument("--no-legend", action="store_true", help="Hide the legend")
     create.add_argument("--x-range", type=float, nargs=2, metavar=("MIN", "MAX"))
     create.add_argument("--y-range", type=float, nargs=2, metavar=("MIN", "MAX"))
@@ -66,7 +78,9 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(
                 {
                     "graph_id": result.graph.id,
-                    "artifacts": [item.__dict__ | {"path": str(item.path)} for item in result.artifacts],
+                    "artifacts": [
+                        item.__dict__ | {"path": str(item.path)} for item in result.artifacts
+                    ],
                     "diagnostics": result.diagnostics.__dict__,
                 },
                 default=str,
@@ -98,7 +112,9 @@ def _request_from_args(args: argparse.Namespace) -> PlotRequest:
         inputs = tuple(
             ScatteringInput(
                 path,
-                internal_path=args.internal_path[index] if index < len(args.internal_path) else None,
+                internal_path=args.internal_path[index]
+                if index < len(args.internal_path)
+                else None,
                 label=args.label[index] if index < len(args.label) else None,
             )
             for index, path in enumerate(args.input)

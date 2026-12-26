@@ -32,8 +32,16 @@ class WorkerSignals(QObject):
 
 class SourceLoadWorker(QRunnable):
     def __init__(
-        self, controller, location, graph_id, q_unit, error_fraction,
-        workspace_id, workspace_generation, batch_id, ordinal,
+        self,
+        controller,
+        location,
+        graph_id,
+        q_unit,
+        error_fraction,
+        workspace_id,
+        workspace_generation,
+        batch_id,
+        ordinal,
     ) -> None:
         super().__init__()
         self.controller = controller
@@ -163,4 +171,3 @@ class PreviewLoadWorker(QRunnable):
             self.signals.failed.emit(self.token, str(exc) or type(exc).__name__)
             return
         self.signals.loaded.emit(self.token, items)
-

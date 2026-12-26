@@ -85,7 +85,9 @@ def json_value(value: Any) -> Any:
     return str(value)
 
 
-def split_known_fields(kind: type, value: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def split_known_fields(
+    kind: type, value: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Split a JSON object into this dataclass's fields and unknown extras.
 
     Unknown keys come from a newer Bernardyn.  They are returned separately so
@@ -513,9 +515,7 @@ class GraphDocument:
     width_in: float = 6.5
     height_in: float = 4.5
     dpi: int = 300
-    renderer_config: Mapping[str, Any] = field(
-        default_factory=lambda: {"renderer_version": "1.0"}
-    )
+    renderer_config: Mapping[str, Any] = field(default_factory=lambda: {"renderer_version": "1.0"})
     description: str = ""
     notes: str = ""
     # Fields written by a newer Bernardyn that this version does not know.
@@ -564,7 +564,10 @@ class GraphDocument:
 
         def style(item: Mapping[str, Any]) -> SeriesStyle:
             known, extras = split_known_fields(SeriesStyle, item)
-            for name, default in (("color", (31, 119, 180, 255)), ("error_color", (90, 90, 90, 180))):
+            for name, default in (
+                ("color", (31, 119, 180, 255)),
+                ("error_color", (90, 90, 90, 180)),
+            ):
                 known[name] = tuple(known.get(name, default))
             return SeriesStyle(**known, extras=extras)
 

@@ -91,7 +91,11 @@ def describe_uncertainty(dataset: Dataset | GenericCurve) -> str:
         return "No uncertainty"
     kind = dataset.uncertainty_kind
     fraction = dataset.metadata.get("error_fraction")
-    rule = f"{float(fraction) * 100:g}% of I" if isinstance(fraction, (int, float)) else "a fraction of I"
+    rule = (
+        f"{float(fraction) * 100:g}% of I"
+        if isinstance(fraction, (int, float))
+        else "a fraction of I"
+    )
     if kind == UNCERTAINTY_MEASURED:
         return "Uncertainty: measured (from the source file)"
     if kind == UNCERTAINTY_PARTLY_ESTIMATED:
@@ -278,7 +282,9 @@ class ApplicationController:
             self.workspace.dirty = True
         return len(unused)
 
-    def _default_parameters(self, dataset: Dataset | GenericCurve, transform_id: str) -> dict[str, float]:
+    def _default_parameters(
+        self, dataset: Dataset | GenericCurve, transform_id: str
+    ) -> dict[str, float]:
         """Resolve only parameters carried by this dataset's own metadata."""
         if isinstance(dataset, GenericCurve):
             if transform_id != "raw":
@@ -301,7 +307,9 @@ class ApplicationController:
         curves always describe themselves.
         """
         if isinstance(dataset, GenericCurve):
-            return axis_label(dataset.x_label, dataset.x_unit), axis_label(dataset.y_label, dataset.y_unit)
+            return axis_label(dataset.x_label, dataset.x_unit), axis_label(
+                dataset.y_label, dataset.y_unit
+            )
         transform = self.transforms.get(transform_id)
         source = dataset if dataset is not None else _NOMINAL_DATASET
         # Plugin transforms need not provide unit formulas; show them unitless.
@@ -441,9 +449,7 @@ class ApplicationController:
         q_unit: str = "1/A",
         error_fraction: float = 0.05,
     ) -> Dataset:
-        record = self.sources.load_location(
-            location, q_unit=q_unit, error_fraction=error_fraction
-        )
+        record = self.sources.load_location(location, q_unit=q_unit, error_fraction=error_fraction)
         dataset = record.to_dataset()
         self.add_dataset(dataset, graph_id=graph_id)
         return dataset
@@ -822,10 +828,11 @@ class ApplicationController:
         current = self.workspace.graph(candidate.id)
         before = {view.id: view for view in current.series}
         existing = self.snapshots.get(candidate.id, {})
-        unchanged = (
-            all(before.get(view.id) == view and view.id in existing for view in candidate.series)
-            and (candidate.x_axis.log, candidate.y_axis.log)
-            == (current.x_axis.log, current.y_axis.log)
+        unchanged = all(
+            before.get(view.id) == view and view.id in existing for view in candidate.series
+        ) and (candidate.x_axis.log, candidate.y_axis.log) == (
+            current.x_axis.log,
+            current.y_axis.log,
         )
         if unchanged:
             return {view.id: existing[view.id] for view in candidate.series}
@@ -945,13 +952,10 @@ class ApplicationController:
     def _presentation_snapshots(self, graph: GraphDocument) -> dict[str, PlotSeries]:
         """Update labels without recalculating potentially archived arrays."""
         existing = self.snapshots.get(graph.id, {})
-        if (
-            set(existing) == {view.id for view in graph.series}
-            and all(
-                existing[view.id].label
-                == (view.legend_label or self.workspace.datasets[view.dataset_id].label)
-                for view in graph.series
-            )
+        if set(existing) == {view.id for view in graph.series} and all(
+            existing[view.id].label
+            == (view.legend_label or self.workspace.datasets[view.dataset_id].label)
+            for view in graph.series
         ):
             return existing
         return {
@@ -971,7 +975,8 @@ class ApplicationController:
     ) -> None:
         graph = self.workspace.graph(graph_id)
         if transform_id != "raw" and any(
-            isinstance(self.workspace.datasets[item.dataset_id], GenericCurve) for item in graph.series
+            isinstance(self.workspace.datasets[item.dataset_id], GenericCurve)
+            for item in graph.series
         ):
             raise ValueError("graphs containing generic curves support only the raw view")
         transform = self.transforms.get(transform_id)
@@ -1118,7 +1123,9 @@ class ApplicationController:
         loaded = package if isinstance(package, LoadedPackage) else load_package(package)
         if loaded.future_schema:
             raise ValueError(loaded.warnings[0] if loaded.warnings else "unsupported package")
-        selected = list(graph_ids) if graph_ids is not None else [g.id for g in loaded.workspace.graphs]
+        selected = (
+            list(graph_ids) if graph_ids is not None else [g.id for g in loaded.workspace.graphs]
+        )
         # Import into a copy and recover snapshots there; only then commit, so
         # a failure leaves no graph without snapshots behind (review L18).
         staging = replace(
@@ -1129,9 +1136,10 @@ class ApplicationController:
         graph_map, snapshots = import_graphs(staging, loaded, selected)
         imported = [staging.graph(graph_id) for graph_id in graph_map.values()]
         notes, preview_only, recovered = self._recover_snapshots(
-            imported, staging.datasets, snapshots, {
-                new: loaded.previews[old] for old, new in graph_map.items() if old in loaded.previews
-            }
+            imported,
+            staging.datasets,
+            snapshots,
+            {new: loaded.previews[old] for old, new in graph_map.items() if old in loaded.previews},
         )
         self.workspace.datasets = staging.datasets
         self.workspace.graphs = staging.graphs
@@ -1239,7 +1247,8 @@ class ApplicationController:
             if dataset is None or not view.transform_parameters:
                 continue
             stored = {
-                parameter.id: metadata_parameter(dataset, parameter.id) for parameter in transform.parameters
+                parameter.id: metadata_parameter(dataset, parameter.id)
+                for parameter in transform.parameters
             }
             used = {key: float(value) for key, value in view.transform_parameters.items()}
             if all(stored.get(key) == value for key, value in used.items()):

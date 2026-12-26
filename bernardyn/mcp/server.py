@@ -10,8 +10,7 @@ try:
     from mcp.server.fastmcp import FastMCP
 except ImportError as exc:  # pragma: no cover - exercised in minimal installs
     raise ImportError(
-        "Bernardyn MCP support requires the mcp 1.x SDK. Install with: "
-        "pip install 'bernardyn[mcp]'"
+        "Bernardyn MCP support requires the mcp 1.x SDK. Install with: pip install 'bernardyn[mcp]'"
     ) from exc
 
 from bernardyn.mcp import tools
@@ -143,7 +142,9 @@ def bernardyn_export_plot(
 
 def main() -> None:
     """Run over stdio; logging is deliberately routed only to stderr."""
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
+    logging.basicConfig(
+        level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr
+    )
     mcp.run()
 
 

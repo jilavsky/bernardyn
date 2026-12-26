@@ -294,9 +294,7 @@ def export_plot(
         graph = controller.workspace.graph(graph_id)
     except KeyError:
         known = ", ".join(graph.id for graph in controller.workspace.graphs) or "none"
-        raise UnknownGraphError(
-            f"package has no graph {graph_id!r} (graph ids: {known})"
-        ) from None
+        raise UnknownGraphError(f"package has no graph {graph_id!r} (graph ids: {known})") from None
     if graph.id in loaded.read_only_graphs:
         raise PermissionError("cannot export a graph whose canonical data failed validation")
     graph = graph.with_output_size(width_px=width_px, height_px=height_px, dpi=dpi)

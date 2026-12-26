@@ -45,7 +45,9 @@ TEMPLATE_VERSION = 1
 
 def template_document(graph: GraphDocument, name: str) -> dict[str, Any]:
     document = graph.to_dict()
-    styles = [merge_extras(series.style, json_value(asdict(series.style))) for series in graph.series]
+    styles = [
+        merge_extras(series.style, json_value(asdict(series.style))) for series in graph.series
+    ]
     transform_id = graph.view_transform_id
     document["series"] = []
     return {

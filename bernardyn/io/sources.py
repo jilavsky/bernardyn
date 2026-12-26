@@ -118,7 +118,9 @@ def _group_unit_metadata(group: h5py.Group) -> dict[str, Any]:
     return info
 
 
-def _unit_metadata(path: Path, internal_paths: list[str | None]) -> dict[str | None, dict[str, Any]]:
+def _unit_metadata(
+    path: Path, internal_paths: list[str | None]
+) -> dict[str | None, dict[str, Any]]:
     """Unit hints for several groups of one file, opening it once."""
     found: dict[str | None, dict[str, Any]] = {}
     try:
@@ -378,17 +380,22 @@ class HDF5SourceAdapter:
             return pyirena_locations
         locations: list[ScatteringLocation] = []
         with h5py.File(path, "r") as handle:
+
             def visitor(name: str, obj: h5py.Group | h5py.Dataset) -> None:
                 if not isinstance(obj, h5py.Group):
                     return
                 names = {key.lower(): key for key in obj.keys()}
-                q_name = next((names[key] for key in ("q", "qvec", "q_vector") if key in names), None)
+                q_name = next(
+                    (names[key] for key in ("q", "qvec", "q_vector") if key in names), None
+                )
                 i_name = next(
                     (names[key] for key in ("i", "intensity", "r", "data") if key in names), None
                 )
                 if q_name is None or i_name is None:
                     return
-                if not isinstance(obj[q_name], h5py.Dataset) or not isinstance(obj[i_name], h5py.Dataset):
+                if not isinstance(obj[q_name], h5py.Dataset) or not isinstance(
+                    obj[i_name], h5py.Dataset
+                ):
                     return
                 group_path = f"/{name}" if name else "/"
                 locations.append(
@@ -425,7 +432,8 @@ class HDF5SourceAdapter:
         sasdata = [
             location
             for location in locations
-            if location.internal_path and location.internal_path.rstrip("/").lower().endswith("/sasdata")
+            if location.internal_path
+            and location.internal_path.rstrip("/").lower().endswith("/sasdata")
         ]
         return sasdata or locations
 
@@ -579,13 +587,14 @@ class HDF5SourceAdapter:
         intensity = result.get("Intensity", result.get("I"))
         if q is None or intensity is None:
             raise ValueError(f"{location.display_name} does not contain Q and intensity")
-        q_attrs = result.get(
-            "QAttrs", result.get("Q_attrs", result.get("Q_attributes", {}))
-        ) or {}
-        i_attrs = result.get(
-            "IntensityAttrs",
-            result.get("I_attrs", result.get("Int_attributes", {})),
-        ) or {}
+        q_attrs = result.get("QAttrs", result.get("Q_attrs", result.get("Q_attributes", {}))) or {}
+        i_attrs = (
+            result.get(
+                "IntensityAttrs",
+                result.get("I_attrs", result.get("Int_attributes", {})),
+            )
+            or {}
+        )
         metadata = {
             key: _decode(value)
             for key, value in result.items()
@@ -602,7 +611,9 @@ class HDF5SourceAdapter:
         return ScatteringRecord(
             q=np.asarray(q, dtype=float),
             intensity=np.asarray(intensity, dtype=float),
-            uncertainty=None if result.get("Error") is None else np.asarray(result["Error"], dtype=float),
+            uncertainty=None
+            if result.get("Error") is None
+            else np.asarray(result["Error"], dtype=float),
             dq=None if result.get("dQ") is None else np.asarray(result["dQ"], dtype=float),
             q_unit=source_q_unit or q_unit,
             intensity_unit=intensity_unit,
@@ -790,9 +801,7 @@ class TextSourceAdapter:
             raise ValueError(f"no numeric Q/intensity rows found in {location.path.name}")
         q = np.asarray([row[0] for row in rows], dtype=float) * q_unit_scale(q_unit)
         intensity = np.asarray([row[1] for row in rows], dtype=float)
-        uncertainty = np.asarray(
-            [row[2] if len(row) >= 3 else np.nan for row in rows], dtype=float
-        )
+        uncertainty = np.asarray([row[2] if len(row) >= 3 else np.nan for row in rows], dtype=float)
         bad_error = ~np.isfinite(uncertainty) | (uncertainty <= 0)
         uncertainty[bad_error] = np.abs(intensity[bad_error]) * error_fraction
         dq = None

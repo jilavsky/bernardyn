@@ -194,7 +194,9 @@ def _create_numeric(parent: h5py.Group, name: str, array: np.ndarray) -> h5py.Da
     return result
 
 
-def _read_numeric(parent: h5py.Group, name: str, *, required: bool = True) -> tuple[np.ndarray | None, bool]:
+def _read_numeric(
+    parent: h5py.Group, name: str, *, required: bool = True
+) -> tuple[np.ndarray | None, bool]:
     if name not in parent:
         if required:
             raise PackageValidationError(f"missing numeric dataset {parent.name}/{name}")
@@ -307,19 +309,21 @@ def save_package(
     workspace.validate()
     destination = ensure_package_suffix(path).resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    chosen_ids = list(graph_ids) if graph_ids is not None else [graph.id for graph in workspace.graphs]
+    chosen_ids = (
+        list(graph_ids) if graph_ids is not None else [graph.id for graph in workspace.graphs]
+    )
     if not chosen_ids:
         raise ValueError("at least one graph must be saved")
     chosen_graphs = [workspace.graph(graph_id) for graph_id in chosen_ids]
-    referenced_ids = {
-        series.dataset_id for graph in chosen_graphs for series in graph.series
-    }
+    referenced_ids = {series.dataset_id for graph in chosen_graphs for series in graph.series}
     # A workspace is also a reusable canonical-data catalog. A single-graph
     # export remains self-contained and includes only its referenced curves.
     if graph_ids is None:
         referenced_ids = set(workspace.datasets)
     for graph in chosen_graphs:
-        missing = [series.id for series in graph.series if series.id not in snapshots.get(graph.id, {})]
+        missing = [
+            series.id for series in graph.series if series.id not in snapshots.get(graph.id, {})
+        ]
         if missing:
             raise ValueError(f"graph {graph.title!r} has unresolved series: {', '.join(missing)}")
 
@@ -426,15 +430,38 @@ def save_package(
     return destination
 
 
-SCATTERING_METADATA_KEYS = frozenset({
-    "canonical_type", "id", "kind", "label", "q_unit", "intensity_unit",
-    "uncertainty_kind", "metadata", "provenance", "source_fingerprint",
-})
-GENERIC_METADATA_KEYS = frozenset({
-    "canonical_type", "id", "label", "role", "x_semantic", "y_semantic", "x_label",
-    "y_label", "x_unit", "y_unit", "uncertainty_kind", "metadata", "provenance",
-    "source_fingerprint",
-})
+SCATTERING_METADATA_KEYS = frozenset(
+    {
+        "canonical_type",
+        "id",
+        "kind",
+        "label",
+        "q_unit",
+        "intensity_unit",
+        "uncertainty_kind",
+        "metadata",
+        "provenance",
+        "source_fingerprint",
+    }
+)
+GENERIC_METADATA_KEYS = frozenset(
+    {
+        "canonical_type",
+        "id",
+        "label",
+        "role",
+        "x_semantic",
+        "y_semantic",
+        "x_label",
+        "y_label",
+        "x_unit",
+        "y_unit",
+        "uncertainty_kind",
+        "metadata",
+        "provenance",
+        "source_fingerprint",
+    }
+)
 
 
 def _metadata_extras(metadata: Mapping[str, Any], known: frozenset[str]) -> dict[str, Any]:
@@ -666,9 +693,7 @@ def load_package(path: str | Path) -> LoadedPackage:
                 renderer_data[graph.id] = {}
                 for name, value in renderer_group.items():
                     if not isinstance(value, h5py.Dataset):
-                        raise PackageValidationError(
-                            f"renderer data {value.name} must be numeric"
-                        )
+                        raise PackageValidationError(f"renderer data {value.name} must be numeric")
                     array, valid = _read_numeric(renderer_group, name)
                     if not valid:
                         warnings.append(f"renderer-data checksum failed for {value.name}")
@@ -749,12 +774,9 @@ def import_graphs(
         # 3-D graphs key series positions by series id; follow the new ids,
         # as duplicate_graph does.
         if isinstance(config.get("series_positions"), Mapping):
-            series_ids = {
-                old.id: new.id for old, new in zip(graph.series, new_series, strict=True)
-            }
+            series_ids = {old.id: new.id for old, new in zip(graph.series, new_series, strict=True)}
             config["series_positions"] = {
-                series_ids.get(key, key): value
-                for key, value in config["series_positions"].items()
+                series_ids.get(key, key): value for key, value in config["series_positions"].items()
             }
         target.add_graph(
             replace(

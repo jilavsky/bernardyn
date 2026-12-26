@@ -126,23 +126,6 @@ __all__ = [
 log = logging.getLogger(__name__)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class DatasetListWidget(QListWidget):
     """Dataset list that keeps internal reordering and accepts local file drops."""
 
@@ -308,7 +291,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         self.dataset_filter = QComboBox(data_widget)
         for label, filter_id in DATASET_FILTERS:
             self.dataset_filter.addItem(label, filter_id)
-        self.dataset_filter.setToolTip("Filter the data shown in this graph without changing the graph.")
+        self.dataset_filter.setToolTip(
+            "Filter the data shown in this graph without changing the graph."
+        )
         self.dataset_filter.currentIndexChanged.connect(self._refresh_dataset_list)
         filter_row.addWidget(self.dataset_filter, 1)
         layout.addLayout(filter_row)
@@ -316,7 +301,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         # and saved pyIrena results side by side; the catalog reuses anything
         # already loaded.
         open_button = QPushButton("Add data…", data_widget)
-        open_button.setToolTip("Choose files, then add their I(Q) data, saved pyIrena results, or both.")
+        open_button.setToolTip(
+            "Choose files, then add their I(Q) data, saved pyIrena results, or both."
+        )
         open_button.clicked.connect(self._open_data)
         open_folder_button = QPushButton("Open folder…", data_widget)
         open_folder_button.setToolTip(
@@ -375,9 +362,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         )
         raised_buttons.set_role(self.documentation_button, "help")
         self.documentation_button.clicked.connect(self._open_documentation)
-        inspector_layout.addWidget(
-            self.documentation_button, 0, Qt.AlignmentFlag.AlignRight
-        )
+        inspector_layout.addWidget(self.documentation_button, 0, Qt.AlignmentFlag.AlignRight)
         inspector_layout.addWidget(self.inspector, 1)
         self.inspector_dock.setWidget(inspector_widget)
         self.inspector_dock.setMinimumWidth(340)
@@ -396,9 +381,13 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         return action
 
     def _build_actions(self) -> None:
-        self.new_workspace_action = self._action("New workspace", self._new_workspace, QKeySequence.StandardKey.New)
+        self.new_workspace_action = self._action(
+            "New workspace", self._new_workspace, QKeySequence.StandardKey.New
+        )
         self.new_window_action = self._action("New window", self.newWindowRequested.emit)
-        self.open_data_action = self._action("Add data…", self._open_data, QKeySequence.StandardKey.Open)
+        self.open_data_action = self._action(
+            "Add data…", self._open_data, QKeySequence.StandardKey.Open
+        )
         self.open_folder_action = self._action("Open folder…", self._open_folder, "Ctrl+Shift+F")
         self.browse_datasets_action = self._action("Browse data sets…", self._browse_datasets)
         self.workspace_properties_action = self._action(
@@ -410,26 +399,44 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         )
         self.import_graph_action = self._action("Import graph from package…", self._import_graph)
         self.save_action = self._action("Save", self._save, QKeySequence.StandardKey.Save)
-        self.save_as_action = self._action("Save workspace package as…", self._save_workspace_as, QKeySequence.StandardKey.SaveAs)
+        self.save_as_action = self._action(
+            "Save workspace package as…", self._save_workspace_as, QKeySequence.StandardKey.SaveAs
+        )
         self.save_graph_action = self._action("Save graph package…", self._save_graph)
         self.export_image_action = self._action("Export image…", self._export_image, "Ctrl+E")
         self.output_preview_action = self._action("Preview output…", self._preview_output)
-        self.print_action = self._action("Print graph…", self._print_graph, QKeySequence.StandardKey.Print)
+        self.print_action = self._action(
+            "Print graph…", self._print_graph, QKeySequence.StandardKey.Print
+        )
         self.export_csv_action = self._action("Export displayed data as CSV…", self._export_csv)
-        self.export_itx_action = self._action("Export displayed data as Igor ITX…", self._export_itx)
-        self.export_h5xp_action = self._action("Export canonical data to Igor h5xp…", self._export_h5xp)
-        self.copy_action = self._action("Copy graph image", self._copy_graph, QKeySequence.StandardKey.Copy)
+        self.export_itx_action = self._action(
+            "Export displayed data as Igor ITX…", self._export_itx
+        )
+        self.export_h5xp_action = self._action(
+            "Export canonical data to Igor h5xp…", self._export_h5xp
+        )
+        self.copy_action = self._action(
+            "Copy graph image", self._copy_graph, QKeySequence.StandardKey.Copy
+        )
         self.new_2d_action = self._action(
             "New 2D graph", lambda: self._new_graph("plot2d"), "Ctrl+Shift+N"
         )
-        self.new_waterfall_action = self._action("New 3D waterfall", lambda: self._new_graph("opengl_waterfall"))
-        self.new_surface_action = self._action("New 3D surface", lambda: self._new_graph("opengl_surface"))
+        self.new_waterfall_action = self._action(
+            "New 3D waterfall", lambda: self._new_graph("opengl_waterfall")
+        )
+        self.new_surface_action = self._action(
+            "New 3D surface", lambda: self._new_graph("opengl_surface")
+        )
         self.duplicate_graph_action = self._action("Duplicate graph", self._duplicate_graph)
         self.remove_unused_data_action = self._action(
             "Remove unused data from workspace…", self._remove_unused_data
         )
-        self.recompute_action = self._action("Recompute with current version", self._recompute_graph)
-        self.reset_graph_action = self._action("Reset graph to defaults…", self._reset_graph_defaults)
+        self.recompute_action = self._action(
+            "Recompute with current version", self._recompute_graph
+        )
+        self.reset_graph_action = self._action(
+            "Reset graph to defaults…", self._reset_graph_defaults
+        )
         self.color_preset_action = self._action(
             "Color preset", lambda: self._apply_series_preset("color")
         )
@@ -449,10 +456,12 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         self.redo_action = self.undo_stack.createRedoAction(self, "Redo")
         self.redo_action.setShortcut(QKeySequence.StandardKey.Redo)
         self.reopen_data_browser_action = self._action(
-            "Open Data Browser", lambda: self._reopen_dock(self.datasets_dock, Qt.DockWidgetArea.LeftDockWidgetArea)
+            "Open Data Browser",
+            lambda: self._reopen_dock(self.datasets_dock, Qt.DockWidgetArea.LeftDockWidgetArea),
         )
         self.reopen_inspector_action = self._action(
-            "Open Graph Inspector", lambda: self._reopen_dock(self.inspector_dock, Qt.DockWidgetArea.RightDockWidgetArea)
+            "Open Graph Inspector",
+            lambda: self._reopen_dock(self.inspector_dock, Qt.DockWidgetArea.RightDockWidgetArea),
         )
         self.open_file_browser_action = self._action(
             "Open File Browser", self._show_files_dock, "Ctrl+Shift+B"
@@ -464,19 +473,33 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
         for action in (
-            self.new_workspace_action, self.new_window_action, self.workspace_properties_action,
-            self.open_data_action, self.open_folder_action, self.browse_datasets_action,
-            self.open_package_action, self.open_package_new_window_action,
+            self.new_workspace_action,
+            self.new_window_action,
+            self.workspace_properties_action,
+            self.open_data_action,
+            self.open_folder_action,
+            self.browse_datasets_action,
+            self.open_package_action,
+            self.open_package_new_window_action,
         ):
             file_menu.addAction(action)
         self.recent_workspaces_menu = file_menu.addMenu("Recent workspaces")
         self.recent_workspaces_menu.aboutToShow.connect(self._populate_recent_workspaces_menu)
         file_menu.addSeparator()
         for action in (
-            self.import_graph_action, None, self.save_action, self.save_as_action,
-            self.save_graph_action, None, self.export_image_action, self.copy_action,
-            self.print_action, self.output_preview_action, self.export_csv_action,
-            self.export_itx_action, self.export_h5xp_action,
+            self.import_graph_action,
+            None,
+            self.save_action,
+            self.save_as_action,
+            self.save_graph_action,
+            None,
+            self.export_image_action,
+            self.copy_action,
+            self.print_action,
+            self.output_preview_action,
+            self.export_csv_action,
+            self.export_itx_action,
+            self.export_h5xp_action,
         ):
             file_menu.addSeparator() if action is None else file_menu.addAction(action)
         edit_menu = self.menuBar().addMenu("&Edit")
@@ -563,7 +586,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
     @staticmethod
     def _on_some_screen(widget: QWidget) -> bool:
         frame = widget.frameGeometry()
-        return any(screen.availableGeometry().intersects(frame) for screen in QApplication.screens())
+        return any(
+            screen.availableGeometry().intersects(frame) for screen in QApplication.screens()
+        )
 
     def _show_files_dock(self) -> None:
         """Show the File browser where it was last, unless it floats off every screen."""
@@ -611,13 +636,6 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         self.workspace_indicator.setText(f"Workspace: {title} (unsaved)")
         self.workspace_indicator.setToolTip("Current workspace has not been saved yet.")
 
-
-
-
-
-
-
-
     def open_workspace(
         self,
         path: str | Path,
@@ -636,7 +654,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         read_only_folder = lock is None and self._lock_failure == "permission"
         if lock is None and not read_only_folder:
             if not show_errors:
-                self.statusBar().showMessage(f"Previous workspace is already open: {target.name}", 5000)
+                self.statusBar().showMessage(
+                    f"Previous workspace is already open: {target.name}", 5000
+                )
             return False
         try:
             loaded = self.controller.open_package(target)
@@ -746,7 +766,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 lambda _checked=False, selected=path: self._open_recent_workspace(selected)
             )
         self.recent_workspaces_menu.addSeparator()
-        self.recent_workspaces_menu.addAction("Clear recent workspaces", self._clear_recent_workspaces)
+        self.recent_workspaces_menu.addAction(
+            "Clear recent workspaces", self._clear_recent_workspaces
+        )
 
     def _open_recent_workspace(self, path: Path) -> None:
         if path.is_file():
@@ -764,7 +786,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             return
         self.user_state.reload()
         saved = self.user_state.get(RECENT_WORKSPACES_KEY, [])
-        remaining = [item for item in (saved if isinstance(saved, list) else []) if item != str(path)]
+        remaining = [
+            item for item in (saved if isinstance(saved, list) else []) if item != str(path)
+        ]
         self.user_state.set(RECENT_WORKSPACES_KEY, remaining)
         if self.user_state.get(LAST_WORKSPACE_PATH_KEY) == str(path):
             self.user_state.set(LAST_WORKSPACE_PATH_KEY, "")
@@ -817,6 +841,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         )
         if not ok:
             return
+
         def action() -> None:
             self.controller.workspace.title = title
             self.controller.workspace.description = description
@@ -875,7 +900,10 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                     unknown_renderer = True
                     if graph.id in self.controller.previews:
                         self.controller.preview_only_graphs.add(graph.id)
-                if graph.id in self.controller.preview_only_graphs and graph.id in self.controller.previews:
+                if (
+                    graph.id in self.controller.preview_only_graphs
+                    and graph.id in self.controller.previews
+                ):
                     page = PreviewPage(graph.id, self.controller.previews[graph.id], self)
                     self.tabs.addTab(page, f"{graph.title} (preview)")
                 else:
@@ -924,9 +952,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         """Persist a finished drag as an undoable annotation edit."""
         graph = self.controller.workspace.graph(graph_id)
         annotations = tuple(
-            replace(annotation, position=position)
-            if annotation.id == annotation_id
-            else annotation
+            replace(annotation, position=position) if annotation.id == annotation_id else annotation
             for annotation in graph.annotations
         )
         if annotations == graph.annotations:
@@ -1137,8 +1163,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 initial = {
                     parameter.id: value
                     for parameter in transform.parameters
-                    if (value := metadata_parameter(dataset, parameter.id))
-                    is not None
+                    if (value := metadata_parameter(dataset, parameter.id)) is not None
                 }
                 rows.append((item.id, dataset.label, initial))
             dialog = SeriesTransformParameterDialog(transform, rows, self)
@@ -1149,7 +1174,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         before = graph
         x_label, y_label = self.controller.axis_labels(
             transform_id,
-            self.controller.workspace.datasets[graph.series[0].dataset_id] if graph.series else None,
+            self.controller.workspace.datasets[graph.series[0].dataset_id]
+            if graph.series
+            else None,
         )
         series = tuple(
             replace(
@@ -1163,12 +1190,18 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             graph,
             view_transform_id=transform_id,
             series=series,
-            x_axis=replace(graph.x_axis, label=x_label, log=transform.default_x_log, auto_range=True),
-            y_axis=replace(graph.y_axis, label=y_label, log=transform.default_y_log, auto_range=True),
+            x_axis=replace(
+                graph.x_axis, label=x_label, log=transform.default_x_log, auto_range=True
+            ),
+            y_axis=replace(
+                graph.y_axis, label=y_label, log=transform.default_y_log, auto_range=True
+            ),
         )
         try:
             self.controller.validate_graph_update(after, recompute=True)
-            self.undo_stack.push(GraphEditCommand(self, before, after, True, f"Set {transform.name} view"))
+            self.undo_stack.push(
+                GraphEditCommand(self, before, after, True, f"Set {transform.name} view")
+            )
         except Exception as exc:
             log_failure("Graph change", exc)
             QMessageBox.warning(self, "Graph change", _edit_error_text(exc))
@@ -1275,7 +1308,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         self._push_edit(
-            WorkspaceEditCommand(self, "Remove unused data", self.controller.remove_unused_datasets),
+            WorkspaceEditCommand(
+                self, "Remove unused data", self.controller.remove_unused_datasets
+            ),
             "Remove unused data",
         )
 
@@ -1330,9 +1365,8 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 self.controller.validate_series_transfer(source.id, target, series_ids, move=move)
 
                 def action() -> None:
-                    self.controller.transfer_series(
-                        source.id, target.id, series_ids, move=move
-                    )
+                    self.controller.transfer_series(source.id, target.id, series_ids, move=move)
+
             self.undo_stack.push(WorkspaceEditCommand(self, f"{verb} datasets", action))
         except Exception as exc:
             log_failure(f"{verb} datasets", exc)
@@ -1362,14 +1396,21 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             return survey, batches
 
         def finish(result) -> None:
-            if result is not None and any(item.id == graph_id for item in self.controller.workspace.graphs):
+            if result is not None and any(
+                item.id == graph_id for item in self.controller.workspace.graphs
+            ):
                 self._finish_result_import(paths, selection, graph_id, *result)
 
         # Surveying and reading results takes a file read per file (TODO B13).
         self._start_job(read, finish, "Reading pyIrena results")
 
     def _finish_result_import(
-        self, paths: list[Path], selection: dict[str, tuple[str, ...]], graph_id: str, survey, batches
+        self,
+        paths: list[Path],
+        selection: dict[str, tuple[str, ...]],
+        graph_id: str,
+        survey,
+        batches,
     ) -> None:
         """Add result batches read in the background as one Undo step."""
         graph = self.controller.workspace.graph(graph_id)
@@ -1391,7 +1432,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         ]
         if not batches:
             QMessageBox.warning(
-                self, "pyIrena results", "No checked results could be added.\n\n" + _skipped_text(skipped)
+                self,
+                "pyIrena results",
+                "No checked results could be added.\n\n" + _skipped_text(skipped),
             )
             return
 
@@ -1413,11 +1456,15 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 graph_id if any_iq or joined or not new_graph_ids else new_graph_ids[0]
             )
 
-        if not self._push_edit(WorkspaceEditCommand(self, "Import pyIrena results", action), "pyIrena results"):
+        if not self._push_edit(
+            WorkspaceEditCommand(self, "Import pyIrena results", action), "pyIrena results"
+        ):
             return
         if skipped:
             QMessageBox.information(
-                self, "pyIrena results", "No checked results were found in:\n\n" + _skipped_text(skipped)
+                self,
+                "pyIrena results",
+                "No checked results were found in:\n\n" + _skipped_text(skipped),
             )
 
     def _add_result_batch(
@@ -1440,7 +1487,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             base = len(graph.series)
             for file_index, bundle in batch.iq:
                 has_measured = bundle.records[0].metadata["bernardyn_result"]["role"] == "measured"
-                for index, (record, style) in enumerate(zip(bundle.records, bundle.styles, strict=True)):
+                for index, (record, style) in enumerate(
+                    zip(bundle.records, bundle.styles, strict=True)
+                ):
                     if several:
                         # Role is shown by style: symbols for data, a solid
                         # line for the fit, dashes for components.
@@ -1454,11 +1503,13 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             if not graph.series and all(
                 bundle.descriptor.analysis == "waxs_peakfit" for _, bundle in batch.iq
             ):
-                self.controller.update_graph(replace(
-                    graph,
-                    x_axis=replace(graph.x_axis, log=False),
-                    y_axis=replace(graph.y_axis, log=False),
-                ))
+                self.controller.update_graph(
+                    replace(
+                        graph,
+                        x_axis=replace(graph.x_axis, log=False),
+                        y_axis=replace(graph.y_axis, log=False),
+                    )
+                )
             self.controller.add_datasets(datasets, graph_id=graph.id, series_styles=styles)
         new_graph_ids = []
         joined = False
@@ -1481,8 +1532,12 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             new_graph_ids.append(target.id)
             target = replace(
                 target,
-                x_axis=AxisSpec(label=axis_label(first.curve.x_label, first.curve.x_unit), log=first.x_log),
-                y_axis=AxisSpec(label=axis_label(first.curve.y_label, first.curve.y_unit), log=first.y_log),
+                x_axis=AxisSpec(
+                    label=axis_label(first.curve.x_label, first.curve.x_unit), log=first.x_log
+                ),
+                y_axis=AxisSpec(
+                    label=axis_label(first.curve.y_label, first.curve.y_unit), log=first.y_log
+                ),
             )
             self.controller.update_graph(target)
             # One curve per file: colour by file.  Several per file (Modeling
@@ -1492,7 +1547,10 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 tuple(bundle.curve for _, bundle in items),
                 graph_id=target.id,
                 series_styles=tuple(
-                    replace(bundle.style, color=PALETTE[(file_index if by_file else position) % len(PALETTE)])
+                    replace(
+                        bundle.style,
+                        color=PALETTE[(file_index if by_file else position) % len(PALETTE)],
+                    )
                     for position, (file_index, bundle) in enumerate(items)
                 ),
             )
@@ -1619,13 +1677,6 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         if results:
             self._import_result_selection(paths, results)
 
-
-
-
-
-
-
-
     def _remember_files_choices(self, folder: Path) -> None:
         """Share the File browser's choices with the data dialog and keep its place."""
         shared = dict(self.user_state.get(DATA_SELECTOR_KEY, {}))
@@ -1666,7 +1717,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                     index = watched.tabAt(event.position().toPoint())
                     if index >= 0:
                         self.tabs.setCurrentIndex(index)
-                    paths = [Path(url.toLocalFile()) for url in mime_data.urls() if url.isLocalFile()]
+                    paths = [
+                        Path(url.toLocalFile()) for url in mime_data.urls() if url.isLocalFile()
+                    ]
                     if mime_data.hasFormat(FILE_BROWSER_MIME_TYPE):
                         self._add_from_files_panel(paths)
                     else:
@@ -1675,26 +1728,11 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 return True
         return super().eventFilter(watched, event)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     def _refresh_dataset_list(self) -> None:
         graph = self._current_graph()
-        selected = {item.data(Qt.ItemDataRole.UserRole) for item in self.dataset_list.selectedItems()}
+        selected = {
+            item.data(Qt.ItemDataRole.UserRole) for item in self.dataset_list.selectedItems()
+        }
         filter_id = self.dataset_filter.currentData()
         self.dataset_list.setDragEnabled(filter_id == "all")
         self._refreshing_dataset_list = True
@@ -1706,7 +1744,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 dataset = self.controller.workspace.datasets[series.dataset_id]
                 if not matches_dataset_filter(dataset, filter_id):
                     continue
-                item = QListWidgetItem(f"{index}. {dataset.label}  ({dataset.point_count:,} points)")
+                item = QListWidgetItem(
+                    f"{index}. {dataset.label}  ({dataset.point_count:,} points)"
+                )
                 item.setData(Qt.ItemDataRole.UserRole, series.id)
                 item.setToolTip(
                     (
@@ -1725,7 +1765,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
 
     def _remove_datasets(self) -> None:
         graph = self._current_graph()
-        series_ids = {item.data(Qt.ItemDataRole.UserRole) for item in self.dataset_list.selectedItems()}
+        series_ids = {
+            item.data(Qt.ItemDataRole.UserRole) for item in self.dataset_list.selectedItems()
+        }
         if graph is None or not series_ids:
             return
         retained = tuple(series for series in graph.series if series.id not in series_ids)
@@ -1752,7 +1794,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         if reordered == graph.series:
             return
         if not self._push_edit(
-            GraphEditCommand(self, graph, graph.replace_series(reordered), False, "Reorder datasets"),
+            GraphEditCommand(
+                self, graph, graph.replace_series(reordered), False, "Reorder datasets"
+            ),
             "Reorder datasets",
         ):
             self._refresh_dataset_list()
@@ -1783,14 +1827,17 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             self.openWorkspaceRequested.emit(Path(path))
 
     def _import_graph(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Import graph", "", "Bernardyn (*.bernardyn.h5);;HDF5 (*.h5)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import graph", "", "Bernardyn (*.bernardyn.h5);;HDF5 (*.h5)"
+        )
         if not path:
             return
         try:
             package = load_package(path)
             if package.future_schema or not package.workspace.graphs:
                 raise ValueError(
-                    "; ".join(package.messages) if package.future_schema
+                    "; ".join(package.messages)
+                    if package.future_schema
                     else "the package contains no editable graphs"
                 )
             dialog = GraphSelectionDialog(
@@ -1808,12 +1855,17 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         # Catalog, snapshots, warnings and archival status are all part of
         # the controller state the command captures and restores.  The package
         # already read for the selection is reused, not read a second time.
-        if self._push_edit(
-            WorkspaceEditCommand(
-                self, "Import graph", lambda: self.controller.import_from_package(package, selected)
-            ),
-            "Import graph",
-        ) and package.messages:
+        if (
+            self._push_edit(
+                WorkspaceEditCommand(
+                    self,
+                    "Import graph",
+                    lambda: self.controller.import_from_package(package, selected),
+                ),
+                "Import graph",
+            )
+            and package.messages
+        ):
             QMessageBox.warning(self, "Package warnings", "\n".join(package.messages))
 
     def _collect_artifacts(self, *, update_workspace: bool = True):
@@ -1962,7 +2014,11 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 previous_path = self._locked_workspace_path
                 self._workspace_lock = lock
                 self._locked_workspace_path = saved
-                if previous_lock is not None and previous_lock is not lock and previous_path != saved:
+                if (
+                    previous_lock is not None
+                    and previous_lock is not lock
+                    and previous_path != saved
+                ):
                     previous_lock.unlock()
                 self._remember_workspace(saved)
                 self._update_workspace_indicator()
@@ -1982,9 +2038,13 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             return
         graph = self._current_graph()
         is_3d = bool(graph and graph.renderer_id.startswith("opengl"))
-        filter_value = "Images (*.png *.jpg *.jpeg)" if is_3d else "Images (*.png *.jpg *.jpeg *.svg)"
+        filter_value = (
+            "Images (*.png *.jpg *.jpeg)" if is_3d else "Images (*.png *.jpg *.jpeg *.svg)"
+        )
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export graph image", self._export_default(self._current_graph_title(), ".png"),
+            self,
+            "Export graph image",
+            self._export_default(self._current_graph_title(), ".png"),
             filter_value,
         )
         if path:
@@ -2018,9 +2078,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         dialog = OutputPreviewDialog(image, graph.title, self, dpi=graph.dpi)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.destroyed.connect(
-            lambda *_: self._output_previews.remove(dialog)
-            if dialog in self._output_previews
-            else None
+            lambda *_: (
+                self._output_previews.remove(dialog) if dialog in self._output_previews else None
+            )
         )
         self._output_previews.append(dialog)
         dialog.show()
@@ -2086,14 +2146,17 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         if not isinstance(page, GraphPage):
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export displayed data",
-            self._export_default(self._current_graph_title(), ".csv"), "CSV (*.csv)",
+            self,
+            "Export displayed data",
+            self._export_default(self._current_graph_title(), ".csv"),
+            "CSV (*.csv)",
         )
         if path:
             self._remember_export_folder(path)
             try:
                 page.export_csv(
-                    path, uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id)
+                    path,
+                    uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id),
                 )
             except Exception as exc:
                 log_failure("Export data", exc)
@@ -2104,14 +2167,17 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         if not isinstance(page, GraphPage):
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export displayed data",
-            self._export_default(self._current_graph_title(), ".itx"), "Igor Text (*.itx)",
+            self,
+            "Export displayed data",
+            self._export_default(self._current_graph_title(), ".itx"),
+            "Igor Text (*.itx)",
         )
         if path:
             self._remember_export_folder(path)
             try:
                 page.export_itx(
-                    path, uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id)
+                    path,
+                    uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id),
                 )
             except Exception as exc:
                 log_failure("Export data", exc)
@@ -2119,7 +2185,8 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
 
     def _export_h5xp(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export canonical data to Igor",
+            self,
+            "Export canonical data to Igor",
             self._export_default(self.controller.workspace.title or "bernardyn_data", ".h5xp"),
             "Igor HDF5 experiment (*.h5xp)",
         )
@@ -2171,11 +2238,15 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             return
         destination = self._template_folder() / template_file_name(name)
         # Different names can map to one file name; never replace one silently.
-        if destination.exists() and QMessageBox.question(
-            self,
-            "Save template",
-            f"A template saved as {destination.name} already exists. Replace it?",
-        ) != QMessageBox.StandardButton.Yes:
+        if (
+            destination.exists()
+            and QMessageBox.question(
+                self,
+                "Save template",
+                f"A template saved as {destination.name} already exists. Replace it?",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         try:
             save_template(destination, graph, name.strip())
@@ -2211,7 +2282,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             log_failure("Apply template", exc)
             QMessageBox.warning(self, "Apply template", f"{path.name}: {exc}")
             return
-        self._push_edit(GraphEditCommand(self, graph, after, True, "Apply graph template"), "Apply template")
+        self._push_edit(
+            GraphEditCommand(self, graph, after, True, "Apply graph template"), "Apply template"
+        )
 
     def _rename_template(self) -> None:
         path = self._choose_template("Rename template")
@@ -2234,7 +2307,11 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
 
     def _delete_template(self) -> None:
         path = self._choose_template("Delete template")
-        if path is not None and QMessageBox.question(self, "Delete template", f"Delete {path.name}?") == QMessageBox.StandardButton.Yes:
+        if (
+            path is not None
+            and QMessageBox.question(self, "Delete template", f"Delete {path.name}?")
+            == QMessageBox.StandardButton.Yes
+        ):
             try:
                 path.unlink()
             except OSError as exc:
@@ -2267,7 +2344,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             self,
             "Unsaved changes",
             "Save the current workspace before continuing?",
-            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
         )
         if answer == QMessageBox.StandardButton.Cancel:
             return False

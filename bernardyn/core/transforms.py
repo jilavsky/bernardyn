@@ -69,9 +69,7 @@ class FormulaTransform:
     default_y_log: bool = False
     # Older versions whose snapshots are still exact for some views, mapped
     # to a predicate saying for which.  See ``snapshot_is_current``.
-    equivalent_versions: Mapping[str, Callable[[SeriesView], bool]] = field(
-        default_factory=dict
-    )
+    equivalent_versions: Mapping[str, Callable[[SeriesView], bool]] = field(default_factory=dict)
 
     def apply(self, dataset: Dataset, view: SeriesView) -> PlotSeries:
         """Resolve one series.
@@ -108,7 +106,9 @@ class FormulaTransform:
         if high is not None:
             in_range &= q <= high
         with np.errstate(invalid="ignore"):
-            valid = np.isfinite(q) & np.isfinite(intensity) & self.valid_formula(q, intensity, params)
+            valid = (
+                np.isfinite(q) & np.isfinite(intensity) & self.valid_formula(q, intensity, params)
+            )
         mask = in_range & valid
         source_indices = np.flatnonzero(mask)
         warnings: list[str] = []
@@ -175,7 +175,9 @@ def _missing_uncertainty_warning(name: str, values: np.ndarray) -> list[str]:
     missing = int(len(values) - np.count_nonzero(np.isfinite(values)))
     if not missing:
         return []
-    return [f"{missing} of {len(values)} points have no finite {name}; their error bars are omitted"]
+    return [
+        f"{missing} of {len(values)} points have no finite {name}; their error bars are omitted"
+    ]
 
 
 def snapshot_is_current(transform: PlotTransform, version: str, view: SeriesView) -> bool:
@@ -280,43 +282,90 @@ def builtin_transforms(*, discover_plugins: bool = True) -> TransformRegistry:
     registry = TransformRegistry()
     transforms = [
         FormulaTransform(
-            "raw", "General I(Q)", _q, _intensity, _dq, _dintensity, _all,
-            "q", "Intensity", _unit_q, _unit_i, default_x_log=True, default_y_log=True,
+            "raw",
+            "General I(Q)",
+            _q,
+            _intensity,
+            _dq,
+            _dintensity,
+            _all,
+            "q",
+            "Intensity",
+            _unit_q,
+            _unit_i,
+            default_x_log=True,
+            default_y_log=True,
         ),
         FormulaTransform(
-            "guinier", "Guinier", _q2, lambda q, i, p: np.log(i), _dq2,
-            lambda q, i, di, p: di / i, _i_positive,
-            "q²", "ln(Intensity)", _unit_q2, _unit_log,
+            "guinier",
+            "Guinier",
+            _q2,
+            lambda q, i, p: np.log(i),
+            _dq2,
+            lambda q, i, di, p: di / i,
+            _i_positive,
+            "q²",
+            "ln(Intensity)",
+            _unit_q2,
+            _unit_log,
             **_MULTIPLIER_ON_INTENSITY,
         ),
         FormulaTransform(
-            "guinier_rod", "Guinier rod", _q2, lambda q, i, p: np.log(i * q), _dq2,
-            lambda q, i, di, p: di / i, _qi_positive,
-            "q²", "ln(Intensity·q)", _unit_q2, _unit_log,
+            "guinier_rod",
+            "Guinier rod",
+            _q2,
+            lambda q, i, p: np.log(i * q),
+            _dq2,
+            lambda q, i, di, p: di / i,
+            _qi_positive,
+            "q²",
+            "ln(Intensity·q)",
+            _unit_q2,
+            _unit_log,
             **_MULTIPLIER_ON_INTENSITY,
         ),
         FormulaTransform(
-            "guinier_sheet", "Guinier sheet", _q2,
-            lambda q, i, p: np.log(i * q**2), _dq2,
-            lambda q, i, di, p: di / i, _qi_positive,
-            "q²", "ln(Intensity·q²)", _unit_q2, _unit_log,
+            "guinier_sheet",
+            "Guinier sheet",
+            _q2,
+            lambda q, i, p: np.log(i * q**2),
+            _dq2,
+            lambda q, i, di, p: di / i,
+            _qi_positive,
+            "q²",
+            "ln(Intensity·q²)",
+            _unit_q2,
+            _unit_log,
             **_MULTIPLIER_ON_INTENSITY,
         ),
         FormulaTransform(
-            "kratky", "Kratky", _q, lambda q, i, p: i * q**2, _dq,
-            lambda q, i, di, p: di * q**2, _all,
-            "q", "Intensity·q²", _unit_q, lambda d: f"{d.intensity_unit}·({d.q_unit})²",
+            "kratky",
+            "Kratky",
+            _q,
+            lambda q, i, p: i * q**2,
+            _dq,
+            lambda q, i, di, p: di * q**2,
+            _all,
+            "q",
+            "Intensity·q²",
+            _unit_q,
+            lambda d: f"{d.intensity_unit}·({d.q_unit})²",
         ),
         # (qRg)² I(q)/I₀ versus qRg (Kieffer et al., J. Synchrotron Rad. 29,
         # 2022).  Version 1.0 left X as q; 2.0 normalises both axes so curves
         # with different Rg overlay.  Rg is treated as exact, so dX = Rg·dQ.
         FormulaTransform(
-            "dimensionless_kratky", "Dimensionless Kratky",
+            "dimensionless_kratky",
+            "Dimensionless Kratky",
             lambda q, p: q * p["Rg"],
             lambda q, i, p: i * (q * p["Rg"]) ** 2 / p["I0"],
             lambda q, dq, p: dq * p["Rg"],
-            lambda q, i, di, p: di * (q * p["Rg"]) ** 2 / p["I0"], _q_positive,
-            "qRg", "I(qRg)²/I₀", _unit_log, _unit_log,
+            lambda q, i, di, p: di * (q * p["Rg"]) ** 2 / p["I0"],
+            _q_positive,
+            "qRg",
+            "I(qRg)²/I₀",
+            _unit_log,
+            _unit_log,
             parameters=(
                 ParameterSpec("I0", "I₀", minimum=np.finfo(float).tiny, required=True),
                 ParameterSpec("Rg", "Rg", minimum=np.finfo(float).tiny, required=True),
@@ -324,30 +373,70 @@ def builtin_transforms(*, discover_plugins: bool = True) -> TransformRegistry:
             version="2.0",
         ),
         FormulaTransform(
-            "porod", "Porod", _q4, lambda q, i, p: i * q**4, _dq4,
-            lambda q, i, di, p: di * q**4, _all,
-            "q⁴", "Intensity·q⁴", _unit_q4, lambda d: f"{d.intensity_unit}·({d.q_unit})⁴",
+            "porod",
+            "Porod",
+            _q4,
+            lambda q, i, p: i * q**4,
+            _dq4,
+            lambda q, i, di, p: di * q**4,
+            _all,
+            "q⁴",
+            "Intensity·q⁴",
+            _unit_q4,
+            lambda d: f"{d.intensity_unit}·({d.q_unit})⁴",
         ),
         FormulaTransform(
-            "porod2", "Modified Porod 2", _q, lambda q, i, p: i * q**4, _dq,
-            lambda q, i, di, p: di * q**4, _all,
-            "q", "Intensity·q⁴", _unit_q, lambda d: f"{d.intensity_unit}·({d.q_unit})⁴",
+            "porod2",
+            "Modified Porod 2",
+            _q,
+            lambda q, i, p: i * q**4,
+            _dq,
+            lambda q, i, di, p: di * q**4,
+            _all,
+            "q",
+            "Intensity·q⁴",
+            _unit_q,
+            lambda d: f"{d.intensity_unit}·({d.q_unit})⁴",
         ),
         FormulaTransform(
-            "porod3", "Modified Porod 3", _q, lambda q, i, p: i * q**3, _dq,
-            lambda q, i, di, p: di * q**3, _all,
-            "q", "Intensity·q³", _unit_q, lambda d: f"{d.intensity_unit}·({d.q_unit})³",
+            "porod3",
+            "Modified Porod 3",
+            _q,
+            lambda q, i, p: i * q**3,
+            _dq,
+            lambda q, i, di, p: di * q**3,
+            _all,
+            "q",
+            "Intensity·q³",
+            _unit_q,
+            lambda d: f"{d.intensity_unit}·({d.q_unit})³",
         ),
         FormulaTransform(
-            "zimm", "Zimm", _q2, lambda q, i, p: 1 / i, _dq2,
-            lambda q, i, di, p: di / i**2, _i_positive,
-            "q²", "1/Intensity", _unit_q2, _unit_inverse_i,
+            "zimm",
+            "Zimm",
+            _q2,
+            lambda q, i, p: 1 / i,
+            _dq2,
+            lambda q, i, di, p: di / i**2,
+            _i_positive,
+            "q²",
+            "1/Intensity",
+            _unit_q2,
+            _unit_inverse_i,
             **_MULTIPLIER_ON_INTENSITY,
         ),
         FormulaTransform(
-            "debye_bueche", "Debye–Bueche", _q2, lambda q, i, p: np.sqrt(1 / i), _dq2,
-            lambda q, i, di, p: 0.5 * di * i ** (-1.5), _i_positive,
-            "q²", "√(1/Intensity)", _unit_q2, lambda d: f"1/√({d.intensity_unit})",
+            "debye_bueche",
+            "Debye–Bueche",
+            _q2,
+            lambda q, i, p: np.sqrt(1 / i),
+            _dq2,
+            lambda q, i, di, p: 0.5 * di * i ** (-1.5),
+            _i_positive,
+            "q²",
+            "√(1/Intensity)",
+            _unit_q2,
+            lambda d: f"1/√({d.intensity_unit})",
             **_MULTIPLIER_ON_INTENSITY,
         ),
     ]

@@ -44,7 +44,9 @@ def test_f03_equivalent_q_units_resolve_identically(unit, factor):
 
 
 def test_f03_unknown_explicit_q_unit_is_refused():
-    record = ScatteringRecord(q=np.array([1.0, 2.0]), intensity=np.array([2.0, 1.0]), q_unit="furlong")
+    record = ScatteringRecord(
+        q=np.array([1.0, 2.0]), intensity=np.array([2.0, 1.0]), q_unit="furlong"
+    )
     with pytest.raises(ValueError, match="not a recognised inverse length"):
         record.to_dataset()
 
@@ -95,9 +97,7 @@ def test_f04_dimensionless_kratky_overlays_curves_with_different_rg():
 def test_f04_archived_version_1_snapshot_is_not_silently_recomputed(tmp_path):
     controller = ApplicationController()
     graph = controller.workspace.graphs[0]
-    controller.add_datasets(
-        (Dataset(q=[0.01, 0.02], intensity=[2.0, 1.0]),), graph_id=graph.id
-    )
+    controller.add_datasets((Dataset(q=[0.01, 0.02], intensity=[2.0, 1.0]),), graph_id=graph.id)
     controller.set_transform(graph.id, "dimensionless_kratky", {"I0": 2.0, "Rg": 10.0})
     snapshots = controller.snapshots[graph.id]
     controller.snapshots[graph.id] = {
@@ -173,9 +173,7 @@ def test_f07_copy_residual_to_new_graph_keeps_signed_values_and_labels():
     controller = ApplicationController()
     source = _residual_graph(controller)
     target = GraphDocument(title="Copy")
-    controller.transfer_series_to_new_graph(
-        source.id, target, [source.series[0].id], move=False
-    )
+    controller.transfer_series_to_new_graph(source.id, target, [source.series[0].id], move=False)
     copied = controller.workspace.graph(target.id)
     assert copied.y_axis.log is False
     assert copied.y_axis.label == "Normalised residual"
@@ -233,7 +231,9 @@ def test_f09_preview_does_not_change_exported_ranges(qapp):
     original = view_box.viewRange()
     preview = Dataset(q=[100.0, 200.0], intensity=[1.0, 2.0])
     view = SeriesView(dataset_id=preview.id)
-    widget.set_preview([resolve_series(preview, view, controller.transforms, x_log=True, y_log=True)])
+    widget.set_preview(
+        [resolve_series(preview, view, controller.transforms, x_log=True, y_log=True)]
+    )
     widened = view_box.viewRange()
     assert widened[0][1] > original[0][1] + 1
     with widget._preview_hidden():

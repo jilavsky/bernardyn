@@ -152,9 +152,7 @@ def test_d4_data_edits_refuse_to_recompute_archived_snapshots(tmp_path):
         controller.add_datasets((extra,), graph_id=graph_id)
     with pytest.raises(ValueError, match="Recompute with current version"):
         controller.replace_series_datasets(graph_id, (graph.series[0].id,), (extra,))
-    edited = graph.replace_series(
-        replace(view, multiplier=2.0) for view in graph.series
-    )
+    edited = graph.replace_series(replace(view, multiplier=2.0) for view in graph.series)
     with pytest.raises(ValueError, match="Recompute with current version"):
         controller.update_graph(edited, recompute=True)
     assert controller.snapshots[graph_id] == archived
@@ -210,7 +208,8 @@ def test_d1_multiplier_scales_intensity_so_guinier_rg_is_unchanged():
     assert rg == pytest.approx(30.0, rel=1e-3)
     snapshot = next(iter(controller.snapshots[graph.id].values()))
     unscaled = resolve_series(
-        _dataset(), SeriesView(dataset_id=_dataset().id, transform_id="guinier"),
+        _dataset(),
+        SeriesView(dataset_id=_dataset().id, transform_id="guinier"),
         builtin_transforms(discover_plugins=False),
     )
     np.testing.assert_allclose(snapshot.y, unscaled.y + math.log(2.0))
@@ -222,7 +221,9 @@ def test_d1_views_linear_in_intensity_are_unchanged(transform):
     transforms = builtin_transforms(discover_plugins=False)
     dataset = _dataset()
     parameters = {"I0": 100.0, "Rg": 30.0} if transform == "dimensionless_kratky" else {}
-    base = SeriesView(dataset_id=dataset.id, transform_id=transform, transform_parameters=parameters)
+    base = SeriesView(
+        dataset_id=dataset.id, transform_id=transform, transform_parameters=parameters
+    )
     plain = resolve_series(dataset, base, transforms)
     scaled = resolve_series(dataset, replace(base, multiplier=3.0, offset=1.5), transforms)
     np.testing.assert_allclose(scaled.y, plain.y * 3.0 + 1.5, rtol=1e-12)
@@ -271,7 +272,8 @@ def test_b03_multiplier_offset_and_view_parameters_keep_small_values(qapp, value
         assert spin.value() == value
     positive = abs(value)
     dialog = SeriesTransformParameterDialog(
-        transforms.get("dimensionless_kratky"), [("row", "sample", {"I0": positive, "Rg": positive})]
+        transforms.get("dimensionless_kratky"),
+        [("row", "sample", {"I0": positive, "Rg": positive})],
     )
     assert dialog.values()["row"] == {"I0": positive, "Rg": positive}
 
@@ -285,8 +287,13 @@ def test_b04_h5xp_export_without_scattering_data_leaves_existing_file(tmp_path):
 
     controller = ApplicationController()
     controller.add_dataset(
-        GenericCurve(x=[1.0, 2.0], y=[0.1, -0.1], role=CurveRole.RESIDUAL, x_semantic="q",
-                     y_semantic="residual"),
+        GenericCurve(
+            x=[1.0, 2.0],
+            y=[0.1, -0.1],
+            role=CurveRole.RESIDUAL,
+            x_semantic="q",
+            y_semantic="residual",
+        ),
     )
     target = tmp_path / "existing.h5xp"
     target.write_bytes(b"precious experiment")
@@ -313,9 +320,11 @@ def test_b05_headless_image_uses_the_whole_canvas(qapp, tmp_path):
     from bernardyn.gui._qt import QImage
 
     controller = _controller_with_data("porod")
-    graph = replace(controller.workspace.graphs[0], x_axis=replace(
-        controller.workspace.graphs[0].x_axis, grid_major=False
-    ), y_axis=replace(controller.workspace.graphs[0].y_axis, grid_major=False))
+    graph = replace(
+        controller.workspace.graphs[0],
+        x_axis=replace(controller.workspace.graphs[0].x_axis, grid_major=False),
+        y_axis=replace(controller.workspace.graphs[0].y_axis, grid_major=False),
+    )
     snapshots = controller.snapshots[graph.id]
     path = render_2d_image(graph, snapshots, tmp_path / "porod.png")
     image = QImage(str(path))
@@ -370,16 +379,14 @@ def test_b07_arrow_head_follows_the_shaft_on_screen(qapp):
     graph = controller.workspace.graphs[0]
     graph = replace(
         graph,
-        annotations=(
-            Annotation(AnnotationKind.ARROW, position=(0.01, 50.0), end=(0.1, 1.0)),
-        ),
+        annotations=(Annotation(AnnotationKind.ARROW, position=(0.01, 50.0), end=(0.1, 1.0)),),
     )
     widget = Plot2DWidget()
     widget.resize(900, 400)
     widget.show()
     widget.render_graph(graph, controller.snapshots[graph.id])
     widget.settle_layout()
-    (arrow, start, end), = widget._arrow_heads
+    ((arrow, start, end),) = widget._arrow_heads
     view_box = widget.getPlotItem().getViewBox()
     first = view_box.mapViewToScene(pg_point(*start))
     second = view_box.mapViewToScene(pg_point(*end))
@@ -445,8 +452,13 @@ def test_b09_residual_added_to_untouched_graph_gets_linear_y():
     controller = ApplicationController()
     graph = controller.workspace.graphs[0]
     residual = GenericCurve(
-        x=Q, y=np.sin(np.arange(len(Q))), role=CurveRole.RESIDUAL,
-        x_semantic="q", y_semantic="normalized_residual", x_label="q", y_label="Residual",
+        x=Q,
+        y=np.sin(np.arange(len(Q))),
+        role=CurveRole.RESIDUAL,
+        x_semantic="q",
+        y_semantic="normalized_residual",
+        x_label="q",
+        y_label="Residual",
     )
     controller.add_datasets((residual,), graph_id=graph.id)
     graph = controller.workspace.graph(graph.id)
@@ -496,7 +508,8 @@ def test_d3_unknown_annotation_kind_is_kept_and_written_back(tmp_path):
     newer = {"kind": "ellipse", "position": [0.01, 1.0], "id": graph.id, "rx": 2}
     with h5py.File(path, "r+") as handle:
         _rewrite_json(
-            handle, f"graphs/{graph.id}/document",
+            handle,
+            f"graphs/{graph.id}/document",
             lambda document: document["annotations"].append(newer),
         )
     loaded = load_package(path)
@@ -518,7 +531,8 @@ def test_d3_unknown_curve_role_loads_as_plain_curve_and_is_kept(tmp_path):
     path = controller.save(tmp_path / "role.bernardyn.h5")
     with h5py.File(path, "r+") as handle:
         _rewrite_json(
-            handle, f"datasets/{curve.id}/metadata",
+            handle,
+            f"datasets/{curve.id}/metadata",
             lambda document: document.update(role="parameter_table"),
         )
     reopened = ApplicationController()
@@ -538,7 +552,8 @@ def test_b11_invalid_dataset_values_are_validation_errors(tmp_path):
     path = controller.save(tmp_path / "bad.bernardyn.h5")
     with h5py.File(path, "r+") as handle:
         _rewrite_json(
-            handle, f"datasets/{dataset_id}/metadata",
+            handle,
+            f"datasets/{dataset_id}/metadata",
             lambda document: document.update(kind="curve_3d"),
         )
     with pytest.raises(PackageValidationError, match="invalid dataset"):
@@ -554,7 +569,9 @@ def test_b12_import_reuses_loaded_package_shows_warnings_and_remaps_3d_positions
     (view,) = controller.add_datasets((_dataset(),), graph_id=graph.id)
     graph = controller.workspace.graph(graph.id)
     controller.update_graph(
-        replace(graph, renderer_config={**graph.renderer_config, "series_positions": {view.id: 2.5}})
+        replace(
+            graph, renderer_config={**graph.renderer_config, "series_positions": {view.id: 2.5}}
+        )
     )
     path = controller.save(tmp_path / "waterfall.bernardyn.h5")
     loaded = load_package(path)

@@ -172,9 +172,7 @@ class InspectorWidget(QScrollArea):
         self.axis_thickness.valueChanged.connect(
             lambda _: self._schedule_live_edit(self._edit_axes)
         )
-        self.axis_thickness.editingFinished.connect(
-            lambda: self._finish_live_edit(self._edit_axes)
-        )
+        self.axis_thickness.editingFinished.connect(lambda: self._finish_live_edit(self._edit_axes))
         self.axis_color = QPushButton("Choose…", group)
         self.axis_color.clicked.connect(self._choose_axis_color)
         self.font_family = QFontComboBox(group)
@@ -189,12 +187,8 @@ class InspectorWidget(QScrollArea):
         ):
             control.setRange(6, 144)
             control.setMinimumWidth(88)
-            control.valueChanged.connect(
-                lambda _: self._schedule_live_edit(self._edit_typography)
-            )
-            control.editingFinished.connect(
-                lambda: self._finish_live_edit(self._edit_typography)
-            )
+            control.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_typography))
+            control.editingFinished.connect(lambda: self._finish_live_edit(self._edit_typography))
         # Output size in pixels.  Editing it keeps the DPI and changes the
         # physical size, so typed journal pixel sizes are exact; text and line
         # sizes stay in points and scale with the new page.
@@ -245,8 +239,12 @@ class InspectorWidget(QScrollArea):
         form.addRow("Y label:", self.y_label)
         form.addRow("Axes:", log_row)
         form.addRow("Ranges:", auto_row)
-        form.addRow("X range:", self._paired_row("Min", self.axis_x_min, "Max", self.axis_x_max, group))
-        form.addRow("Y range:", self._paired_row("Min", self.axis_y_min, "Max", self.axis_y_max, group))
+        form.addRow(
+            "X range:", self._paired_row("Min", self.axis_x_min, "Max", self.axis_x_max, group)
+        )
+        form.addRow(
+            "Y range:", self._paired_row("Min", self.axis_y_min, "Max", self.axis_y_max, group)
+        )
         # Why the last axis edit was refused; the typed values stay for correction.
         self.axis_message = QLabel(group)
         self.axis_message.setWordWrap(True)
@@ -256,12 +254,23 @@ class InspectorWidget(QScrollArea):
         form.addRow("Grid:", grid_row)
         form.addRow("Box axes:", self.box_axes)
         form.addRow("Tick labels:", self.minor_tick_labels)
-        form.addRow("Axes:", self._paired_row("Width", self.axis_thickness, "Color", self.axis_color, group))
+        form.addRow(
+            "Axes:", self._paired_row("Width", self.axis_thickness, "Color", self.axis_color, group)
+        )
         form.addRow("Font family:", self.font_family)
-        form.addRow("Font sizes:", self._paired_row("Title", self.title_font_size, "Axis", self.font_size, group))
+        form.addRow(
+            "Font sizes:",
+            self._paired_row("Title", self.title_font_size, "Axis", self.font_size, group),
+        )
         form.addRow("", self._paired_row("Ticks", self.tick_font_size, "", None, group))
-        form.addRow("Output (in):", self._paired_row("Width", self.width_in, "Height", self.height_in, group))
-        form.addRow("Output (px):", self._paired_row("Width", self.width_px, "Height", self.height_px, group))
+        form.addRow(
+            "Output (in):",
+            self._paired_row("Width", self.width_in, "Height", self.height_in, group),
+        )
+        form.addRow(
+            "Output (px):",
+            self._paired_row("Width", self.width_px, "Height", self.height_px, group),
+        )
         form.addRow("Output DPI:", self.dpi)
         form.addRow("Background:", background_row)
         form.addRow("", output_actions)
@@ -416,26 +425,22 @@ class InspectorWidget(QScrollArea):
             self.line_style.addItem(value.title(), value)
         self.line_style.currentIndexChanged.connect(self._edit_style)
         self.line_width = self._double(0, 20, 1.5)
-        self.line_width.valueChanged.connect(
-            lambda _: self._schedule_live_edit(self._edit_style)
-        )
-        self.line_width.editingFinished.connect(
-            lambda: self._finish_live_edit(self._edit_style)
-        )
+        self.line_width.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_style))
+        self.line_width.editingFinished.connect(lambda: self._finish_live_edit(self._edit_style))
         self.symbol = QComboBox(group)
         for label, value in (
-            ("Circle", "o"), ("Square", "s"), ("Triangle", "t"),
-            ("Diamond", "d"), ("Plus", "+"), ("None", "none"),
+            ("Circle", "o"),
+            ("Square", "s"),
+            ("Triangle", "t"),
+            ("Diamond", "d"),
+            ("Plus", "+"),
+            ("None", "none"),
         ):
             self.symbol.addItem(label, value)
         self.symbol.currentIndexChanged.connect(self._edit_style)
         self.symbol_size = self._double(0, 50, 6)
-        self.symbol_size.valueChanged.connect(
-            lambda _: self._schedule_live_edit(self._edit_style)
-        )
-        self.symbol_size.editingFinished.connect(
-            lambda: self._finish_live_edit(self._edit_style)
-        )
+        self.symbol_size.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_style))
+        self.symbol_size.editingFinished.connect(lambda: self._finish_live_edit(self._edit_style))
         self.opacity = self._double(0, 1, 1)
         self.opacity.setSingleStep(0.1)
         # The arrows act at once, like the other spin boxes (review L8).
@@ -462,12 +467,8 @@ class InspectorWidget(QScrollArea):
         self.error_color = QPushButton("Choose…", group)
         self.error_color.clicked.connect(self._choose_error_color)
         self.error_width = self._double(0, 20, 1)
-        self.error_width.valueChanged.connect(
-            lambda _: self._schedule_live_edit(self._edit_style)
-        )
-        self.error_width.editingFinished.connect(
-            lambda: self._finish_live_edit(self._edit_style)
-        )
+        self.error_width.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_style))
+        self.error_width.editingFinished.connect(lambda: self._finish_live_edit(self._edit_style))
         # Full precision: Porod, Kratky and Zimm values are often below 1e-8.
         self.multiplier = ScientificSpinBox(group)
         self.multiplier.setValue(1.0)
@@ -500,12 +501,23 @@ class InspectorWidget(QScrollArea):
         self.q_max.editingFinished.connect(self._edit_series_transform)
         form.addRow("Legend label:", self.series_label)
         form.addRow("Color:", self.color)
-        form.addRow("Line:", self._paired_row("Style", self.line_style, "Width", self.line_width, group))
-        form.addRow("Symbol:", self._paired_row("Type", self.symbol, "Size", self.symbol_size, group))
+        form.addRow(
+            "Line:", self._paired_row("Style", self.line_style, "Width", self.line_width, group)
+        )
+        form.addRow(
+            "Symbol:", self._paired_row("Type", self.symbol, "Size", self.symbol_size, group)
+        )
         form.addRow("Opacity:", self.opacity)
-        form.addRow("Show errors:", self._paired_row("Y", self.show_y_error_bars, "X", self.show_x_error_bars, group))
-        form.addRow("", self._paired_row("Caps", self.error_caps, "Size", self.error_cap_size, group))
-        form.addRow("", self._paired_row("Width", self.error_width, "Color", self.error_color, group))
+        form.addRow(
+            "Show errors:",
+            self._paired_row("Y", self.show_y_error_bars, "X", self.show_x_error_bars, group),
+        )
+        form.addRow(
+            "", self._paired_row("Caps", self.error_caps, "Size", self.error_cap_size, group)
+        )
+        form.addRow(
+            "", self._paired_row("Width", self.error_width, "Color", self.error_color, group)
+        )
         form.addRow("Multiplier:", self.multiplier)
         form.addRow("Offset:", self.offset)
         form.addRow("Q minimum:", self.q_min)
@@ -517,10 +529,23 @@ class InspectorWidget(QScrollArea):
         form.addRow("", self.range_message)
         details_layout.addLayout(form)
         self.series_controls = [
-            self.series_label, self.color, self.line_style, self.line_width, self.symbol,
-            self.symbol_size, self.opacity, self.show_y_error_bars, self.show_x_error_bars,
-            self.error_caps, self.error_cap_size, self.multiplier, self.offset,
-            self.error_color, self.error_width, self.q_min, self.q_max,
+            self.series_label,
+            self.color,
+            self.line_style,
+            self.line_width,
+            self.symbol,
+            self.symbol_size,
+            self.opacity,
+            self.show_y_error_bars,
+            self.show_x_error_bars,
+            self.error_caps,
+            self.error_cap_size,
+            self.multiplier,
+            self.offset,
+            self.error_color,
+            self.error_width,
+            self.q_min,
+            self.q_max,
         ]
         return group
 
@@ -606,7 +631,9 @@ class InspectorWidget(QScrollArea):
         self._datasets = datasets
         self._snapshots = snapshots or {}
         self.setEnabled(graph is not None and not read_only)
-        self.warning.setText("\n".join(warnings or ([] if not read_only else ["Read-only archival graph"])))
+        self.warning.setText(
+            "\n".join(warnings or ([] if not read_only else ["Read-only archival graph"]))
+        )
         if graph is None:
             self.series_list.clear()
             self.annotations.clear()
@@ -618,9 +645,7 @@ class InspectorWidget(QScrollArea):
         self.renderer.setCurrentIndex(max(0, self.renderer.findData(graph.renderer_id)))
         # The graph's own view intent, so an empty graph shows the view that
         # added data will use.
-        self.transform.setCurrentIndex(
-            max(0, self.transform.findData(graph.view_transform_id))
-        )
+        self.transform.setCurrentIndex(max(0, self.transform.findData(graph.view_transform_id)))
         self._show_axis_problem(None)
         self.x_label.setText(graph.x_axis.label)
         self.y_label.setText(graph.y_axis.label)
@@ -880,8 +905,7 @@ class InspectorWidget(QScrollArea):
             return
         self._show_axis_problem(None)
         recompute = (
-            graph.x_axis.log != self._graph.x_axis.log
-            or graph.y_axis.log != self._graph.y_axis.log
+            graph.x_axis.log != self._graph.x_axis.log or graph.y_axis.log != self._graph.y_axis.log
         )
         self._graph = graph
         self.graphChanged.emit(graph, recompute, "Change axes")
@@ -1061,8 +1085,12 @@ class InspectorWidget(QScrollArea):
         self.error_width.setValue(style.error_width)
         self.multiplier.setValue(series.multiplier)
         self.offset.setValue(series.offset)
-        self.q_min.setText("" if series.q_range[0] is None else format_scientific(series.q_range[0]))
-        self.q_max.setText("" if series.q_range[1] is None else format_scientific(series.q_range[1]))
+        self.q_min.setText(
+            "" if series.q_range[0] is None else format_scientific(series.q_range[0])
+        )
+        self.q_max.setText(
+            "" if series.q_range[1] is None else format_scientific(series.q_range[1])
+        )
         self._syncing = False
 
     def _series_visibility(self, item: QListWidgetItem) -> None:
@@ -1135,7 +1163,9 @@ class InspectorWidget(QScrollArea):
         if series is None:
             return
         initial = QColor(*series.style.color)
-        selected = QColorDialog.getColor(initial, self, "Dataset color", QColorDialog.ColorDialogOption.ShowAlphaChannel)
+        selected = QColorDialog.getColor(
+            initial, self, "Dataset color", QColorDialog.ColorDialogOption.ShowAlphaChannel
+        )
         if not selected.isValid():
             return
         color = (selected.red(), selected.green(), selected.blue(), selected.alpha())
@@ -1164,7 +1194,9 @@ class InspectorWidget(QScrollArea):
             error_cap_size=self.error_cap_size.value(),
             error_width=self.error_width.value(),
         )
-        self._replace_series(replace(series, style=style), recompute=False, text="Change dataset style")
+        self._replace_series(
+            replace(series, style=style), recompute=False, text="Change dataset style"
+        )
 
     def _choose_error_color(self) -> None:
         series = self._series()
@@ -1247,8 +1279,10 @@ class InspectorWidget(QScrollArea):
         remaining = [item for item in self._graph.series if item.id not in selected]
         graph = self._graph.replace_series(remaining)
         self._graph = graph
-        text = "Remove dataset from graph" if len(selected) == 1 else (
-            f"Remove {len(selected)} datasets from graph"
+        text = (
+            "Remove dataset from graph"
+            if len(selected) == 1
+            else (f"Remove {len(selected)} datasets from graph")
         )
         self.seriesListChanged.emit(graph, False, text)
 
@@ -1358,7 +1392,11 @@ class InspectorWidget(QScrollArea):
     @staticmethod
     def _annotation_label(annotation) -> str:
         if annotation.kind.value == "power_law":
-            return f"Slope −{annotation.slope:g}" if annotation.slope is not None else "Power-law slope"
+            return (
+                f"Slope −{annotation.slope:g}"
+                if annotation.slope is not None
+                else "Power-law slope"
+            )
         return annotation.kind.value.replace("_", " ")
 
     def _edit_annotation(self) -> None:
@@ -1382,7 +1420,9 @@ class InspectorWidget(QScrollArea):
             return
         graph = replace(
             self._graph,
-            annotations=tuple(value for value in self._graph.annotations if value.id != annotation.id),
+            annotations=tuple(
+                value for value in self._graph.annotations if value.id != annotation.id
+            ),
         )
         self._graph = graph
         self.graphChanged.emit(graph, False, "Delete annotation")

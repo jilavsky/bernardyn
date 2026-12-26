@@ -113,8 +113,12 @@ def diagnose() -> dict[str, Any]:
         from pyirena.io.schema import TOOL_REGISTRY
 
         expected = {
-            "unified_fit", "size_distribution", "modeling", "simple_fits",
-            "waxs_peakfit", "carbon_fit",
+            "unified_fit",
+            "size_distribution",
+            "modeling",
+            "simple_fits",
+            "waxs_peakfit",
+            "carbon_fit",
         }
         checks["pyirena_plot_results"] = expected.issubset(TOOL_REGISTRY)
         if not checks["pyirena_plot_results"]:
@@ -171,7 +175,9 @@ def main(argv: list[str] | None = None) -> int:
             + ("ready" if result["healthy"] else f"incomplete ({'; '.join(result['problems'])})")
         )
         print(f"HDF5 round-trip: {'ok' if result['hdf5_round_trip'] else 'failed'}")
-        print(f"PyIrena: {result['pyirena'] or 'missing'} (requires >= {result['pyirena_minimum']})")
+        print(
+            f"PyIrena: {result['pyirena'] or 'missing'} (requires >= {result['pyirena_minimum']})"
+        )
         if result["pyirena"] and not result["pyirena_meets_minimum"]:
             print(
                 "  Installed pyIrena metadata is older than required. Upgrade it with "
@@ -181,12 +187,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"PyIrena shared API: {'ok' if result['pyirena_shared_api'] else 'missing'}")
         print(f"PyIrena plottable results: {'ok' if result['pyirena_plot_results'] else 'missing'}")
         if not result["pyirena_plot_results"]:
-            print(f"  {result.get('pyirena_plot_results_error', 'required result schema is missing')}")
+            print(
+                f"  {result.get('pyirena_plot_results_error', 'required result schema is missing')}"
+            )
         if not result["pyirena_shared_api"]:
             print(f"  {result.get('pyirena_api_error', 'no import detail available')}")
             if "No module named 'six'" in result.get("pyirena_api_error", ""):
                 print("  Repair: python -m pip install six")
-        print(f"PySide6 / PyQtGraph: {result['pyside6'] or 'missing'} / {result['pyqtgraph'] or 'missing'}")
+        print(
+            f"PySide6 / PyQtGraph: {result['pyside6'] or 'missing'} / {result['pyqtgraph'] or 'missing'}"
+        )
         if result["pyside6"] and not result["pyside6_supported"]:
             print(
                 f"  This PySide6 release is excluded (below {MINIMUM_PYSIDE6}, or 6.9.1, which "

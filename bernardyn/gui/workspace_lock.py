@@ -140,4 +140,3 @@ class WorkspaceLockMixin:
             "To prevent one save from silently overwriting the other, Bernardyn will not open "
             "a second editable copy. Open a different workspace or use Save As to make a copy."
         )
-

@@ -160,4 +160,3 @@ class PreviewMixin:
             except RuntimeError:
                 pass  # the tab was closed and its widgets deleted
             self._preview_page = None
-

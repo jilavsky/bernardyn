@@ -99,9 +99,7 @@ def test_real_pyirena_result_fixture_exposes_r2_generic_curves_and_round_trips(t
     assert sized.curve.y_semantic == "volume_fraction_density_per_radius"
     assert sized.curve.point_count == 201
     assert sized.curve.dy is None
-    assert {
-        kind: bundle.curve.y_semantic for kind, bundle in cumulative.items()
-    } == {
+    assert {kind: bundle.curve.y_semantic for kind, bundle in cumulative.items()} == {
         "cumulative_volume_distribution": "cumulative_volume_fraction",
         "cumulative_number_distribution": "cumulative_number_density",
         "cumulative_surface_distribution": "cumulative_specific_surface",
@@ -144,7 +142,11 @@ def test_real_pyirena_result_fixture_exposes_r2_generic_curves_and_round_trips(t
         ("modeling", "Modeling_PP15.h5", ("fit", "population_1", "population_2")),
         ("simple_fits", "SimpleFits_Porod.h5", ("measured", "fit")),
         ("waxs_peakfit", "WAXS_Al_7075.h5", ("measured", "fit", "background")),
-        ("carbon_fit", "Carbon_CE_1400.h5", ("measured", "fit", "grain_porod", "micropores", "diffraction")),
+        (
+            "carbon_fit",
+            "Carbon_CE_1400.h5",
+            ("measured", "fit", "grain_porod", "micropores", "diffraction"),
+        ),
     ],
 )
 def test_pyirena_1_2_saved_results_are_plottable_and_portable(tmp_path, analysis, filename, roles):
@@ -152,10 +154,17 @@ def test_pyirena_1_2_saved_results_are_plottable_and_portable(tmp_path, analysis
     descriptors = discover_results(source)
     descriptor = next(item for item in descriptors if item.analysis == analysis)
     bundle = load_result_bundle(descriptor)
-    assert tuple(record.metadata["bernardyn_result"]["role"] for record in bundle.records[:len(roles)]) == roles
+    assert (
+        tuple(
+            record.metadata["bernardyn_result"]["role"] for record in bundle.records[: len(roles)]
+        )
+        == roles
+    )
     assert len(bundle.records) == len(bundle.styles)
     controller = ApplicationController()
-    controller.add_datasets(tuple(record.to_dataset() for record in bundle.records), series_styles=bundle.styles)
+    controller.add_datasets(
+        tuple(record.to_dataset() for record in bundle.records), series_styles=bundle.styles
+    )
     graph = controller.workspace.graphs[0]
     assert len(graph.series) == len(bundle.records)
     saved = controller.save(tmp_path / analysis)
@@ -239,7 +248,9 @@ def test_survey_records_unreadable_files_instead_of_failing(tmp_path):
 
 
 @pytest.mark.parametrize("loader_reads_residuals", [True, False])
-def test_modeling_residuals_are_offered_when_the_file_stores_them(tmp_path, monkeypatch, loader_reads_residuals):
+def test_modeling_residuals_are_offered_when_the_file_stores_them(
+    tmp_path, monkeypatch, loader_reads_residuals
+):
     from pyirena.io import nxcansas_modeling
 
     if not loader_reads_residuals:
@@ -257,18 +268,24 @@ def test_modeling_residuals_are_offered_when_the_file_stores_them(tmp_path, monk
     copy2(RESULT_FIXTURES / "pyirena_1_2_Modeling_PP15.h5", source)
     with h5py.File(source, "r+") as handle:
         group = handle["entry/modeling_results"]
-        residuals = group.create_dataset("residuals", data=np.linspace(-2.0, 2.0, len(group["model_q"])))
+        residuals = group.create_dataset(
+            "residuals", data=np.linspace(-2.0, 2.0, len(group["model_q"]))
+        )
         residuals.attrs["units"] = "dimensionless"
     descriptor = _modeling(source)
     assert "residuals" in available_curve_kinds(descriptor)
     curve = load_result_curve(descriptor, "residuals").curve
     assert (curve.x_unit, curve.y_unit, curve.y.min()) == ("1/angstrom", "dimensionless", -2.0)
     # Files saved before pyIrena stored Modeling residuals simply lack the kind.
-    assert "residuals" not in available_curve_kinds(_modeling(RESULT_FIXTURES / "pyirena_1_2_Modeling_PP15.h5"))
+    assert "residuals" not in available_curve_kinds(
+        _modeling(RESULT_FIXTURES / "pyirena_1_2_Modeling_PP15.h5")
+    )
 
 
 @pytest.mark.parametrize("use_pyirena_reader", [True, False])
-def test_number_distributions_use_irena_units_for_old_and_new_files(tmp_path, monkeypatch, use_pyirena_reader):
+def test_number_distributions_use_irena_units_for_old_and_new_files(
+    tmp_path, monkeypatch, use_pyirena_reader
+):
     from pyirena.io import _nxcansas_common
 
     from bernardyn.io.results import NUMBER_DIST_UNITS, _read_number_dist
@@ -290,7 +307,9 @@ def test_number_distributions_use_irena_units_for_old_and_new_files(tmp_path, mo
 def test_size_number_distribution_integrates_to_the_volume_based_number_density():
     from bernardyn.io.results import load_result_curve as curve_of
 
-    descriptor = next(item for item in discover_results(FIXTURE) if item.analysis == "size_distribution")
+    descriptor = next(
+        item for item in discover_results(FIXTURE) if item.analysis == "size_distribution"
+    )
     number = curve_of(descriptor, "number_distribution").curve
     volume = curve_of(descriptor, "volume_distribution").curve
     assert number.y_unit == "1/(cm^3 angstrom)"

@@ -112,7 +112,9 @@ class Presentation:
             if value is not None and value <= 0:
                 raise ValueError(f"{name} must be positive")
         if self.template_path is not None:
-            object.__setattr__(self, "template_path", Path(self.template_path).expanduser().resolve())
+            object.__setattr__(
+                self, "template_path", Path(self.template_path).expanduser().resolve()
+            )
         if self.series_preset is not None and self.series_preset not in SERIES_PRESETS:
             raise ValueError(f"series_preset must be one of {', '.join(SERIES_PRESETS)}")
         for name in ("x_range", "y_range"):
@@ -149,7 +151,9 @@ class PlotRequest:
     def __post_init__(self) -> None:
         object.__setattr__(self, "inputs", tuple(self.inputs))
         object.__setattr__(self, "results", tuple(self.results))
-        object.__setattr__(self, "series_parameters", tuple(dict(row) for row in self.series_parameters))
+        object.__setattr__(
+            self, "series_parameters", tuple(dict(row) for row in self.series_parameters)
+        )
         if self.package_path is not None:
             object.__setattr__(self, "package_path", Path(self.package_path).expanduser().resolve())
         if self.image_path is not None:
@@ -168,10 +172,24 @@ class RecipeDescriptor:
 
 
 RECIPES = (
-    RecipeDescriptor("raw_iq", "Raw I(Q)", "Primary scattering curves in the General I(Q) view.", "raw"),
-    RecipeDescriptor("guinier", "Guinier", "Primary scattering curves in the Guinier view.", "guinier"),
-    RecipeDescriptor("guinier_rod", "Guinier rod", "Primary scattering curves in the Guinier rod view.", "guinier_rod"),
-    RecipeDescriptor("guinier_sheet", "Guinier sheet", "Primary scattering curves in the Guinier sheet view.", "guinier_sheet"),
+    RecipeDescriptor(
+        "raw_iq", "Raw I(Q)", "Primary scattering curves in the General I(Q) view.", "raw"
+    ),
+    RecipeDescriptor(
+        "guinier", "Guinier", "Primary scattering curves in the Guinier view.", "guinier"
+    ),
+    RecipeDescriptor(
+        "guinier_rod",
+        "Guinier rod",
+        "Primary scattering curves in the Guinier rod view.",
+        "guinier_rod",
+    ),
+    RecipeDescriptor(
+        "guinier_sheet",
+        "Guinier sheet",
+        "Primary scattering curves in the Guinier sheet view.",
+        "guinier_sheet",
+    ),
     RecipeDescriptor("porod", "Porod", "Primary scattering curves in the Porod view.", "porod"),
     RecipeDescriptor("kratky", "Kratky", "Primary scattering curves in the Kratky view.", "kratky"),
     RecipeDescriptor(
@@ -180,25 +198,52 @@ RECIPES = (
         "Primary scattering curves using explicit per-series I0 and Rg.",
         "dimensionless_kratky",
     ),
-    RecipeDescriptor("porod2", "Modified Porod 2", "Primary scattering curves in the modified Porod 2 view.", "porod2"),
-    RecipeDescriptor("porod3", "Modified Porod 3", "Primary scattering curves in the modified Porod 3 view.", "porod3"),
+    RecipeDescriptor(
+        "porod2",
+        "Modified Porod 2",
+        "Primary scattering curves in the modified Porod 2 view.",
+        "porod2",
+    ),
+    RecipeDescriptor(
+        "porod3",
+        "Modified Porod 3",
+        "Primary scattering curves in the modified Porod 3 view.",
+        "porod3",
+    ),
     RecipeDescriptor("zimm", "Zimm", "Primary scattering curves in the Zimm view.", "zimm"),
-    RecipeDescriptor("debye_bueche", "Debye–Bueche", "Primary scattering curves in the Debye–Bueche view.", "debye_bueche"),
     RecipeDescriptor(
-        "unified_fit_data_fit", "Unified Fit data + fit", "Saved Unified Fit measured I(Q) and fit.",
-        result_analysis="unified_fit", result_kind="data_fit",
+        "debye_bueche",
+        "Debye–Bueche",
+        "Primary scattering curves in the Debye–Bueche view.",
+        "debye_bueche",
     ),
     RecipeDescriptor(
-        "unified_fit_residuals", "Unified Fit residuals", "Saved Unified Fit normalised residuals.",
-        result_analysis="unified_fit", result_kind="residuals",
+        "unified_fit_data_fit",
+        "Unified Fit data + fit",
+        "Saved Unified Fit measured I(Q) and fit.",
+        result_analysis="unified_fit",
+        result_kind="data_fit",
     ),
     RecipeDescriptor(
-        "size_distribution_data_fit", "Size Distribution data + fit", "Saved Size Distribution I(Q) and fit.",
-        result_analysis="size_distribution", result_kind="data_fit",
+        "unified_fit_residuals",
+        "Unified Fit residuals",
+        "Saved Unified Fit normalised residuals.",
+        result_analysis="unified_fit",
+        result_kind="residuals",
     ),
     RecipeDescriptor(
-        "size_distribution_residuals", "Size Distribution residuals", "Saved Size Distribution residuals.",
-        result_analysis="size_distribution", result_kind="residuals",
+        "size_distribution_data_fit",
+        "Size Distribution data + fit",
+        "Saved Size Distribution I(Q) and fit.",
+        result_analysis="size_distribution",
+        result_kind="data_fit",
+    ),
+    RecipeDescriptor(
+        "size_distribution_residuals",
+        "Size Distribution residuals",
+        "Saved Size Distribution residuals.",
+        result_analysis="size_distribution",
+        result_kind="residuals",
     ),
     RecipeDescriptor(
         "size_distribution_volume_distribution",
@@ -208,13 +253,17 @@ RECIPES = (
         result_kind="volume_distribution",
     ),
     RecipeDescriptor(
-        "size_distribution_number_distribution", "Size Distribution number distribution",
-        "Saved number distribution.", result_analysis="size_distribution",
+        "size_distribution_number_distribution",
+        "Size Distribution number distribution",
+        "Saved number distribution.",
+        result_analysis="size_distribution",
         result_kind="number_distribution",
     ),
     RecipeDescriptor(
-        "size_distribution_surface_distribution", "Size Distribution surface distribution",
-        "Saved surface distribution.", result_analysis="size_distribution",
+        "size_distribution_surface_distribution",
+        "Size Distribution surface distribution",
+        "Saved surface distribution.",
+        result_analysis="size_distribution",
         result_kind="surface_distribution",
     ),
     RecipeDescriptor(
@@ -239,48 +288,74 @@ RECIPES = (
         result_kind="cumulative_surface_distribution",
     ),
     RecipeDescriptor(
-        "modeling_data_fit", "Modeling curves",
+        "modeling_data_fit",
+        "Modeling curves",
         "The file's primary measured I(Q), when present, with saved total and population model I(Q).",
-        result_analysis="modeling", result_kind="data_fit",
+        result_analysis="modeling",
+        result_kind="data_fit",
     ),
     RecipeDescriptor(
-        "modeling_residuals", "Modeling residuals",
+        "modeling_residuals",
+        "Modeling residuals",
         "Saved Modeling normalised residuals (pyIrena files that store them).",
-        result_analysis="modeling", result_kind="residuals",
+        result_analysis="modeling",
+        result_kind="residuals",
     ),
     RecipeDescriptor(
-        "modeling_volume_distribution", "Modeling volume distributions",
+        "modeling_volume_distribution",
+        "Modeling volume distributions",
         "Saved volume-fraction density of each Modeling population.",
-        result_analysis="modeling", result_kind="volume_distribution",
+        result_analysis="modeling",
+        result_kind="volume_distribution",
     ),
     RecipeDescriptor(
-        "modeling_number_distribution", "Modeling number distributions",
+        "modeling_number_distribution",
+        "Modeling number distributions",
         "Saved number distribution of each Modeling population, in 1/(cm³·Å).",
-        result_analysis="modeling", result_kind="number_distribution",
+        result_analysis="modeling",
+        result_kind="number_distribution",
     ),
     RecipeDescriptor(
-        "simple_fits_data_fit", "Simple Fits data + fit", "Saved Simple Fits I(Q) curves.",
-        result_analysis="simple_fits", result_kind="data_fit",
+        "simple_fits_data_fit",
+        "Simple Fits data + fit",
+        "Saved Simple Fits I(Q) curves.",
+        result_analysis="simple_fits",
+        result_kind="data_fit",
     ),
     RecipeDescriptor(
-        "simple_fits_residuals", "Simple Fits residuals", "Saved Simple Fits residuals.",
-        result_analysis="simple_fits", result_kind="residuals",
+        "simple_fits_residuals",
+        "Simple Fits residuals",
+        "Saved Simple Fits residuals.",
+        result_analysis="simple_fits",
+        result_kind="residuals",
     ),
     RecipeDescriptor(
-        "waxs_peakfit_data_fit", "WAXS Peak Fit curves", "Saved data, fit, background and peaks.",
-        result_analysis="waxs_peakfit", result_kind="data_fit",
+        "waxs_peakfit_data_fit",
+        "WAXS Peak Fit curves",
+        "Saved data, fit, background and peaks.",
+        result_analysis="waxs_peakfit",
+        result_kind="data_fit",
     ),
     RecipeDescriptor(
-        "waxs_peakfit_residuals", "WAXS Peak Fit residuals", "Saved WAXS residuals.",
-        result_analysis="waxs_peakfit", result_kind="residuals",
+        "waxs_peakfit_residuals",
+        "WAXS Peak Fit residuals",
+        "Saved WAXS residuals.",
+        result_analysis="waxs_peakfit",
+        result_kind="residuals",
     ),
     RecipeDescriptor(
-        "carbon_fit_data_fit", "Carbon fitting curves", "Saved data, fit and component I(Q).",
-        result_analysis="carbon_fit", result_kind="data_fit",
+        "carbon_fit_data_fit",
+        "Carbon fitting curves",
+        "Saved data, fit and component I(Q).",
+        result_analysis="carbon_fit",
+        result_kind="data_fit",
     ),
     RecipeDescriptor(
-        "carbon_fit_residuals", "Carbon fitting residuals", "Saved Carbon fitting residuals.",
-        result_analysis="carbon_fit", result_kind="residuals",
+        "carbon_fit_residuals",
+        "Carbon fitting residuals",
+        "Saved Carbon fitting residuals.",
+        result_analysis="carbon_fit",
+        result_kind="residuals",
     ),
 )
 
@@ -392,7 +467,9 @@ class PlotService:
         graph = self._apply_presentation(controller, graph, recipe, request.presentation)
         artifacts = self._write_artifacts(controller, graph, request)
         snapshots = controller.snapshots[graph.id]
-        loaded = sum(_point_count(controller.workspace.datasets[view.dataset_id]) for view in graph.series)
+        loaded = sum(
+            _point_count(controller.workspace.datasets[view.dataset_id]) for view in graph.series
+        )
         plotted = sum(len(snapshot.x) for snapshot in snapshots.values())
         diagnostics = PlotDiagnostics(
             graph_id=graph.id,
@@ -409,7 +486,9 @@ class PlotService:
             height_px=graph.height_px,
             dpi=graph.dpi,
         )
-        return PlotResult(controller=controller, graph=graph, artifacts=artifacts, diagnostics=diagnostics)
+        return PlotResult(
+            controller=controller, graph=graph, artifacts=artifacts, diagnostics=diagnostics
+        )
 
     def _validate_request(self, request: PlotRequest, recipe: RecipeDescriptor) -> None:
         if recipe.transform_id is not None:
@@ -420,7 +499,9 @@ class PlotService:
         else:
             selections = _result_selections(request)
             if not selections or request.inputs or (request.result is not None and request.results):
-                raise ValueError(f"{recipe.id} requires saved result input (result or results, not both)")
+                raise ValueError(
+                    f"{recipe.id} requires saved result input (result or results, not both)"
+                )
             if recipe.result_kind == "data_fit" and len(selections) > 1:
                 raise ValueError(f"{recipe.id} takes one result file; create one graph per file")
             if any(item.analysis != recipe.result_analysis for item in selections):
@@ -428,7 +509,9 @@ class PlotService:
         destinations = [
             item
             for item in (
-                ensure_package_suffix(request.package_path) if request.package_path is not None else None,
+                ensure_package_suffix(request.package_path)
+                if request.package_path is not None
+                else None,
                 request.image_path,
             )
             if item is not None
@@ -437,7 +520,10 @@ class PlotService:
             raise ValueError("request a package_path, image_path, or both")
         # Checked before anything is written, so a bad image path cannot leave
         # a package behind without its requested image.
-        if request.image_path is not None and request.image_path.suffix.lower() not in IMAGE_SUFFIXES:
+        if (
+            request.image_path is not None
+            and request.image_path.suffix.lower() not in IMAGE_SUFFIXES
+        ):
             raise ValueError("image_path must end in .png, .jpg, .jpeg, or .svg")
         for destination in destinations:
             if destination.exists() and not request.overwrite:
@@ -453,7 +539,9 @@ class PlotService:
         controller.set_transform(graph.id, recipe.transform_id or "raw")
         graph = replace(controller.workspace.graph(graph.id), title=recipe.name)
         controller.update_graph(graph)
-        datasets = tuple(self._load_scattering(controller, selection) for selection in request.inputs)
+        datasets = tuple(
+            self._load_scattering(controller, selection) for selection in request.inputs
+        )
         # Without explicit rows each dataset falls back to its own metadata
         # (e.g. I0/Rg), never to another sample's values.
         controller.add_datasets(
@@ -461,7 +549,9 @@ class PlotService:
         )
         return controller.workspace.graph(graph.id)
 
-    def _load_scattering(self, controller: ApplicationController, selection: ScatteringInput) -> Dataset:
+    def _load_scattering(
+        self, controller: ApplicationController, selection: ScatteringInput
+    ) -> Dataset:
         locations = controller.sources.discover_path(selection.path)
         chosen: list[ScatteringLocation]
         if selection.internal_path is None:
@@ -519,8 +609,12 @@ class PlotService:
         graph = replace(
             graph,
             title=bundle.graph_title,
-            x_axis=AxisSpec(label=axis_label(bundle.curve.x_label, bundle.curve.x_unit), log=bundle.x_log),
-            y_axis=AxisSpec(label=axis_label(bundle.curve.y_label, bundle.curve.y_unit), log=bundle.y_log),
+            x_axis=AxisSpec(
+                label=axis_label(bundle.curve.x_label, bundle.curve.x_unit), log=bundle.x_log
+            ),
+            y_axis=AxisSpec(
+                label=axis_label(bundle.curve.y_label, bundle.curve.y_unit), log=bundle.y_log
+            ),
         )
         controller.update_graph(graph)
         # One curve per file: colour by file.  Several per file (Modeling
@@ -530,7 +624,9 @@ class PlotService:
             tuple(item.curve for item in bundles),
             graph_id=graph.id,
             series_styles=tuple(
-                replace(item.style, color=PALETTE[(file_index if by_file else index) % len(PALETTE)])
+                replace(
+                    item.style, color=PALETTE[(file_index if by_file else index) % len(PALETTE)]
+                )
                 for index, (file_index, item) in enumerate(tagged)
             ),
         )
@@ -595,7 +691,9 @@ class PlotService:
         if request.package_path is not None:
             destination = ensure_package_suffix(request.package_path)
             destination.parent.mkdir(parents=True, exist_ok=True)
-            artifacts.append(PlotArtifact("package", controller.save(destination, graph_ids=(graph.id,))))
+            artifacts.append(
+                PlotArtifact("package", controller.save(destination, graph_ids=(graph.id,)))
+            )
         if request.image_path is not None:
             destination = request.image_path
             destination.parent.mkdir(parents=True, exist_ok=True)

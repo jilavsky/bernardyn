@@ -202,7 +202,10 @@ def test_svg_cosmetic_strokes_are_baked_into_page_coordinates():
     assert b"non-scaling-stroke" not in document.toxml().encode()
     # Runs keep their order: baked, text (transformed), baked, other (transformed).
     assert [group.getAttribute("transform") for group in groups] == [
-        "", "matrix(10,0,0,-5,1,90)", "", "matrix(10,0,0,-5,1,90)"
+        "",
+        "matrix(10,0,0,-5,1,90)",
+        "",
+        "matrix(10,0,0,-5,1,90)",
     ]
     assert all(group.getAttribute("stroke-width") == "2" for group in groups)
     polyline, path, rect_path = (
@@ -330,7 +333,9 @@ def test_import_renders_its_graph_once(qapp, window, tmp_path, monkeypatch):
     rendered = []
     original = window._render_page
     monkeypatch.setattr(
-        window, "_render_page", lambda page, graph: rendered.append(graph.id) or original(page, graph)
+        window,
+        "_render_page",
+        lambda page, graph: rendered.append(graph.id) or original(page, graph),
     )
     graph_id = window.controller.workspace.graphs[0].id
 
@@ -364,8 +369,10 @@ def test_failed_file_can_be_retried(qapp, window, tmp_path, monkeypatch):
     _wait_for_loads(qapp, window)
 
     assert len(reports) == 1 and "late.dat" in reports[0][0] and reports[0][1]
-    labels = [view.legend_label or window.controller.workspace.datasets[view.dataset_id].label
-              for view in window.controller.workspace.graph(graph_id).series]
+    labels = [
+        view.legend_label or window.controller.workspace.datasets[view.dataset_id].label
+        for view in window.controller.workspace.graph(graph_id).series
+    ]
     assert len(labels) == 2  # good.dat, then late.dat after Retry
 
 
@@ -379,7 +386,8 @@ def test_copy_to_new_graph_never_repeats_a_default_title(window):
     controller.new_graph()  # Scattering plot 1, 2, 3
     controller.close_graph(first.id)  # 2 and 3 remain: len + 1 would give "3" again
     assert [graph.title for graph in controller.workspace.graphs] == [
-        "Scattering plot 2", "Scattering plot 3"
+        "Scattering plot 2",
+        "Scattering plot 3",
     ]
     controller.add_dataset(
         Dataset(q=[0.01, 0.02], intensity=[1.0, 2.0], label="d"),
@@ -398,7 +406,9 @@ def test_copy_through_the_window_gets_a_new_title(window, monkeypatch):
     controller.new_graph()
     controller.close_graph(first.id)
     source = controller.workspace.graphs[0]
-    controller.add_dataset(Dataset(q=[0.01, 0.02], intensity=[1.0, 2.0], label="d"), graph_id=source.id)
+    controller.add_dataset(
+        Dataset(q=[0.01, 0.02], intensity=[1.0, 2.0], label="d"), graph_id=source.id
+    )
     controller.workspace.active_graph_id = source.id
     window._rebuild_tabs()
     window._refresh_dataset_list()
@@ -504,8 +514,12 @@ def test_open_data_discovers_files_off_the_gui_thread(qapp, window, tmp_path, mo
     calls = []
     window.controller.sources.discover_path = _recording_discover(calls)
     # Text data ask for the Q unit and the missing-uncertainty fraction first.
-    monkeypatch.setattr(main_window.QInputDialog, "getItem", staticmethod(lambda *a, **k: ("1/A", True)))
-    monkeypatch.setattr(main_window.QInputDialog, "getDouble", staticmethod(lambda *a, **k: (5.0, True)))
+    monkeypatch.setattr(
+        main_window.QInputDialog, "getItem", staticmethod(lambda *a, **k: ("1/A", True))
+    )
+    monkeypatch.setattr(
+        main_window.QInputDialog, "getDouble", staticmethod(lambda *a, **k: (5.0, True))
+    )
 
     window._open_data_paths([path], use_preferred=True)
     assert window.wait_for_jobs()

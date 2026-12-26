@@ -96,6 +96,4 @@ def log_failure(action: str, exc: BaseException) -> None:
     the log file (``~/.bernardyn/logs``) is the only record of where it came
     from (TODO Q06).
     """
-    _failure_log.warning(
-        "%s failed: %s", action, exc, exc_info=(type(exc), exc, exc.__traceback__)
-    )
+    _failure_log.warning("%s failed: %s", action, exc, exc_info=(type(exc), exc, exc.__traceback__))

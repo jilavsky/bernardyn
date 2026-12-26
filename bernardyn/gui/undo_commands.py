@@ -18,9 +18,10 @@ __all__ = [
 log = logging.getLogger(__name__)
 
 
-
 class GraphEditCommand(QUndoCommand):
-    def __init__(self, window, before: GraphDocument, after: GraphDocument, recompute: bool, text: str):
+    def __init__(
+        self, window, before: GraphDocument, after: GraphDocument, recompute: bool, text: str
+    ):
         super().__init__(text)
         self.window = window
         self.before = before
@@ -155,4 +156,3 @@ class WorkspaceEditCommand(QUndoCommand):
     def undo(self) -> None:
         self.window._restore_controller_state(self.before)
         self.window._rebuild_tabs()
-

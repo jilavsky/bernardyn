@@ -263,7 +263,10 @@ class OpenGLPlotWidget(QWidget):
         spacing = float(graph.renderer_config.get("spacing", 1.0))
         configured = graph.renderer_config.get("series_positions", {})
         return np.asarray(
-            [float(configured.get(view.id, index)) * spacing for index, (view, _) in enumerate(visible)],
+            [
+                float(configured.get(view.id, index)) * spacing
+                for index, (view, _) in enumerate(visible)
+            ],
             dtype=float,
         )
 

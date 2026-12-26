@@ -121,7 +121,9 @@ class FileBrowserPanel(QWidget):
         self.places_button.setMenu(self.places_menu)
         self.refresh_button = QToolButton(self)
         self.refresh_button.setIcon(style.standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
-        self.refresh_button.setToolTip("Re-read this folder (F5), e.g. while data are being collected")
+        self.refresh_button.setToolTip(
+            "Re-read this folder (F5), e.g. while data are being collected"
+        )
         self.refresh_button.clicked.connect(self.refresh)
         navigation = QHBoxLayout()
         navigation.setSpacing(2)
@@ -149,7 +151,11 @@ class FileBrowserPanel(QWidget):
             orientation=Qt.Orientation.Vertical,
         )
         # Let the tree have a real share of a short dock; the lists scroll.
-        for widget in (self.selector.file_list, self.selector.data_list, self.selector.results_list):
+        for widget in (
+            self.selector.file_list,
+            self.selector.data_list,
+            self.selector.results_list,
+        ):
             widget.setMinimumHeight(48)
         self.selector.file_list.setDragEnabled(True)
         self.selector.file_list.setToolTip(
@@ -161,7 +167,9 @@ class FileBrowserPanel(QWidget):
         self.options_toggle.setText("Import options")
         self.options_toggle.setCheckable(True)
         self.options_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.options_toggle.setToolTip("Q unit and uncertainty used when a file does not store them")
+        self.options_toggle.setToolTip(
+            "Q unit and uncertainty used when a file does not store them"
+        )
         self.options_toggle.toggled.connect(self._show_options)
         self.options_toggle.setChecked(bool(stored.get("options_open", False)))
         self._show_options(self.options_toggle.isChecked())
@@ -187,7 +195,9 @@ class FileBrowserPanel(QWidget):
         self.selector.error_fraction.valueChanged.connect(self.schedule_preview)
 
         self.add_button = QPushButton("Add to graph", self)
-        self.add_button.setToolTip("Add the checked data of the selected files to the active graph (Enter)")
+        self.add_button.setToolTip(
+            "Add the checked data of the selected files to the active graph (Enter)"
+        )
         self.add_button.clicked.connect(self.request_add)
         raised_buttons.set_role(self.add_button, "primary")
         self.replace_button = QPushButton("Replace selected series", self)
@@ -227,7 +237,10 @@ class FileBrowserPanel(QWidget):
         layout.addWidget(self.message)
 
         context = Qt.ShortcutContext.WidgetWithChildrenShortcut
-        for key, slot in (("Ctrl+R", self.request_replace), (QKeySequence.StandardKey.Refresh, self.refresh)):
+        for key, slot in (
+            ("Ctrl+R", self.request_replace),
+            (QKeySequence.StandardKey.Refresh, self.refresh),
+        ):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.setContext(context)
             shortcut.activated.connect(slot)
@@ -314,7 +327,9 @@ class FileBrowserPanel(QWidget):
         self.show_message("")
         if remember:
             text = str(target)
-            self.recent = [text, *(item for item in self.recent if item != text)][:RECENT_FOLDER_LIMIT]
+            self.recent = [text, *(item for item in self.recent if item != text)][
+                :RECENT_FOLDER_LIMIT
+            ]
             self.stateChanged.emit()
         self._update_navigation()
         return True
@@ -393,7 +408,9 @@ class FileBrowserPanel(QWidget):
             return
         if on_the_way:
             # Rows arrive just after this signal; scroll once they are laid out.
-            QTimer.singleShot(0, lambda: self.folder is not None and self._select_in_tree(self.folder))
+            QTimer.singleShot(
+                0, lambda: self.folder is not None and self._select_in_tree(self.folder)
+            )
 
     def _tree_folder_changed(self, current, _previous=None) -> None:
         if self._syncing_tree or not current.isValid():
@@ -469,7 +486,9 @@ class FileBrowserPanel(QWidget):
     # ---------------------------------------------------------------- actions
     def _show_options(self, shown: bool) -> None:
         self.selector.options_widget.setVisible(shown)
-        self.options_toggle.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow)
+        self.options_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow
+        )
 
     def schedule_preview(self, *_args) -> None:
         """Preview the current file after a short pause (if Preview is on)."""

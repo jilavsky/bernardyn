@@ -66,8 +66,12 @@ def result_category(dataset: Dataset | GenericCurve) -> str | None:
     analysis = result.get("analysis")
     role = result.get("role")
     if analysis not in {
-        "unified_fit", "size_distribution", "modeling", "simple_fits",
-        "waxs_peakfit", "carbon_fit",
+        "unified_fit",
+        "size_distribution",
+        "modeling",
+        "simple_fits",
+        "waxs_peakfit",
+        "carbon_fit",
     } or not isinstance(role, str):
         return None
     if analysis == "modeling" and role.startswith("population_"):

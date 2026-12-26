@@ -367,9 +367,7 @@ def _linear_log_ticks(minimum: float, maximum: float, most: int) -> list[float]:
     if not raw > 0:
         return []
     magnitude = 10.0 ** math.floor(math.log10(raw))
-    step = next(
-        factor * magnitude for factor in (1.0, 2.0, 5.0, 10.0) if factor * magnitude >= raw
-    )
+    step = next(factor * magnitude for factor in (1.0, 2.0, 5.0, 10.0) if factor * magnitude >= raw)
     values = np.arange(math.ceil(low / step) * step, high + 0.5 * step, step)
     values = values[(values >= low * (1 - 1e-12)) & (values <= high * (1 + 1e-12))]
     return [float(value) for value in np.log10(values[values > 0])]
@@ -501,7 +499,10 @@ def _baked_element(document, element, matrix):
             baked.setAttribute("d", " ".join(tokens))
         elif element.tagName == "rect":
             x, y = float(element.getAttribute("x") or 0), float(element.getAttribute("y") or 0)
-            width, height = float(element.getAttribute("width")), float(element.getAttribute("height"))
+            width, height = (
+                float(element.getAttribute("width")),
+                float(element.getAttribute("height")),
+            )
             corners = ((x, y), (x + width, y), (x + width, y + height), (x, y + height))
             baked = document.createElement("path")
             for name, value in element.attributes.items():
@@ -746,9 +747,7 @@ class Plot2DWidget(pg.PlotWidget):
             return
         self.setSceneRect(self.range)
         viewport = self.viewport()
-        zoom = min(
-            viewport.width() / self.range.width(), viewport.height() / self.range.height()
-        )
+        zoom = min(viewport.width() / self.range.width(), viewport.height() / self.range.height())
         if zoom > 0:
             self.setTransform(QTransform.fromScale(zoom, zoom))
             self._set_device_scale(zoom)
@@ -862,9 +861,7 @@ class Plot2DWidget(pg.PlotWidget):
         previous_snapshots = self._snapshots
         plot = self.getPlotItem()
         previous_range = plot.getViewBox().viewRange() if previous_graph is not None else None
-        reset_ranges = self._ranges_need_reset(
-            previous_graph, graph, previous_snapshots, snapshots
-        )
+        reset_ranges = self._ranges_need_reset(previous_graph, graph, previous_snapshots, snapshots)
         self._graph = graph
         self._snapshots = dict(snapshots)
         self.render_warnings = []
@@ -978,9 +975,7 @@ class Plot2DWidget(pg.PlotWidget):
             self._legend.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, False)
             if graph.legend.framed:
                 self._legend.setBrush(pg.mkBrush(255, 255, 255, 220))
-                self._scaled_pen(
-                    ("legend",), self._legend.setPen, QColor(90, 90, 90), 1.0
-                )
+                self._scaled_pen(("legend",), self._legend.setPen, QColor(90, 90, 90), 1.0)
 
         for view in graph.series:
             if not view.visible or view.id not in snapshots:
@@ -1094,9 +1089,7 @@ class Plot2DWidget(pg.PlotWidget):
             yield
         finally:
             if restore_range is not None:
-                view_box.setRange(
-                    xRange=restore_range[0], yRange=restore_range[1], padding=0
-                )
+                view_box.setRange(xRange=restore_range[0], yRange=restore_range[1], padding=0)
             for item in shown:
                 item.setVisible(True)
 
@@ -1151,9 +1144,8 @@ class Plot2DWidget(pg.PlotWidget):
         """Return whether a change genuinely changes the fitted data extent."""
         if previous is None or self._range_signature(previous) != self._range_signature(graph):
             return True
-        return (
-            set(previous_snapshots) != set(snapshots)
-            or any(previous_snapshots[key] is not snapshots[key] for key in snapshots)
+        return set(previous_snapshots) != set(snapshots) or any(
+            previous_snapshots[key] is not snapshots[key] for key in snapshots
         )
 
     def _apply_legend_typography(self, graph: GraphDocument) -> None:
@@ -1219,7 +1211,9 @@ class Plot2DWidget(pg.PlotWidget):
             if errors:
                 self._error_items[series_id] = errors
 
-    def _style_series_sizes(self, series_id: str, item: pg.PlotDataItem, style: SeriesStyle) -> None:
+    def _style_series_sizes(
+        self, series_id: str, item: pg.PlotDataItem, style: SeriesStyle
+    ) -> None:
         """Line pen and symbol size of a series, both in points."""
         if _has_line(style):
             self._scaled_pen(
@@ -1509,8 +1503,7 @@ class Plot2DWidget(pg.PlotWidget):
             # quietly: an annotation that is in the document but not on the
             # canvas looks identical to a rendering bug from every side.
             message = (
-                f"Annotation kind {annotation.kind!r} was not drawn "
-                f"(no renderer branch matched)"
+                f"Annotation kind {annotation.kind!r} was not drawn (no renderer branch matched)"
             )
             log.warning(message)
             self.render_warnings.append(message)
@@ -1563,9 +1556,7 @@ class Plot2DWidget(pg.PlotWidget):
         return None
 
     @staticmethod
-    def _plot_position(
-        graph: GraphDocument, position: tuple[float, float]
-    ) -> tuple[float, float]:
+    def _plot_position(graph: GraphDocument, position: tuple[float, float]) -> tuple[float, float]:
         """Data coordinates in the plot's own units (log10 on log axes).
 
         Non-positive values on a log axis become NaN rather than being passed
@@ -1657,9 +1648,7 @@ class Plot2DWidget(pg.PlotWidget):
                 self._fit_text_inside(item, label, x_high, y_high)
             log.debug("annotation %r drawn at (%.6g, %.6g)", label, x, y)
 
-    def _fit_text_inside(
-        self, item: pg.TextItem, label: str, x_high: float, y_high: float
-    ) -> None:
+    def _fit_text_inside(self, item: pg.TextItem, label: str, x_high: float, y_high: float) -> None:
         """Flip a label's anchor so the ViewBox does not clip it away.
 
         The default anchor draws text up and to the right of its point, so a
@@ -1720,7 +1709,10 @@ class Plot2DWidget(pg.PlotWidget):
         if None in limits:
             if data_range is None:
                 return None
-            limits = [data if limit is None else limit for limit, data in zip(limits, data_range, strict=True)]
+            limits = [
+                data if limit is None else limit
+                for limit, data in zip(limits, data_range, strict=True)
+            ]
         low, high = limits
         if low >= high:
             return None

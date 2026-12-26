@@ -19,7 +19,10 @@ def test_real_pyirena_hdf_fixture_reopens_after_source_deletion(tmp_path):
 
     restored = ApplicationController()
     restored.open_package(package)
-    assert sorted(len(dataset.q) for dataset in restored.workspace.datasets.values()) == expected_lengths
+    assert (
+        sorted(len(dataset.q) for dataset in restored.workspace.datasets.values())
+        == expected_lengths
+    )
     assert len(restored.workspace.graphs[0].series) == 2
     assert not any(
         Path(dataset.provenance.get("source_path", "")).exists()

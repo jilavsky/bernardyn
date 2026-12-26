@@ -41,7 +41,6 @@ __all__ = [
 log = logging.getLogger(__name__)
 
 
-
 class LoadingMixin:
     """Loading data: discovery, load batches, background reads."""
 
@@ -54,8 +53,12 @@ class LoadingMixin:
         text_paths = [path for path in paths if path.suffix.lower() in (".dat", ".txt", ".csv")]
         if text_paths:
             q_unit, ok = QInputDialog.getItem(
-                self, "Text data Q unit", "Q unit for selected text data:",
-                ["1/A", "1/nm", "1/pm", "1/um", "1/mm"], 0, False,
+                self,
+                "Text data Q unit",
+                "Q unit for selected text data:",
+                ["1/A", "1/nm", "1/pm", "1/um", "1/mm"],
+                0,
+                False,
             )
             if not ok:
                 return
@@ -170,8 +173,15 @@ class LoadingMixin:
         self._load_batches[batch_id] = batch
         for ordinal, location in enumerate(locations):
             worker = SourceLoadWorker(
-                self.controller, location, graph_id, q_unit, error_fraction,
-                batch["workspace_id"], batch["workspace_generation"], batch_id, ordinal,
+                self.controller,
+                location,
+                graph_id,
+                q_unit,
+                error_fraction,
+                batch["workspace_id"],
+                batch["workspace_generation"],
+                batch_id,
+                ordinal,
             )
             batch["workers"].add(worker)
             worker.signals.loaded.connect(self._source_loaded)
@@ -399,4 +409,3 @@ class LoadingMixin:
             job.cancelled = True
         self.files_panel.selector.cancel_reads()
         self.statusBar().showMessage("Cancelling data loads…", 3000)
-
