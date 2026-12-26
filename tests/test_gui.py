@@ -50,7 +50,6 @@ def test_main_window_starts_with_independent_graph_model(qapp):
     assert len(window.controller.workspace.graphs) == 1
     assert window.inspector._graph.id == window.controller.workspace.graphs[0].id
     assert window.workspace_indicator.text() == "Workspace: Untitled workspace (unsaved)"
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -72,14 +71,12 @@ def test_gui_shows_version_and_about_action(qapp, monkeypatch):
     monkeypatch.setattr(main_window.QMessageBox, "about", lambda *args: shown.append(args))
     window.about_action.trigger()
     assert shown == [(window, "About Bernardyn", f"Bernardyn {__version__}")]
-    window.controller.workspace.dirty = False
     window.close()
 
 
 def test_new_2d_graph_has_a_portable_shortcut(qapp):
     window = MainWindow()
     assert window.new_2d_action.shortcut().toString() == "Ctrl+Shift+N"
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -101,7 +98,6 @@ def test_pyirena_distribution_import_creates_a_typed_linear_graph(qapp, monkeypa
     assert dataset.y_semantic == "volume_fraction_density_per_radius"
     window.undo_stack.undo()
     assert len(window.controller.workspace.graphs) == 1
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -120,7 +116,6 @@ def test_pyirena_waxs_import_uses_linear_axes_and_includes_peaks(qapp, monkeypat
     assert len({series.style.color for series in graph.series}) > 2
     window.undo_stack.undo()
     assert not window.controller.workspace.graphs[0].series
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -158,14 +153,13 @@ def test_last_workspace_is_remembered_on_save_and_restored(qapp, tmp_path, monke
     package_path = tmp_path / "saved-workspace.bernardyn.h5"
     window = MainWindow()
     window.user_state = UserState(state_path)
-    monkeypatch.setattr(window, "_collect_artifacts", lambda: ({}, {}))
+    monkeypatch.setattr(window, "_collect_artifacts", lambda **_: ({}, {}, {}))
 
     assert window._save_to(package_path)
     assert window.user_state.get("last_workspace_path") == str(package_path.resolve())
     assert window.user_state.get("recent_workspace_paths") == [str(package_path.resolve())]
     assert window.workspace_indicator.text() == "Workspace: saved-workspace.bernardyn.h5"
     assert str(package_path.resolve()) in window.workspace_indicator.toolTip()
-    window.controller.workspace.dirty = False
     window.close()
 
     restored = MainWindow()
@@ -174,7 +168,6 @@ def test_last_workspace_is_remembered_on_save_and_restored(qapp, tmp_path, monke
     assert restored.controller.package_path == package_path.resolve()
     assert restored.controller.workspace.title == "Untitled workspace"
     assert restored.workspace_indicator.text() == "Workspace: saved-workspace.bernardyn.h5"
-    restored.controller.workspace.dirty = False
     restored.close()
 
 
@@ -196,7 +189,6 @@ def test_recent_workspaces_are_deduplicated_and_emit_the_selected_path(qapp, tmp
     assert window.user_state.get("recent_workspace_paths") == [str(first.resolve()), str(second.resolve())]
     actions[0].trigger()
     assert selected == [first.resolve()]
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -210,10 +202,8 @@ def test_workspace_lock_prevents_a_second_editor(qapp, tmp_path):
     second.user_state = UserState(tmp_path / "second-preferences.json")
     assert not second.open_workspace(package_path, show_errors=False)
 
-    first.controller.workspace.dirty = False
     first.close()
     assert second.open_workspace(package_path, show_errors=False)
-    second.controller.workspace.dirty = False
     second.close()
 
 
@@ -225,7 +215,6 @@ def test_lock_from_another_computer_is_only_broken_when_asked(qapp, tmp_path, mo
     writer.user_state = UserState(tmp_path / "writer-preferences.json")
     assert writer._save_to(package_path)
     writer._release_workspace_lock()
-    writer.controller.workspace.dirty = False
     writer.close()
     # A live-looking lock from a process on another host, an hour old.
     lock_path = Path(f"{package_path.resolve()}.lock")
@@ -243,7 +232,6 @@ def test_lock_from_another_computer_is_only_broken_when_asked(qapp, tmp_path, mo
     monkeypatch.setattr(window, "_ask_break_lock", lambda target, owner: True)
     assert window.open_workspace(package_path)
     assert lock_path.read_text().startswith(str(os.getpid()))
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -256,7 +244,6 @@ def test_documentation_button_is_present(qapp):
     assert window.documentation_button.parent() is not window.menuBar()
     assert window.findChild(QDockWidget, "datasetsDock") is not None
     assert window.findChild(QDockWidget, "graphInspectorDock") is not None
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -283,7 +270,6 @@ def test_primary_docks_are_recovered_after_layout_restore(qapp):
     assert not window.inspector_dock.isFloating()
     assert window.dockWidgetArea(window.datasets_dock) == Qt.DockWidgetArea.LeftDockWidgetArea
     assert window.dockWidgetArea(window.inspector_dock) == Qt.DockWidgetArea.RightDockWidgetArea
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -581,13 +567,16 @@ def test_initial_layout_refreshes_width_dependent_peak_downsampling(qapp):
 
 def test_publication_axis_uses_direct_numbers_before_scientific_notation(qapp):
     axis = PublicationAxisItem("bottom")
-    assert axis.tickStrings([0.0001, 0.1, 1000, 10000], 1.0, 0.0001) == [
+    assert axis.tickStrings([0.0001, 0.0002, 0.0003], 1.0, 0.0001) == [
         "0.0001",
-        "0.1",
-        "1000",
-        "1.000e+04",
+        "0.0002",
+        "0.0003",
     ]
     assert axis.tickStrings([10, 100, 1000], 1.0, 10) == ["10", "100", "1000"]
+    # One notation per axis, chosen from the largest tick (review 2026-12, M8).
+    assert axis.tickStrings([0, 1000, 2000], 1.0, 1000) == ["0", "1000", "2000"]
+    assert axis.tickStrings([0, 10000, 20000], 1.0, 10000) == ["0", "1e4", "2e4"]
+    assert axis.tickStrings([1e-5, 1.5e-5, 2e-5], 1.0, 5e-6) == ["1.0e-5", "1.5e-5", "2.0e-5"]
     assert not axis.autoSIPrefix
 
 
@@ -781,7 +770,6 @@ def test_legend_controls_are_grouped_with_datasets_and_autoscale_is_available(qa
     assert inspector.autoscale.text() == "Autoscale"
     assert inspector.legend.parent().title() == "Legend"
     assert inspector.legend.parent().parent().title() == "Datasets in graph"
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -829,7 +817,6 @@ def test_dropped_data_uses_the_profile_aware_import_dialog(qapp, tmp_path, monke
     monkeypatch.setattr(window, "_open_file_selector", lambda *args: calls.append(args))
     window._dropped_data_paths([folder, data_path])
     assert calls == [(folder,), (tmp_path, [data_path])]
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -1017,7 +1004,6 @@ def test_opengl_surface_uses_common_non_extrapolated_grid(qapp):
     assert data["surface_x"][-1] == pytest.approx(3)
     np.testing.assert_allclose(data["surface_y"], [0, 2])
     renderer.close()
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -1240,7 +1226,6 @@ def test_batch_result_import_groups_each_kind_into_one_graph(qapp, monkeypatch, 
     window.undo_stack.undo()
     assert len(window.controller.workspace.graphs) == 1
     assert not window.controller.workspace.graphs[0].series
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -1261,7 +1246,6 @@ def test_several_analyses_arrive_in_one_undo_step(qapp, monkeypatch):
     assert window.undo_stack.count() == count + 1
     window.undo_stack.undo()
     assert len(window.controller.workspace.graphs) == 1
-    window.controller.workspace.dirty = False
     window.close()
 
 
@@ -1368,7 +1352,6 @@ def test_data_selector_hands_iq_and_results_to_their_loaders(qapp, monkeypatch, 
     window._open_file_selector(tmp_path)
     assert queued == [["location"]]
     assert imported == [(selected, {"unified_fit": ("residuals",)})]
-    window.controller.workspace.dirty = False
     window.close()
 
 

@@ -713,7 +713,9 @@ def load_result_curve(descriptor: ResultDescriptor, kind: str) -> ResultCurveBun
             x_unit=radius_unit,
             # Number values were converted to Irena units on reading, so the
             # stored attribute (legacy "1/angstrom") no longer describes them.
-            y_unit=NUMBER_DIST_UNITS if key == "number_dist" else stored.get(key, "1/angstrom"),
+            # pyIrena writes surface_dist in 1/angstrom^2; the fallback is for
+            # files without the units attribute (review 2026-12, L21).
+            y_unit=NUMBER_DIST_UNITS if key == "number_dist" else stored.get(key, "1/angstrom^2"),
             metadata={"bernardyn_result": {**result_metadata, "role": kind}},
             provenance=provenance,
             source_fingerprint=fingerprint,

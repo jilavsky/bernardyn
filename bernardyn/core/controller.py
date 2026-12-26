@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
@@ -61,9 +62,12 @@ def metadata_parameter(dataset: Dataset | GenericCurve, key: str) -> float | Non
     for name, value in dataset.metadata.items():
         if str(name).lower() == key.lower() and not isinstance(value, (Mapping, list, tuple)):
             try:
-                return float(value)
+                number = float(value)
             except (TypeError, ValueError):
                 return None
+            # A failed fit can store NaN; treat it as missing so the user is
+            # asked instead of every point becoming non-finite (review M20).
+            return number if math.isfinite(number) else None
     return None
 
 
@@ -135,6 +139,8 @@ class ApplicationController:
         self.warnings: list[str] = []
         self.workspace_generation = 0
         self.new_graph()
+        # The starting graph is not a user edit: an untouched window is saved.
+        self.workspace.dirty = False
 
     def new_workspace(self, title: str = "Untitled workspace") -> None:
         self.workspace_generation += 1
@@ -148,6 +154,7 @@ class ApplicationController:
         self.package_path = None
         self.warnings.clear()
         self.new_graph()
+        self.workspace.dirty = False
 
     def new_graph(self, renderer_id: str = "plot2d", title: str | None = None) -> GraphDocument:
         # One more than the highest default-numbered title, so closing a
@@ -1098,13 +1105,24 @@ class ApplicationController:
         if loaded.future_schema:
             raise ValueError(loaded.warnings[0] if loaded.warnings else "unsupported package")
         selected = list(graph_ids) if graph_ids is not None else [g.id for g in loaded.workspace.graphs]
-        graph_map, snapshots = import_graphs(self.workspace, loaded, selected)
-        imported = [self.workspace.graph(graph_id) for graph_id in graph_map.values()]
+        # Import into a copy and recover snapshots there; only then commit, so
+        # a failure leaves no graph without snapshots behind (review L18).
+        staging = replace(
+            self.workspace,
+            datasets=dict(self.workspace.datasets),
+            graphs=list(self.workspace.graphs),
+        )
+        graph_map, snapshots = import_graphs(staging, loaded, selected)
+        imported = [staging.graph(graph_id) for graph_id in graph_map.values()]
         notes, preview_only, recovered = self._recover_snapshots(
-            imported, self.workspace.datasets, snapshots, {
+            imported, staging.datasets, snapshots, {
                 new: loaded.previews[old] for old, new in graph_map.items() if old in loaded.previews
             }
         )
+        self.workspace.datasets = staging.datasets
+        self.workspace.graphs = staging.graphs
+        self.workspace.active_graph_id = staging.active_graph_id
+        self.workspace.dirty = staging.dirty
         self.snapshots.update(snapshots)
         self.preview_only_graphs |= preview_only
         for old_id, imported_graph_id in graph_map.items():
@@ -1128,7 +1146,13 @@ class ApplicationController:
         graph_ids: Iterable[str] | None = None,
         previews: Mapping[str, bytes] | None = None,
         renderer_data: Mapping[str, Mapping[str, Any]] | None = None,
+        graph_updates: Mapping[str, GraphDocument] | None = None,
     ) -> Path:
+        """Write the workspace, or only ``graph_ids``, to a package.
+
+        ``graph_updates`` replaces graphs in the written file only (the 3-D
+        camera of a graph package), leaving the workspace unchanged.
+        """
         destination = Path(path) if path is not None else self.package_path
         if destination is None:
             raise ValueError("a destination path is required for the first save")
@@ -1149,9 +1173,16 @@ class ApplicationController:
             ]
             if missing and graph_id not in self.read_only_graphs:
                 self.recompute_graph(graph_id)
+        workspace = self.workspace
+        if graph_updates:
+            workspace = replace(
+                workspace,
+                datasets=dict(workspace.datasets),
+                graphs=[graph_updates.get(graph.id, graph) for graph in workspace.graphs],
+            )
         saved = save_package(
             destination,
-            self.workspace,
+            workspace,
             self.snapshots,
             graph_ids=chosen,
             previews=previews or self.previews,
@@ -1198,11 +1229,16 @@ class ApplicationController:
             }
             used = {key: float(value) for key, value in view.transform_parameters.items()}
             if all(stored.get(key) == value for key, value in used.items()):
-                origin = (
-                    "its pyIrena Simple Fits result"
-                    if "pyirena_simple_fit" in dataset.metadata
-                    else "its metadata"
-                )
+                fit = dataset.metadata.get("pyirena_simple_fit")
+                if isinstance(fit, Mapping):
+                    model = fit.get("model")
+                    origin = (
+                        f"its file's pyIrena Simple Fits {model} result"
+                        if model
+                        else "its file's pyIrena Simple Fits result"
+                    )
+                else:
+                    origin = "its metadata"
                 values = ", ".join(f"{key} = {value:g}" for key, value in used.items())
                 notes.append(f"{view.legend_label or dataset.label}: {values} taken from {origin}")
         return notes

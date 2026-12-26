@@ -8,6 +8,7 @@ data.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from bernardyn.gui._qt import (
     QKeySequence,
     QLineEdit,
     QMenu,
+    QMessageBox,
     QPushButton,
     QShortcut,
     QSplitter,
@@ -170,6 +172,9 @@ class FileBrowserPanel(QWidget):
         self._preview_timer.timeout.connect(self._emit_preview)
         self.preview_box.toggled.connect(self._preview_toggled)
         self.selector.file_list.currentItemChanged.connect(self.schedule_preview)
+        # Also when the file leaves the list without a current-item change
+        # (another folder, or filtered out): the preview is then removed.
+        self.selector.currentPathChanged.connect(self.schedule_preview)
         self.selector.data_list.itemChanged.connect(self.schedule_preview)
         # Every input that changes what the preview shows refreshes it.
         self.selector.results_list.itemChanged.connect(self.schedule_preview)
@@ -291,7 +296,10 @@ class FileBrowserPanel(QWidget):
         if not accessible:
             self.show_message(f"Folder not found: {target}")
             return False
-        target = target.resolve()
+        # abspath, not resolve(): on Windows resolve() can turn the mapped
+        # SSHFS-Win drive X:\data into \\sshfs\..., which then lands in the
+        # path box, Recent and Favorites (review 2026-12, L12).
+        target = Path(os.path.abspath(target))
         if history and self.folder is not None and target != self.folder:
             self._back.append(self.folder)
         self.folder = target
@@ -408,6 +416,31 @@ class FileBrowserPanel(QWidget):
         self._update_navigation()
         self.stateChanged.emit()
 
+    def _open_place(self, folder: str) -> None:
+        """Go to a favourite or recent folder; offer to forget one that is gone.
+
+        A favourite whose folder was removed could not be removed: the star
+        acts on the current folder, and the panel never got there (C12).
+        """
+        if self.navigate(folder):
+            return
+        lists = [items for items in (self.favorites, self.recent) if folder in items]
+        if not lists:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Folder not found",
+            f"{folder} was not found. Its drive may not be mounted.\n\n"
+            "Remove it from Favorites and Recent?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            for items in lists:
+                items.remove(folder)
+            self._update_navigation()
+            self.stateChanged.emit()
+
     def _populate_places_menu(self) -> None:
         menu = self.places_menu
         menu.clear()
@@ -417,7 +450,7 @@ class FileBrowserPanel(QWidget):
                 menu.addAction("(none)").setEnabled(False)
             for folder in folders:
                 action = menu.addAction(folder)
-                action.triggered.connect(lambda _=False, f=folder: self.navigate(f))
+                action.triggered.connect(lambda _=False, f=folder: self._open_place(f))
         menu.addSeparator()
         menu.addAction("Home folder", lambda: self.navigate(Path.home()))
         menu.addAction("Choose folder…", self._choose_folder)

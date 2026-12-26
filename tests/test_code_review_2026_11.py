@@ -612,7 +612,6 @@ def test_b16_save_graph_package_onto_open_workspace_is_refused(qapp, tmp_path, m
     assert warnings
     assert _digest(path) == before
     assert len(load_package(path).workspace.graphs) == 2
-    window.controller.workspace.dirty = False
     window.close()
 
 

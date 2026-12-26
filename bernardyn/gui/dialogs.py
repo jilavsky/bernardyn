@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 import h5py
@@ -32,6 +33,7 @@ from bernardyn.gui._qt import (
     QPushButton,
     QRunnable,
     QScrollArea,
+    QSignalBlocker,
     QSizePolicy,
     QSpinBox,
     QSplitter,
@@ -45,6 +47,7 @@ from bernardyn.gui._qt import (
     Signal,
 )
 from bernardyn.gui.widgets import ScientificSpinBox, color_swatch_qss
+from bernardyn.io.access import SOURCE_ACCESS_LOCK
 from bernardyn.io.file_browser import (
     DEFAULT_SORT_INDEX,
     FILE_TYPE_CHOICES,
@@ -169,6 +172,9 @@ class DataSelectorWidget(QWidget):
 
     #: Double-click or Enter on a file.
     activated = Signal()
+    #: The file shown in the I(Q) and results lists changed (None: no file),
+    #: including when it leaves the list (another folder, or filtered out).
+    currentPathChanged = Signal(object)
 
     def __init__(
         self,
@@ -463,17 +469,31 @@ class DataSelectorWidget(QWidget):
 
     def _apply_filter(self) -> None:
         matches = make_file_matcher(self.filter.text())
-        for index in range(self.file_list.count()):
-            item = self.file_list.item(index)
-            # The file name alone also counts, so "^S12" works with subfolders listed.
-            name = Path(item.data(Qt.ItemDataRole.UserRole)).name
-            hidden = not (matches(item.text()) or matches(name))
-            item.setHidden(hidden)
-            # Add, Replace and dragging act on the visible selection only;
-            # a hidden row must not stay selected out of sight.
-            if hidden and item.isSelected():
-                item.setSelected(False)
-        self._update_count()
+        deselected = False
+        # Each setSelected() would emit itemSelectionChanged, whose handlers
+        # walk every item: 11-13 s for a 4000-file folder.  Emit once at the
+        # end instead (review 2026-12, M18).
+        with QSignalBlocker(self.file_list):
+            for index in range(self.file_list.count()):
+                item = self.file_list.item(index)
+                # The file name alone also counts, so "^S12" works with subfolders listed.
+                name = Path(item.data(Qt.ItemDataRole.UserRole)).name
+                hidden = not (matches(item.text()) or matches(name))
+                item.setHidden(hidden)
+                # Add, Replace and dragging act on the visible selection only;
+                # a hidden row must not stay selected out of sight.
+                if hidden and item.isSelected():
+                    item.setSelected(False)
+                    deselected = True
+        if deselected:
+            self.file_list.itemSelectionChanged.emit()
+        else:
+            self._update_count()
+        current = self.file_list.currentItem()
+        if self._current_path is not None and (current is None or current.isHidden()):
+            # The shown file was filtered out: its contents and its preview
+            # must go too (review 2026-12, L7).
+            self._file_selected(None)
 
     def _update_count(self) -> None:
         total = self.file_list.count()
@@ -484,10 +504,12 @@ class DataSelectorWidget(QWidget):
         self.count.setText(f"{text}; {self._listing_note}" if self._listing_note else text)
 
     def _select_all_visible(self) -> None:
-        self.file_list.clearSelection()
-        for index in range(self.file_list.count()):
-            item = self.file_list.item(index)
-            item.setSelected(not item.isHidden())
+        with QSignalBlocker(self.file_list):
+            self.file_list.clearSelection()
+            for index in range(self.file_list.count()):
+                item = self.file_list.item(index)
+                item.setSelected(not item.isHidden())
+        self.file_list.itemSelectionChanged.emit()
 
     def selected_paths(self) -> list[Path]:
         """Selected files that the filter currently shows."""
@@ -517,9 +539,12 @@ class DataSelectorWidget(QWidget):
         return self._locations.get(path, [])
 
     def _file_selected(self, current: QListWidgetItem | None, previous=None) -> None:
+        before = self._current_path
         self._current_path = None if current is None else Path(current.data(Qt.ItemDataRole.UserRole))
         self._populate_data_list()
         self._populate_results_list()
+        if self._current_path != before:
+            self.currentPathChanged.emit(self._current_path)
 
     def _populate_data_list(self) -> None:
         self._syncing = True
@@ -891,26 +916,75 @@ class GraphSelectionDialog(QDialog):
         ]
 
 
+#: Dataset names (last path component, lower case) preselected in **Map
+#: HDF5 arrays**; the same names the plain-group reader recognises.
+_HDF_ROLE_NAMES = {
+    "q": ("q", "qvec", "q_vector"),
+    "intensity": ("i", "intensity", "r", "data"),
+    "uncertainty": ("idev", "error", "i_error", "s", "di", "sigma"),
+    "dq": ("qdev", "dq", "q_error"),
+}
+
+
+def hdf_numeric_datasets(path: Path) -> dict[str, int]:
+    """One-dimensional numeric datasets in an HDF5 file, {absolute name: length}.
+
+    Read under the source-file lock, like every other reader (SSHFS-Win).
+    Raises ``OSError`` for a truncated file or one still being written.
+    """
+    numeric: dict[str, int] = {}
+    with SOURCE_ACCESS_LOCK, h5py.File(path, "r") as handle:
+
+        def visitor(name, obj):
+            if isinstance(obj, h5py.Dataset) and obj.ndim == 1 and obj.dtype.kind in "iuf":
+                numeric["/" + name] = int(obj.shape[0])
+
+        handle.visititems(visitor)
+    return numeric
+
+
 class HDFMappingDialog(QDialog):
-    def __init__(self, path: Path, parent=None) -> None:
+    """Choose which HDF5 arrays are Q, intensity, uncertainty and dQ.
+
+    Arrays are preselected by name.  OK refuses the same array for Q and
+    intensity and arrays of different lengths (review 2026-12, M12).
+    """
+
+    def __init__(
+        self, path: Path, parent=None, *, numeric: Mapping[str, int] | None = None
+    ) -> None:
         super().__init__(parent)
         self.path = path
         self.setWindowTitle(f"Map HDF5 arrays — {path.name}")
-        numeric: list[str] = []
-        with h5py.File(path, "r") as handle:
-            def visitor(name, obj):
-                if isinstance(obj, h5py.Dataset) and obj.ndim == 1 and obj.dtype.kind in "iuf":
-                    numeric.append("/" + name)
-            handle.visititems(visitor)
+        self.lengths = dict(hdf_numeric_datasets(path) if numeric is None else numeric)
+        names = list(self.lengths)
         self.q = QComboBox(self)
         self.intensity = QComboBox(self)
         self.uncertainty = QComboBox(self)
         self.dq = QComboBox(self)
         for box in (self.q, self.intensity):
-            box.addItems(numeric)
+            box.addItems(names)
         for box in (self.uncertainty, self.dq):
             box.addItem("Not present")
-            box.addItems(numeric)
+            box.addItems(names)
+        for role, box in (
+            ("q", self.q),
+            ("intensity", self.intensity),
+            ("uncertainty", self.uncertainty),
+            ("dq", self.dq),
+        ):
+            match = next(
+                (
+                    name
+                    for name in names
+                    if name.rsplit("/", 1)[-1].lower() in _HDF_ROLE_NAMES[role]
+                ),
+                None,
+            )
+            if match is not None:
+                box.setCurrentText(match)
+        if self.q.currentText() == self.intensity.currentText() and len(names) > 1:
+            self.intensity.setCurrentIndex(1 if self.q.currentIndex() == 0 else 0)
         form = QFormLayout()
         form.addRow("Q:", self.q)
         form.addRow("Intensity:", self.intensity)
@@ -926,15 +1000,42 @@ class HDFMappingDialog(QDialog):
         layout.addWidget(QLabel("Choose one-dimensional numeric datasets:"))
         layout.addLayout(form)
         layout.addWidget(buttons)
-        if len(numeric) < 2:
+        if len(names) < 2:
             buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
 
+    def problem(self) -> str | None:
+        """Why the current choice cannot be loaded, or None."""
+        q = self.q.currentText()
+        intensity = self.intensity.currentText()
+        if q == intensity:
+            return "Q and intensity must be different arrays."
+        chosen = [q, intensity] + [
+            box.currentText() for box in (self.uncertainty, self.dq) if box.currentIndex() > 0
+        ]
+        lengths = {self.lengths.get(name) for name in chosen}
+        if len(lengths) > 1:
+            details = ", ".join(f"{name} ({self.lengths.get(name)})" for name in chosen)
+            return f"The chosen arrays have different lengths: {details}."
+        return None
+
+    def accept(self) -> None:
+        problem = self.problem()
+        if problem is not None:
+            QMessageBox.warning(self, "Map HDF5 arrays", problem)
+            return
+        super().accept()
+
     def location(self) -> ScatteringLocation:
-        mapping = {"q": self.q.currentText(), "intensity": self.intensity.currentText()}
-        if self.uncertainty.currentIndex() > 0:
-            mapping["uncertainty"] = self.uncertainty.currentText()
-        if self.dq.currentIndex() > 0:
-            mapping["dq"] = self.dq.currentText()
+        # "Not present" is passed explicitly as None, so the reader does not
+        # pick an array named "s", "error" or "dq" by itself.
+        mapping = {
+            "q": self.q.currentText(),
+            "intensity": self.intensity.currentText(),
+            "uncertainty": (
+                self.uncertainty.currentText() if self.uncertainty.currentIndex() > 0 else None
+            ),
+            "dq": self.dq.currentText() if self.dq.currentIndex() > 0 else None,
+        }
         return ScatteringLocation(
             path=self.path,
             adapter_id="hdf5",
@@ -1022,14 +1123,16 @@ class AnnotationDialog(QDialog):
         self.color = QPushButton("Choose…", self)
         self.color.clicked.connect(self._choose_color)
         self._update_color_button()
+        # Ranges wide enough for any stored value, and no fixed decimals:
+        # opening and accepting the dialog must not change line width 0.05,
+        # font size 4 or slope 3.66667891 (review 2026-12, L6).
         self.line_width = self._spin(annotation.line_width if annotation else 1.5)
-        self.line_width.setRange(0.1, 50)
+        self.line_width.setRange(0.0, 50)
         self.slope = self._spin(annotation.slope if annotation and annotation.slope is not None else 4.0)
         self.slope.setRange(-1000, 1000)
-        self.slope.setDecimals(4)
         self.slope_label = QLabel("Power exponent P:", self)
         self.font_size = QSpinBox(self)
-        self.font_size.setRange(6, 144)
+        self.font_size.setRange(1, 144)
         self.font_size.setValue(annotation.font_size if annotation else 11)
         self.font_size_label = QLabel("Font size:", self)
         self.z_order = QSpinBox(self)
@@ -1111,7 +1214,9 @@ class AnnotationDialog(QDialog):
             "slope": self.slope.value() if kind is AnnotationKind.POWER_LAW else None,
         }
         if self.annotation is not None:
-            options["id"] = self.annotation.id
+            # replace() keeps fields this dialog does not edit, including
+            # ``extras`` written by a newer Bernardyn.
+            return replace(self.annotation, **options)
         return Annotation(**options)
 
     def _choose_color(self) -> None:

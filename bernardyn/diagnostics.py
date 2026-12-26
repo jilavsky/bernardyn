@@ -47,9 +47,19 @@ def _version_key(text: str) -> tuple:
     return (release, pre)
 
 
+#: Lowest PySide6 accepted, as in pyproject.toml (``PySide6>=6.8``).
+MINIMUM_PYSIDE6 = "6.8"
+
+
 def _pyside6_supported(text: str | None) -> bool:
-    # 6.9.1 renders empty plots; 6.10.* is excluded by pyirena[qtplot].
-    return text is not None and text != "6.9.1" and not text.startswith("6.10.")
+    # 6.9.1 renders empty plots; 6.10.* is excluded by pyirena[qtplot]; below
+    # 6.8 is under the declared floor (review 2026-12, L13).
+    return (
+        text is not None
+        and _version_key(text) >= _version_key(MINIMUM_PYSIDE6)
+        and text != "6.9.1"
+        and not text.startswith("6.10.")
+    )
 
 
 def diagnose() -> dict[str, Any]:
@@ -125,6 +135,17 @@ def diagnose() -> dict[str, Any]:
         checks["pyqtgraph"] is not None,
     )
     checks["healthy"] = all(required)
+    reasons = {
+        "unsupported Python": checks["supported_python"],
+        "HDF5 round-trip failed": checks["hdf5_round_trip"],
+        "pyIrena missing": checks["pyirena"] is not None,
+        "pyIrena too old": checks["pyirena"] is None or checks["pyirena_meets_minimum"],
+        "pyIrena shared API missing": checks["pyirena_shared_api"],
+        "pyIrena result schemas missing": checks["pyirena_plot_results"],
+        "unsupported PySide6": checks["pyside6_supported"],
+        "PyQtGraph missing": checks["pyqtgraph"] is not None,
+    }
+    checks["problems"] = [reason for reason, ok in reasons.items() if not ok]
     checks["three_d_ready"] = bool(checks["opengl_available"])
     return checks
 
@@ -138,7 +159,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:
         print(f"Bernardyn {result['bernardyn']} on Python {result['python']}")
-        print(f"Core runtime: {'ready' if result['healthy'] else 'incomplete'}")
+        print(
+            "Core runtime: "
+            + ("ready" if result["healthy"] else f"incomplete ({'; '.join(result['problems'])})")
+        )
         print(f"HDF5 round-trip: {'ok' if result['hdf5_round_trip'] else 'failed'}")
         print(f"PyIrena: {result['pyirena'] or 'missing'} (requires >= {result['pyirena_minimum']})")
         if result["pyirena"] and not result["pyirena_meets_minimum"]:
@@ -157,7 +181,10 @@ def main(argv: list[str] | None = None) -> int:
                 print("  Repair: python -m pip install six")
         print(f"PySide6 / PyQtGraph: {result['pyside6'] or 'missing'} / {result['pyqtgraph'] or 'missing'}")
         if result["pyside6"] and not result["pyside6_supported"]:
-            print("  This PySide6 release is excluded (6.9.1 draws empty plots; 6.10.x is unsupported).")
+            print(
+                f"  This PySide6 release is excluded (below {MINIMUM_PYSIDE6}, or 6.9.1, which "
+                "draws empty plots, or 6.10.x, which is unsupported)."
+            )
         print(
             f"MCP server (optional): {result['mcp'] or 'not installed'}"
             + ("" if result["mcp"] else " — install with python -m pip install 'bernardyn[mcp]'")

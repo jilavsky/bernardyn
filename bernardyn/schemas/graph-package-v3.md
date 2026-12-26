@@ -22,6 +22,18 @@ future schema and do not rewrite it. From Bernardyn 1.2 on, a package with a
 newer schema opens with no package path and no edit lock, so **Save** always
 asks for a new file and can never overwrite it.
 
+## Non-finite numbers in JSON
+
+The UTF-8 JSON documents (metadata, provenance, graph documents) are written
+by Python's `json` module, which writes a non-finite float as the bare tokens
+`NaN`, `Infinity` or `-Infinity`. They appear when metadata hold such values,
+for example a failed fit stored in the source file. These tokens are not
+strict JSON: Python and Bernardyn read them, but a strict reader (Igor's
+`JSONXOP`, JavaScript's `JSON.parse`) refuses the document. A reader outside
+Python should accept them or replace them with `null` before parsing.
+Bernardyn treats a non-finite metadata value used as a view parameter as
+missing.
+
 ## Values added within version 3 (from Bernardyn 1.2)
 
 New annotation kinds and curve roles do not need a schema bump. A 1.2 reader:

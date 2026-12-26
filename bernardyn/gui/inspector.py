@@ -40,7 +40,13 @@ from bernardyn.gui._qt import (
 )
 from bernardyn.gui.dataset_filters import DATASET_FILTERS, matches_dataset_filter
 from bernardyn.gui.dialogs import AnnotationDialog
-from bernardyn.gui.widgets import ScientificSpinBox, color_swatch_qss
+from bernardyn.gui.widgets import (
+    ScientificSpinBox,
+    color_swatch_qss,
+    format_scientific,
+    guard_wheel,
+    parse_number,
+)
 
 
 class InspectorWidget(QScrollArea):
@@ -82,6 +88,7 @@ class InspectorWidget(QScrollArea):
         self.warning.setStyleSheet("color: #9a6700")
         layout.addWidget(self.warning)
         layout.addStretch(1)
+        self._wheel_guard = guard_wheel(self, content)
 
     def _build_graph_group(self) -> QGroupBox:
         group = QGroupBox("Graph", self)
@@ -423,7 +430,9 @@ class InspectorWidget(QScrollArea):
         )
         self.opacity = self._double(0, 1, 1)
         self.opacity.setSingleStep(0.1)
-        self.opacity.editingFinished.connect(self._edit_style)
+        # The arrows act at once, like the other spin boxes (review L8).
+        self.opacity.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_style))
+        self.opacity.editingFinished.connect(lambda: self._finish_live_edit(self._edit_style))
         self.show_y_error_bars = QCheckBox(group)
         self.show_y_error_bars.setToolTip("Show intensity uncertainty bars")
         self.show_x_error_bars = QCheckBox(group)
@@ -458,11 +467,23 @@ class InspectorWidget(QScrollArea):
             "Scales the measured intensity (and its uncertainty) before the view is "
             "computed, as in Irena. Accepts values such as 2.5e-9."
         )
-        self.multiplier.editingFinished.connect(self._edit_series_transform)
+        # Keyboard tracking is off, so valueChanged means an arrow step or a
+        # committed value: the arrows act at once (review 2026-12, L8).
+        self.multiplier.valueChanged.connect(
+            lambda _: self._schedule_live_edit(self._edit_series_transform)
+        )
+        self.multiplier.editingFinished.connect(
+            lambda: self._finish_live_edit(self._edit_series_transform)
+        )
         self.offset = ScientificSpinBox(group)
         self.offset.setValue(0.0)
         self.offset.setToolTip("Added to the displayed Y value, after the view is computed.")
-        self.offset.editingFinished.connect(self._edit_series_transform)
+        self.offset.valueChanged.connect(
+            lambda _: self._schedule_live_edit(self._edit_series_transform)
+        )
+        self.offset.editingFinished.connect(
+            lambda: self._finish_live_edit(self._edit_series_transform)
+        )
         self.q_min = QLineEdit(group)
         self.q_max = QLineEdit(group)
         self.q_min.setPlaceholderText("automatic")
@@ -481,6 +502,11 @@ class InspectorWidget(QScrollArea):
         form.addRow("Offset:", self.offset)
         form.addRow("Q minimum:", self.q_min)
         form.addRow("Q maximum:", self.q_max)
+        self.range_message = QLabel(group)
+        self.range_message.setWordWrap(True)
+        self.range_message.setStyleSheet("color: #b42318")
+        self.range_message.setVisible(False)
+        form.addRow("", self.range_message)
         details_layout.addLayout(form)
         self.series_controls = [
             self.series_label, self.color, self.line_style, self.line_width, self.symbol,
@@ -595,16 +621,16 @@ class InspectorWidget(QScrollArea):
         self.x_auto.setChecked(graph.x_axis.auto_range)
         self.y_auto.setChecked(graph.y_axis.auto_range)
         self.axis_x_min.setText(
-            "" if graph.x_axis.minimum is None else f"{graph.x_axis.minimum:g}"
+            "" if graph.x_axis.minimum is None else format_scientific(graph.x_axis.minimum)
         )
         self.axis_x_max.setText(
-            "" if graph.x_axis.maximum is None else f"{graph.x_axis.maximum:g}"
+            "" if graph.x_axis.maximum is None else format_scientific(graph.x_axis.maximum)
         )
         self.axis_y_min.setText(
-            "" if graph.y_axis.minimum is None else f"{graph.y_axis.minimum:g}"
+            "" if graph.y_axis.minimum is None else format_scientific(graph.y_axis.minimum)
         )
         self.axis_y_max.setText(
-            "" if graph.y_axis.maximum is None else f"{graph.y_axis.maximum:g}"
+            "" if graph.y_axis.maximum is None else format_scientific(graph.y_axis.maximum)
         )
         self.x_grid.setChecked(graph.x_axis.grid_major)
         self.y_grid.setChecked(graph.y_axis.grid_major)
@@ -655,12 +681,17 @@ class InspectorWidget(QScrollArea):
         self.camera_elevation.setValue(float(camera.get("elevation", 25.0)))
         self.camera_azimuth.setValue(float(camera.get("azimuth", -45.0)))
         self._populate_series_list(self.current_series_id())
+        current = self.annotations.currentItem()
+        selected_annotation = current.data(Qt.ItemDataRole.UserRole) if current else None
         self.annotations.clear()
         for annotation in graph.annotations:
             label = annotation.text or self._annotation_label(annotation)
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, annotation.id)
             self.annotations.addItem(item)
+            # Keep the selection across the rebuild after Edit (C13).
+            if annotation.id == selected_annotation:
+                self.annotations.setCurrentItem(item)
         self._sync_series_controls()
         self._syncing = False
 
@@ -885,7 +916,15 @@ class InspectorWidget(QScrollArea):
             self._graph,
             typography=replace(
                 self._graph.typography,
-                family=self.font_family.currentFont().family(),
+                # Only the font combo itself changes the family: a stored
+                # font that is not installed here (Segoe UI on a Mac) shows
+                # as the combo's fallback, which must not be written back
+                # by an unrelated size edit (review 2026-12, M9).
+                family=(
+                    self.font_family.currentFont().family()
+                    if self.sender() is self.font_family
+                    else self._graph.typography.family
+                ),
                 title_size=self.title_font_size.value(),
                 axis_label_size=self.font_size.value(),
                 tick_size=self.tick_font_size.value(),
@@ -899,11 +938,14 @@ class InspectorWidget(QScrollArea):
         if self._syncing or self._graph is None:
             return
         if self.sender() in (self.width_in, self.height_in, self.dpi):
-            width_in = self.width_in.value()
-            height_in = self.height_in.value()
             dpi = self.dpi.value()
-            width_px = round(width_in * dpi)
-            height_px = round(height_in * dpi)
+            current = self._graph
+            width_in, width_px = self._inches_to_pixels(
+                self.width_in, current.width_in, current.width_px, dpi, current.dpi
+            )
+            height_in, height_px = self._inches_to_pixels(
+                self.height_in, current.height_in, current.height_px, dpi, current.dpi
+            )
         else:
             width_px = self.width_px.value()
             height_px = self.height_px.value()
@@ -920,6 +962,23 @@ class InspectorWidget(QScrollArea):
         )
         self._graph = graph
         self.graphChanged.emit(graph, False, "Change output size")
+
+    @staticmethod
+    def _inches_to_pixels(
+        box, stored_in: float, stored_px: int, dpi: int, stored_dpi: int
+    ) -> tuple[float, int]:
+        """Inches and pixels for one side after an inch or DPI edit.
+
+        The inch box shows a rounded value (1.667 for 2001 px at 1200 dpi);
+        leaving it unchanged must not turn 2001 px into 2000 (review
+        2026-12, L5).  Pixels are recomputed only when the inches or the
+        DPI really changed.
+        """
+        shown = round(stored_in, box.decimals())
+        if box.value() == shown and dpi == stored_dpi:
+            return stored_in, stored_px
+        inches = stored_in if box.value() == shown else box.value()
+        return inches, round(inches * dpi)
 
     def _choose_background(self) -> None:
         if self._graph is None:
@@ -991,8 +1050,8 @@ class InspectorWidget(QScrollArea):
         self.error_width.setValue(style.error_width)
         self.multiplier.setValue(series.multiplier)
         self.offset.setValue(series.offset)
-        self.q_min.setText("" if series.q_range[0] is None else f"{series.q_range[0]:g}")
-        self.q_max.setText("" if series.q_range[1] is None else f"{series.q_range[1]:g}")
+        self.q_min.setText("" if series.q_range[0] is None else format_scientific(series.q_range[0]))
+        self.q_max.setText("" if series.q_range[1] is None else format_scientific(series.q_range[1]))
         self._syncing = False
 
     def _series_visibility(self, item: QListWidgetItem) -> None:
@@ -1117,24 +1176,40 @@ class InspectorWidget(QScrollArea):
 
     @staticmethod
     def _optional_float(field: QLineEdit) -> float | None:
+        """Empty text is None; otherwise a finite number (decimal comma too)."""
         text = field.text().strip()
-        return None if not text else float(text)
+        if not text:
+            return None
+        value = parse_number(text)
+        if value is None:
+            raise ValueError(f"{text!r} is not a finite number")
+        return value
 
     def _edit_series_transform(self) -> None:
         if self._syncing or (series := self._series()) is None:
             return
         try:
             q_range = (self._optional_float(self.q_min), self._optional_float(self.q_max))
+            if None not in q_range and q_range[0] > q_range[1]:
+                raise ValueError("Q minimum must not exceed Q maximum")
             replacement = replace(
                 series,
                 multiplier=self.multiplier.value(),
                 offset=self.offset.value(),
                 q_range=q_range,
             )
-        except ValueError:
+        except ValueError as error:
+            # Say why instead of silently putting the old value back, and
+            # never store NaN, which emptied the curve (review 2026-12, L10).
             self._sync_series_controls()
+            self._show_range_problem(f"Q range not changed: {error}")
             return
+        self._show_range_problem(None)
         self._replace_series(replacement, recompute=True, text="Change displayed data")
+
+    def _show_range_problem(self, message: str | None) -> None:
+        self.range_message.setText(message or "")
+        self.range_message.setVisible(bool(message))
 
     def _move_series(self, offset: int) -> None:
         if self._graph is None or (series_id := self.current_series_id()) is None:
@@ -1150,11 +1225,21 @@ class InspectorWidget(QScrollArea):
         self.graphChanged.emit(graph, False, "Reorder datasets")
 
     def _remove_series(self) -> None:
-        if self._graph is None or (series_id := self.current_series_id()) is None:
+        """Remove every selected series in one undo step (review 2026-12, L9)."""
+        if self._graph is None:
             return
-        graph = self._graph.replace_series(item for item in self._graph.series if item.id != series_id)
+        selected = {
+            item.data(Qt.ItemDataRole.UserRole) for item in self.series_list.selectedItems()
+        } or ({self.current_series_id()} - {None})
+        if not selected:
+            return
+        remaining = [item for item in self._graph.series if item.id not in selected]
+        graph = self._graph.replace_series(remaining)
         self._graph = graph
-        self.seriesListChanged.emit(graph, False, "Remove dataset from graph")
+        text = "Remove dataset from graph" if len(selected) == 1 else (
+            f"Remove {len(selected)} datasets from graph"
+        )
+        self.seriesListChanged.emit(graph, False, text)
 
     def _add_annotation(self) -> None:
         if self._graph is None:
@@ -1269,7 +1354,10 @@ class InspectorWidget(QScrollArea):
         annotation = self._selected_annotation()
         if annotation is None or self._graph is None:
             return
-        dialog = AnnotationDialog(annotation, parent=self)
+        # A data-based end point, used if a text annotation becomes an arrow
+        # or a box (instead of the fixed (2, 2), often off the plot).
+        _, end = self._annotation_defaults()
+        dialog = AnnotationDialog(annotation, default_end=end, parent=self)
         dialog.previewRequested.connect(
             lambda replacement: self._preview_annotation(dialog, replacement)
         )

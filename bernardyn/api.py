@@ -64,6 +64,12 @@ class Presentation:
     ``rainbow`` that runs from the first to the last series.  ``x_range`` and
     ``y_range`` are (min, max) in the plotted axis units, e.g. Q in Å⁻¹ for
     I(Q); they fix the axis instead of autoscaling.  None keeps the default.
+
+    Output size: text, line widths and symbols are points on the physical
+    page.  ``dpi`` alone keeps the page (6.5 × 4.5 in by default) and changes
+    the pixel count, so ``dpi=600`` gives a sharper image of the same figure.
+    ``width_px``/``height_px`` set the pixels, and the page becomes
+    ``pixels / dpi`` inches (text then looks smaller on a larger page).
     """
 
     title: str | None = None
@@ -540,17 +546,14 @@ class PlotService:
             graph = replace(
                 graph, **{name: replace(axis, minimum=value[0], maximum=value[1], auto_range=False)}
             )
-        width_px = presentation.width_px or graph.width_px
-        height_px = presentation.height_px or graph.height_px
-        dpi = presentation.dpi or graph.dpi
+        graph = graph.with_output_size(
+            width_px=presentation.width_px,
+            height_px=presentation.height_px,
+            dpi=presentation.dpi,
+        )
         graph = replace(
             graph,
             title=presentation.title or graph.title,
-            width_px=width_px,
-            height_px=height_px,
-            width_in=width_px / dpi,
-            height_in=height_px / dpi,
-            dpi=dpi,
             renderer_config={
                 **graph.renderer_config,
                 "recipe": {"id": recipe.id, "version": recipe.version},
@@ -587,13 +590,23 @@ def render_2d_image(
     """Render one 2-D graph offscreen without creating a Bernardyn main window."""
     if graph.renderer_id != "plot2d":
         raise ValueError("headless image output currently supports only 2-D graphs")
-    # Must happen before the first QApplication is constructed.  Existing GUI
-    # callers keep their own platform integration and can reuse this helper.
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from bernardyn.gui._qt import QApplication
     from bernardyn.renderers.plot2d import Plot2DWidget
 
-    QApplication.instance() or QApplication(["bernardyn-headless"])
+    if QApplication.instance() is None:
+        # The offscreen platform is chosen only for the application created
+        # here, and the variable is restored at once: left set, it would be
+        # inherited by child processes, and a Bernardyn or pyIrena GUI
+        # started from the same process tree would have no window (L19).
+        previous = os.environ.get("QT_QPA_PLATFORM")
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        try:
+            QApplication(["bernardyn-headless"])
+        finally:
+            if previous is None:
+                os.environ.pop("QT_QPA_PLATFORM", None)
+            else:
+                os.environ["QT_QPA_PLATFORM"] = previous
     # Laid out in points at the graph's physical size and settled (painted
     # until axis widths and tick labels stop changing) before export.
     widget = Plot2DWidget(output_layout=True)

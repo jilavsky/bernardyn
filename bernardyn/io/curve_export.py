@@ -13,6 +13,7 @@ header, so skip the comment lines first.)
 from __future__ import annotations
 
 import csv
+import math
 import os
 import re
 import tempfile
@@ -106,6 +107,26 @@ def export_displayed_csv(
     return _write_atomically(destination, "", write)
 
 
+def _igor_string(text: str) -> str:
+    """Text for a double-quoted Igor string on one command line.
+
+    A backslash starts an escape in Igor strings and a line break ends the
+    command, so both broke the ``X Note`` line (review 2026-12, L20).
+    """
+    one_line = " ".join(str(text).replace("\t", " ").splitlines())
+    return one_line.replace("\\", "\\\\").replace('"', "'")
+
+
+def _igor_number(value: float) -> str:
+    """A number as Igor writes it in Igor Text: ``NaN``, ``INF``, ``-INF``."""
+    number = float(value)
+    if math.isnan(number):
+        return "NaN"
+    if math.isinf(number):
+        return "INF" if number > 0 else "-INF"
+    return f"{number:.17g}"
+
+
 def _wave_name(label: str, suffix: str, used: set[str]) -> str:
     stem = re.sub(r"[^A-Za-z0-9_]", "_", label).strip("_") or "series"
     if stem[0].isdigit():
@@ -156,18 +177,18 @@ def export_displayed_itx(
             handle.write(f"WAVES/D/O/N=({len(snapshot.x)}) {','.join(names)}\n")
             handle.write("BEGIN\n")
             for row in zip(*(values for _, values in columns), strict=True):
-                handle.write("\t".join(f"{float(value):.17g}" for value in row) + "\n")
+                handle.write("\t".join(_igor_number(value) for value in row) + "\n")
             handle.write("END\n")
-            escaped_label = snapshot.label.replace('"', "'")
+            escaped_label = _igor_string(snapshot.label)
             handle.write(f'X Note {names[1]}, "Bernardyn series: {escaped_label}"\n')
             # Data units (SetScale d); dx shares X's unit and dy shares Y's.
             units = {"x": snapshot.x_unit, "dx": snapshot.x_unit, "y": snapshot.y_unit, "dy": snapshot.y_unit}
             for (suffix, _), name in zip(columns, names, strict=True):
-                unit = format_unit(units[suffix]).replace('"', "'")
+                unit = _igor_string(format_unit(units[suffix]))
                 if unit:
                     handle.write(f'X SetScale d 0,0,"{unit}", {name}\n')
             if snapshot.dy is not None and view.id in notes:
-                escaped_note = notes[view.id].replace('"', "'")
+                escaped_note = _igor_string(notes[view.id])
                 handle.write(f'X Note {names[-1]}, "Bernardyn: {escaped_note}"\n')
 
     return _write_atomically(destination, "\n", write)

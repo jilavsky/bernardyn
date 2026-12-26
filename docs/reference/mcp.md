@@ -53,6 +53,12 @@ does not create one tool per scientific view or pyIrena result type.
 | Package | `bernardyn_describe_package` | Inspect graphs, curve semantics, recipe identity, and warnings without returning arrays. |
 | Package | `bernardyn_export_plot` | Re-render one stored 2-D graph to an authorised output artifact. |
 
+Output size follows the Python API: text, line widths and symbols are points
+on the physical page. A `dpi` given alone keeps the page size and changes the
+pixel count (`dpi: 600` on a 6.5 × 4.5 in, 300 dpi graph gives 3900 × 2700
+px); `width_px`/`height_px` set the pixels, and the page becomes pixels / dpi
+inches.
+
 Start with `bernardyn_inspect_data`, then choose a recipe from
 `bernardyn_list_plot_recipes`. Use `bernardyn_create_plot` for all creation:
 it accepts scattering `input_paths` for scattering recipes, or `result_path`

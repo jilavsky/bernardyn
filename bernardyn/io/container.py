@@ -133,10 +133,18 @@ def dataset_checksum(dataset: Dataset | GenericCurve) -> str:
 
 
 def ensure_package_suffix(path: str | Path) -> Path:
+    """``name.bernardyn.h5`` for any of ``name``, ``name.h5``, ``name.hdf5``
+    or ``name.bernardyn`` (``foo.h5`` used to become ``foo.h5.bernardyn.h5``).
+    """
     result = Path(path).expanduser()
-    if not result.name.lower().endswith(DEFAULT_SUFFIX):
-        result = result.with_name(result.name + DEFAULT_SUFFIX)
-    return result
+    name = result.name
+    if name.lower().endswith(DEFAULT_SUFFIX):
+        return result
+    for partial in (".hdf5", ".h5", ".bernardyn"):
+        if name.lower().endswith(partial) and len(name) > len(partial):
+            name = name[: -len(partial)]
+            break
+    return result.with_name(name + DEFAULT_SUFFIX)
 
 
 def _write_json(parent: h5py.Group, name: str, value: Any) -> None:
@@ -496,7 +504,20 @@ def _read_snapshot(group: h5py.Group, warnings: list[str]) -> PlotSeries | None:
     if not all((x_ok, y_ok, indices_ok, dx_ok, dy_ok)):
         warnings.append(f"snapshot checksum failed for {group.name}")
         return None
+    # A snapshot is derived data: a missing attribute, bad metadata JSON or
+    # mismatched array lengths mean "recompute it", as a checksum failure
+    # does, not a raw KeyError for the whole package (review 2026-12, L22).
+    try:
+        return _snapshot_from(group, x, y, dx, dy, indices)
+    except (KeyError, ValueError, TypeError, PackageValidationError) as exc:
+        warnings.append(f"snapshot unreadable for {group.name}: {exc}")
+        return None
+
+
+def _snapshot_from(group: h5py.Group, x, y, dx, dy, indices) -> PlotSeries:
     metadata = _read_json(group, "metadata")
+    if not isinstance(metadata, dict):
+        raise ValueError("snapshot metadata is not a JSON object")
     return PlotSeries(
         series_id=group.name.rsplit("/", 1)[-1],
         dataset_id=str(group.attrs["dataset_id"]),

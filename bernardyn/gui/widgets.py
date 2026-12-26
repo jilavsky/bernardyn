@@ -5,9 +5,27 @@ from __future__ import annotations
 import math
 import re
 
-from bernardyn.gui._qt import QDoubleSpinBox, QValidator
+from bernardyn.gui._qt import (
+    QAbstractScrollArea,
+    QAbstractSpinBox,
+    QApplication,
+    QComboBox,
+    QDoubleSpinBox,
+    QEvent,
+    QObject,
+    Qt,
+    QValidator,
+    QWidget,
+)
 
-__all__ = ["ScientificSpinBox", "color_swatch_qss", "format_scientific"]
+__all__ = [
+    "ScientificSpinBox",
+    "WheelGuard",
+    "color_swatch_qss",
+    "format_scientific",
+    "guard_wheel",
+    "parse_number",
+]
 
 # Anything that can still become a number while the user types: "", "-",
 # "1.", "1e", "1e-", ".5" ...
@@ -42,7 +60,8 @@ def format_scientific(value: float) -> str:
     return text
 
 
-def _parse(text: str) -> float | None:
+def parse_number(text: str) -> float | None:
+    """A finite number typed as ``1.5``, ``1,5`` or ``3.2e-10``, else None."""
     stripped = text.strip()
     if "," in stripped and "." not in stripped:
         # Decimal comma, as typed in many locales.
@@ -77,11 +96,11 @@ class ScientificSpinBox(QDoubleSpinBox):
         return format_scientific(value)
 
     def valueFromText(self, text: str) -> float:  # noqa: N802 - Qt API
-        value = _parse(text)
+        value = parse_number(text)
         return self.value() if value is None else value
 
     def validate(self, text: str, position: int):
-        value = _parse(text)
+        value = parse_number(text)
         if value is not None:
             if self.minimum() <= value <= self.maximum():
                 return QValidator.State.Acceptable, text, position
@@ -99,4 +118,38 @@ class ScientificSpinBox(QDoubleSpinBox):
             step = 0.1
         else:
             step = 10.0 ** (math.floor(math.log10(abs(value))) - 1)
-        self.setValue(min(self.maximum(), max(self.minimum(), value + steps * step)))
+        # Rounded to 12 significant digits: 1 → 1.1 → 1.2, not
+        # 1.2000000000000002 (review 2026-12, L8).
+        stepped = float(f"{value + steps * step:.12g}")
+        self.setValue(min(self.maximum(), max(self.minimum(), stepped)))
+
+
+class WheelGuard(QObject):
+    """Let the mouse wheel scroll a panel instead of changing its controls.
+
+    Scrolling the inspector over an unfocused combo or spin box used to
+    change it: one undo step for **Apply to**, a different view for **Plot
+    view**, 2-D/3-D for **Renderer** (review 2026-12, M11).  A wheel event
+    over such a control is passed to the scroll area until the control has
+    been clicked or tabbed into.
+    """
+
+    def __init__(self, scroll_area: QAbstractScrollArea) -> None:
+        super().__init__(scroll_area)
+        self._scroll_area = scroll_area
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        if event.type() == QEvent.Type.Wheel and not watched.hasFocus():
+            QApplication.sendEvent(self._scroll_area.verticalScrollBar(), event)
+            return True
+        return False
+
+
+def guard_wheel(scroll_area: QAbstractScrollArea, root: QWidget) -> WheelGuard:
+    """Install a ``WheelGuard`` on every combo and spin box below ``root``."""
+    guard = WheelGuard(scroll_area)
+    for control in root.findChildren(QWidget):
+        if isinstance(control, (QComboBox, QAbstractSpinBox)):
+            control.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            control.installEventFilter(guard)
+    return guard
