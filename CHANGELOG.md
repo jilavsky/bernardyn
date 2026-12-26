@@ -6,7 +6,9 @@ behavior changes.
 
 ## Unreleased
 
-Fixes from the code review of 2026-12-24 (`planning/code-review-2026-12-24.md`).
+## 1.3.0 — 2026-12-26
+
+Minor release. Fixes from the code review of 2026-12-24 (`planning/code-review-2026-12-24.md`).
 Output changes: log-axis error bars, tick labels and the intensity unit of
 text data (see Changed), and 3-D images (see Fixed). Saved packages are
 unchanged and open as before.
