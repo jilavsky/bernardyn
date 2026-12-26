@@ -13,6 +13,15 @@ from dataclasses import replace
 
 from bernardyn.core.models import SeriesView
 
+__all__ = [
+    "COLOR_SCALES",
+    "Color",
+    "SERIES_PRESETS",
+    "apply_series_preset",
+    "sample_scale",
+    "scale_color",
+]
+
 Color = tuple[int, int, int, int]
 
 # Anchor colors (hex) interpolated linearly in RGB. Values follow the widely used

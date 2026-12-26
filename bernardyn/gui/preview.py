@@ -20,6 +20,10 @@ from bernardyn.gui.workers import (
 )
 from bernardyn.io.result_batch import IQ_KIND
 
+__all__ = [
+    "PreviewMixin",
+]
+
 
 class PreviewMixin:
     """File browser preview: temporary curves in the active graph."""

@@ -15,6 +15,13 @@ from bernardyn.core.models import GraphDocument, PlotSeries
 from bernardyn.core.registry import Registry
 from bernardyn.gui._qt import QWidget
 
+__all__ = [
+    "RendererRegistration",
+    "RendererRegistry",
+    "RendererWidget",
+    "builtin_renderers",
+]
+
 
 class RendererWidget(Protocol):
     def apply_graph(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None: ...

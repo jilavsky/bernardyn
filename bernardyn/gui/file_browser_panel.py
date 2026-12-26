@@ -38,6 +38,11 @@ from bernardyn.gui._qt import (
 from bernardyn.gui.dialogs import DataSelectorWidget, StatusLabel
 from bernardyn.io.sources import ScatteringLocation
 
+__all__ = [
+    "FileBrowserPanel",
+    "RECENT_FOLDER_LIMIT",
+]
+
 #: Folders kept in the Places menu's "Recent" section.
 RECENT_FOLDER_LIMIT = 10
 

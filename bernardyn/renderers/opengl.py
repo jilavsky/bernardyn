@@ -28,6 +28,13 @@ from bernardyn.gui._qt import (
     QWidget,
 )
 
+__all__ = [
+    "BOX_X",
+    "BOX_Z",
+    "OpenGLPlotWidget",
+    "opengl_available",
+]
+
 log = logging.getLogger(__name__)
 
 #: Size of the box the data are drawn in, in scene units: X (Q) spans

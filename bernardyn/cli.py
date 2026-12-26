@@ -18,6 +18,11 @@ from bernardyn.api import (
     list_recipes,
 )
 
+__all__ = [
+    "build_parser",
+    "main",
+]
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="bernardyn-plot", description="Create Bernardyn plot recipes")

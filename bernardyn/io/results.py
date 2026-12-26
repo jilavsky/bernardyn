@@ -17,6 +17,20 @@ from bernardyn.core.units import parse_unit
 from bernardyn.io.access import SOURCE_ACCESS_LOCK, serialized
 from bernardyn.io.sources import ScatteringRecord
 
+__all__ = [
+    "CUMUL_NUMBER_DIST_UNITS",
+    "NUMBER_DIST_UNITS",
+    "ResultBundle",
+    "ResultCurveBundle",
+    "ResultDescriptor",
+    "available_curve_kinds",
+    "clear_result_cache",
+    "discover_results",
+    "load_result_bundle",
+    "load_result_curve",
+    "load_result_curves",
+]
+
 
 @dataclass(frozen=True)
 class ResultDescriptor:

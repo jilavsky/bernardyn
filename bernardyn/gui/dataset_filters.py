@@ -6,6 +6,16 @@ from collections.abc import Mapping
 
 from bernardyn.core.models import Dataset, GenericCurve, GraphDocument
 
+__all__ = [
+    "DATASET_FILTERS",
+    "dataset_category_label",
+    "graph_curve_categories",
+    "graph_takes_iq",
+    "matches_dataset_filter",
+    "result_category",
+    "result_curve_category",
+]
+
 # The stable ids, rather than visible labels, are kept in Qt item data.  This
 # makes a saved result's scientific role available in both places that list
 # graph data without making either widget own result-import knowledge.

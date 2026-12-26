@@ -8,6 +8,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+__all__ = [
+    "USER_FOLDER_ENV",
+    "UserState",
+    "user_folder",
+]
+
 #: Environment variable naming another folder for Bernardyn's own files.
 USER_FOLDER_ENV = "BERNARDYN_HOME"
 

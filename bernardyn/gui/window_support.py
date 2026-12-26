@@ -13,6 +13,16 @@ from bernardyn.gui._qt import (
 )
 from bernardyn.io.result_batch import survey_results
 
+__all__ = [
+    "DATA_SELECTOR_KEY",
+    "FILES_PANEL_KEY",
+    "LAST_EXPORT_FOLDER_KEY",
+    "LAST_WORKSPACE_PATH_KEY",
+    "RECENT_WORKSPACES_KEY",
+    "RECENT_WORKSPACES_LIMIT",
+    "log_failure",
+]
+
 LAST_WORKSPACE_PATH_KEY = "last_workspace_path"
 RECENT_WORKSPACES_KEY = "recent_workspace_paths"
 RECENT_WORKSPACES_LIMIT = 10

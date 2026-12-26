@@ -11,6 +11,15 @@ tests/test_help_targets.py checks that every target exists.
 
 from importlib.metadata import PackageNotFoundError, version
 
+__all__ = [
+    "DIST",
+    "HELP_ANCHORS",
+    "HELP_TARGETS",
+    "SUBPROJECT",
+    "docs_url",
+    "docs_version",
+]
+
 DIST = "bernardyn"  # PyPI distribution name
 SUBPROJECT = "bernardyn"  # RTD subproject alias under jilavsky-docs
 _BASE = f"https://jilavsky-docs.readthedocs.io/projects/{SUBPROJECT}/en/{{ver}}/"

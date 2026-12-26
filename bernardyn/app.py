@@ -16,6 +16,15 @@ from bernardyn.gui.icon import set_app_icon
 from bernardyn.gui.main_window import MainWindow
 from bernardyn.state import user_folder
 
+__all__ = [
+    "LOG_FILE_NAME",
+    "LOG_FOLDER_NAME",
+    "WorkspaceWindowManager",
+    "configure_logging",
+    "install_exception_hooks",
+    "main",
+]
+
 
 class WorkspaceWindowManager:
     """Own every top-level window in this process and route workspace opens."""

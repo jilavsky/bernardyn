@@ -9,6 +9,12 @@ from bernardyn.gui._qt import (
     QUndoCommand,
 )
 
+__all__ = [
+    "DatasetImportCommand",
+    "GraphEditCommand",
+    "WorkspaceEditCommand",
+]
+
 log = logging.getLogger(__name__)
 
 

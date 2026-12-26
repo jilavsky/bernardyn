@@ -16,6 +16,16 @@ except ImportError as exc:  # pragma: no cover - exercised in minimal installs
 
 from bernardyn.mcp import tools
 
+__all__ = [
+    "bernardyn_create_plot",
+    "bernardyn_describe_package",
+    "bernardyn_export_plot",
+    "bernardyn_inspect_data",
+    "bernardyn_list_plot_recipes",
+    "main",
+    "mcp",
+]
+
 mcp = FastMCP(
     "bernardyn",
     instructions=(

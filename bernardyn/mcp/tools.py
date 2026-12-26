@@ -27,6 +27,18 @@ from bernardyn.core.models import AxisSpec
 from bernardyn.io.container import load_package
 from bernardyn.mcp.paths import PathSecurityError, output_path, resolve_input
 
+__all__ = [
+    "TOOL_GROUPS",
+    "UnknownGraphError",
+    "create_plot_artifact",
+    "describe_package",
+    "export_plot",
+    "inspect_data",
+    "list_plot_recipes",
+    "run_tool",
+    "tool_error",
+]
+
 log = logging.getLogger(__name__)
 
 TOOL_GROUPS = {

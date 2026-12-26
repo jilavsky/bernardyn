@@ -14,6 +14,10 @@ from bernardyn.gui._qt import (
     QMessageBox,
 )
 
+__all__ = [
+    "WorkspaceLockMixin",
+]
+
 
 class WorkspaceLockMixin:
     """Workspace edit locks: one window edits a package at a time."""

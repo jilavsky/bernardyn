@@ -48,6 +48,10 @@ from bernardyn.gui.widgets import (
     parse_number,
 )
 
+__all__ = [
+    "InspectorWidget",
+]
+
 
 class InspectorWidget(QScrollArea):
     graphChanged = Signal(object, bool, str)

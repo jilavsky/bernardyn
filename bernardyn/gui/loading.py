@@ -34,6 +34,10 @@ from bernardyn.gui.workers import (
     SourceLoadWorker,
 )
 
+__all__ = [
+    "LoadingMixin",
+]
+
 log = logging.getLogger(__name__)
 
 

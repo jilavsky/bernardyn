@@ -16,6 +16,34 @@ from uuid import UUID, uuid4
 import numpy as np
 from numpy.typing import NDArray
 
+__all__ = [
+    "Annotation",
+    "AnnotationKind",
+    "AxisSpec",
+    "CurveRole",
+    "Dataset",
+    "DatasetKind",
+    "ESTIMATED_UNCERTAINTY_KINDS",
+    "FloatArray",
+    "GenericCurve",
+    "GraphDocument",
+    "IndexArray",
+    "LegendSpec",
+    "PlotSeries",
+    "RGBA",
+    "SeriesStyle",
+    "SeriesView",
+    "TypographySpec",
+    "UNCERTAINTY_ESTIMATED",
+    "UNCERTAINTY_MEASURED",
+    "UNCERTAINTY_PARTLY_ESTIMATED",
+    "Workspace",
+    "json_value",
+    "merge_extras",
+    "new_id",
+    "split_known_fields",
+]
+
 FloatArray = NDArray[np.float64]
 IndexArray = NDArray[np.int64]
 RGBA = tuple[int, int, int, int]

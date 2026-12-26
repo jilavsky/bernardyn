@@ -118,6 +118,11 @@ from bernardyn.template.graph_templates import (
     template_summary,
 )
 
+__all__ = [
+    "DatasetListWidget",
+    "MainWindow",
+]
+
 log = logging.getLogger(__name__)
 
 

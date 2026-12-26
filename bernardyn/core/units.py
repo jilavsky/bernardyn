@@ -14,6 +14,15 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
+__all__ = [
+    "UnitPowers",
+    "axis_label",
+    "format_unit",
+    "inverse_angstrom_scale",
+    "parse_unit",
+    "units_equivalent",
+]
+
 # Canonical display symbol for each recognised base-unit spelling.
 _BASE_UNITS = {
     "a": "Å",

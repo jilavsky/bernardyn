@@ -18,6 +18,13 @@ import numpy as np
 
 from bernardyn import __version__
 
+__all__ = [
+    "MINIMUM_PYIRENA",
+    "MINIMUM_PYSIDE6",
+    "diagnose",
+    "main",
+]
+
 
 def _version(name: str) -> str | None:
     try:
