@@ -199,6 +199,12 @@ def window(qapp, tmp_path, monkeypatch):
 
 
 def _finish_loads(qapp, window) -> None:
+    # File contents are read in the background before Add/Replace go on.
+    window.files_panel.selector.wait_for_reads()
+    window.thread_pool.waitForDone(20000)
+    for _ in range(10):
+        qapp.processEvents()
+    window.files_panel.selector.wait_for_reads()
     window.thread_pool.waitForDone(20000)
     for _ in range(10):
         qapp.processEvents()
@@ -207,6 +213,8 @@ def _finish_loads(qapp, window) -> None:
 def _select_file(panel, name: str) -> None:
     files = panel.selector.file_list
     files.setCurrentItem(files.findItems(name, Qt.MatchFlag.MatchExactly)[0])
+    # The I(Q) and results lists fill once the file is read in the background.
+    panel.selector.wait_for_reads()
 
 
 def test_file_browser_is_a_dock_next_to_the_data_browser(window, qapp):
@@ -687,6 +695,7 @@ def test_graph_categories_tell_iq_graphs_from_distribution_graphs(window):
     window._import_result_selection(
         [TEST_DATA / RESULTS_FILE], {"size_distribution": ("volume_distribution",)}
     )
+    window.wait_for_jobs()
     catalog = window.controller.workspace.datasets
     iq_graph, distribution_graph = window.controller.workspace.graphs
     assert graph_takes_iq(iq_graph, catalog)
@@ -722,6 +731,7 @@ def test_distribution_preview_needs_a_matching_graph_and_add_joins_it(window, qa
     window._import_result_selection(
         [folder / "a_first.h5"], {"size_distribution": ("volume_distribution",)}
     )
+    window.wait_for_jobs()
     distribution_graph = window._current_graph()
     assert len(distribution_graph.series) == 1
     graph_count = len(window.controller.workspace.graphs)
@@ -746,6 +756,7 @@ def test_iq_data_do_not_preview_into_a_distribution_graph(window, qapp, tmp_path
     window._import_result_selection(
         [TEST_DATA / RESULTS_FILE], {"size_distribution": ("volume_distribution",)}
     )
+    window.wait_for_jobs()
     panel = window.files_panel
     panel.navigate(tmp_path)
     _check_results(panel)

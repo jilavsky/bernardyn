@@ -413,3 +413,102 @@ def test_copy_through_the_window_gets_a_new_title(window, monkeypatch):
 
     titles = [graph.title for graph in controller.workspace.graphs]
     assert len(titles) == 3 and len(set(titles)) == 3, titles
+
+
+# ------------------------------------------------- B13 reads off the GUI thread
+
+
+def _recording_discover(calls, delay: float = 0.0):
+    import threading
+    import time
+
+    from bernardyn.io.sources import ScatteringLocation
+
+    def discover(path):
+        calls.append((path.name, threading.current_thread() is threading.main_thread()))
+        time.sleep(delay)
+        return [ScatteringLocation(path=path, adapter_id="text", display_name=path.name)]
+
+    return discover
+
+
+def test_selector_reads_the_current_file_off_the_gui_thread(qapp, tmp_path):
+    """TODO B13: selecting a file read it on the GUI thread."""
+    from bernardyn.gui._qt import Qt
+    from bernardyn.gui.dialogs import DataSelectorWidget
+
+    for name in ("a.dat", "b.dat"):
+        (tmp_path / name).write_text("0.01 1 0.1\n", encoding="utf-8")
+    calls = []
+    selector = DataSelectorWidget(tmp_path, _recording_discover(calls, delay=0.05))
+    files = selector.file_list
+
+    files.setCurrentItem(files.findItems("a.dat", Qt.MatchFlag.MatchExactly)[0])
+    assert selector.data_status.text() == "Reading a.dat…"
+    assert selector.wait_for_reads()
+
+    assert calls == [("a.dat", False)]
+    assert selector.data_list.count() == 1
+    selector.close()
+
+
+def test_add_reads_selected_files_off_the_gui_thread_and_can_be_cancelled(qapp, window, tmp_path):
+    """TODO B13: Add read every selected file on the GUI thread."""
+    for index in range(4):
+        (tmp_path / f"f{index}.dat").write_text("0.01 1 0.1\n0.02 2 0.2\n", encoding="utf-8")
+    calls = []
+    selector = window.files_panel.selector
+    selector._discover = _recording_discover(calls, delay=0.05)
+    selector.set_folder(tmp_path)
+    paths = sorted(tmp_path.glob("*.dat"))
+
+    window._add_from_files_panel(paths)
+    assert "Reading 4 file(s)" in window.files_panel.message.text()
+    window._cancel_loading()
+    selector.wait_for_reads()
+    window.thread_pool.waitForDone(5000)
+    qapp.processEvents()
+    assert not window._current_graph().series  # cancelled before anything was added
+    assert not any(on_main for _name, on_main in calls)
+
+    window._add_from_files_panel(paths)
+    selector.wait_for_reads()
+    _wait_for_loads(qapp, window)
+    assert len(window._current_graph().series) == 4
+    assert not any(on_main for _name, on_main in calls)
+
+
+def test_result_import_reads_files_off_the_gui_thread(qapp, window, tmp_path, monkeypatch):
+    import threading
+
+    from bernardyn.gui import main_window
+
+    threads = []
+    real_survey = main_window.survey_results
+
+    def survey(paths):
+        threads.append(threading.current_thread() is threading.main_thread())
+        return real_survey(paths)
+
+    monkeypatch.setattr(main_window, "survey_results", survey)
+    window._import_result_selection([tmp_path / "missing.h5"], {"unified_fit": ("residuals",)})
+    assert window.wait_for_jobs()
+    assert threads == [False]
+
+
+def test_open_data_discovers_files_off_the_gui_thread(qapp, window, tmp_path, monkeypatch):
+    from bernardyn.gui import main_window
+
+    path = tmp_path / "one.dat"
+    path.write_text("0.01 1 0.1\n0.02 2 0.2\n", encoding="utf-8")
+    calls = []
+    window.controller.sources.discover_path = _recording_discover(calls)
+    # Text data ask for the Q unit and the missing-uncertainty fraction first.
+    monkeypatch.setattr(main_window.QInputDialog, "getItem", staticmethod(lambda *a, **k: ("1/A", True)))
+    monkeypatch.setattr(main_window.QInputDialog, "getDouble", staticmethod(lambda *a, **k: (5.0, True)))
+
+    window._open_data_paths([path], use_preferred=True)
+    assert window.wait_for_jobs()
+    _wait_for_loads(qapp, window)
+    assert calls == [("one.dat", False)]
+    assert len(window._current_graph().series) == 1

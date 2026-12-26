@@ -201,6 +201,42 @@ class SourceLoadWorker(QRunnable):
             self.signals.finished.emit(self)
 
 
+class BackgroundJobSignals(QObject):
+    # (job, result)
+    done = Signal(object, object)
+    # (job, message)
+    failed = Signal(object, str)
+
+
+class BackgroundJob(QRunnable):
+    """Runs ``work(is_cancelled)`` on the window's one-thread pool.
+
+    For file reads that used to run on the GUI thread (TODO B13).  The window
+    hands the result to ``on_done`` on the GUI thread, unless Cancel loading
+    or a workspace change came first.
+    """
+
+    def __init__(self, work, on_done, label: str) -> None:
+        super().__init__()
+        self.setAutoDelete(False)
+        self.work = work
+        self.on_done = on_done
+        self.label = label
+        self.cancelled = False
+        self.signals = BackgroundJobSignals()
+
+    def run(self) -> None:
+        if self.cancelled:
+            self.signals.done.emit(self, None)
+            return
+        try:
+            result = self.work(lambda: self.cancelled)
+        except Exception as exc:
+            self.signals.failed.emit(self, str(exc) or type(exc).__name__)
+            return
+        self.signals.done.emit(self, result)
+
+
 class PreviewSignals(QObject):
     # (token, loaded records)
     loaded = Signal(int, object)
@@ -472,6 +508,9 @@ class MainWindow(QMainWindow):
         # fail with a spurious "HDF5 group not found".
         self.thread_pool = QThreadPool(self)
         self.thread_pool.setMaxThreadCount(1)
+        # Background file reads (BackgroundJob), with the workspace they were
+        # started for: (workspace id, generation).
+        self._jobs: dict[BackgroundJob, tuple[str, int]] = {}
         self._workers: set[SourceLoadWorker] = set()
         self._load_batches: dict[int, dict] = {}
         self._next_load_batch_id = 0
@@ -1710,8 +1749,30 @@ class MainWindow(QMainWindow):
         graph = self._current_graph()
         if graph is None or not paths or not selection:
             return
-        survey = survey_results(paths)
-        batches = [load_result_batch(survey, analysis, kinds) for analysis, kinds in selection.items()]
+        graph_id = graph.id
+        selection = dict(selection)
+
+        def read(is_cancelled):
+            survey = survey_results(paths)
+            batches = []
+            for analysis, kinds in selection.items():
+                if is_cancelled():
+                    return None
+                batches.append(load_result_batch(survey, analysis, kinds))
+            return survey, batches
+
+        def finish(result) -> None:
+            if result is not None and any(item.id == graph_id for item in self.controller.workspace.graphs):
+                self._finish_result_import(paths, selection, graph_id, *result)
+
+        # Surveying and reading results takes a file read per file (TODO B13).
+        self._start_job(read, finish, "Reading pyIrena results")
+
+    def _finish_result_import(
+        self, paths: list[Path], selection: dict[str, tuple[str, ...]], graph_id: str, survey, batches
+    ) -> None:
+        """Add result batches read in the background as one Undo step."""
+        graph = self.controller.workspace.graph(graph_id)
         batches = [batch for batch in batches if batch.iq or batch.curves]
         contributed = {
             bundle.descriptor.path
@@ -1733,7 +1794,6 @@ class MainWindow(QMainWindow):
                 self, "pyIrena results", "No checked results could be added.\n\n" + _skipped_text(skipped)
             )
             return
-        graph_id = graph.id
 
         # A kind the active graph already compares (say a Volume distribution
         # graph from an earlier import) joins it instead of a new graph.
@@ -1914,6 +1974,13 @@ class MainWindow(QMainWindow):
             report("Select one or more files in the File browser.")
             return
         self._remember_files_choices(paths[0].parent)
+        # Read every file's contents off the GUI thread first; the checks
+        # below then use what was read (TODO B13).  Cancel loading stops it.
+        if not selector.read_files(
+            paths, lambda: self._add_from_files_panel(paths, replace_selected=replace_selected)
+        ):
+            report(f"Reading {len(paths)} file(s)…")
+            return
         q_unit = selector.q_unit.currentText()
         error_fraction = selector.error_fraction.value() / 100.0
         if replace_selected:
@@ -1968,6 +2035,11 @@ class MainWindow(QMainWindow):
             return
         path = Path(path)
         selector = panel.selector
+        if not selector.read_files(
+            [path], lambda: self._preview_file(path) if selector.current_path == path else None
+        ):
+            panel.show_message(f"Preview: reading {path.name}…")
+            return
         catalog = self.controller.workspace.datasets
         # I(Q) data (plain or Data + fit) only into an I(Q) graph; residuals
         # and distributions only into a graph that already compares them.
@@ -2155,10 +2227,48 @@ class MainWindow(QMainWindow):
             if not ok:
                 return
             error_fraction = error_percent / 100.0
+        if paths:
+            self.user_state.set("last_data_folder", str(paths[0].parent))
+            self.user_state.save()
+        discover = self.controller.sources.discover_path
+
+        def read(is_cancelled):
+            found: dict[Path, object] = {}
+            for path in paths:
+                if is_cancelled():
+                    return None
+                try:
+                    found[path] = discover(path)
+                except Exception as exc:
+                    found[path] = exc
+            return found
+
+        def finish(found) -> None:
+            if found is not None:
+                self._open_discovered(
+                    paths, found, graph.id, q_unit, error_fraction, use_preferred=use_preferred
+                )
+
+        # Discovery reads every file; do it off the GUI thread (TODO B13).
+        self._start_job(read, finish, "Reading data files")
+
+    def _open_discovered(
+        self,
+        paths: list[Path],
+        found: dict,
+        graph_id: str,
+        q_unit: str,
+        error_fraction: float,
+        *,
+        use_preferred: bool,
+    ) -> None:
+        """Ask about unknown layouts and multi-curve files, then load (Open data)."""
         locations_to_load = []
         for path in paths:
             try:
-                locations = self.controller.sources.discover_path(path)
+                locations = found[path]
+                if isinstance(locations, Exception):
+                    raise locations
             except Exception as exc:
                 if path.suffix.lower() in (".h5", ".hdf5", ".hdf", ".nxs"):
                     try:
@@ -2182,10 +2292,7 @@ class MainWindow(QMainWindow):
                     continue
                 locations = dialog.selected()
             locations_to_load.extend(locations)
-        if paths:
-            self.user_state.set("last_data_folder", str(paths[0].parent))
-            self.user_state.save()
-        self._queue_locations(locations_to_load, graph.id, q_unit, error_fraction)
+        self._queue_locations(locations_to_load, graph_id, q_unit, error_fraction)
 
     def _queue_locations(
         self,
@@ -2404,9 +2511,48 @@ class MainWindow(QMainWindow):
         values = dialog.values()
         return True, [values[dataset.id] for dataset in datasets]
 
+    def _start_job(self, work, on_done, label: str) -> BackgroundJob:
+        job = BackgroundJob(work, on_done, label)
+        job.signals.done.connect(self._job_done)
+        job.signals.failed.connect(self._job_failed)
+        self._jobs[job] = (self.controller.workspace.id, self.controller.workspace_generation)
+        self.statusBar().showMessage(f"{label}…")
+        self.thread_pool.start(job)
+        return job
+
+    def _job_still_wanted(self, job: BackgroundJob) -> bool:
+        started = self._jobs.pop(job, None)
+        return (
+            started is not None
+            and not job.cancelled
+            and started == (self.controller.workspace.id, self.controller.workspace_generation)
+        )
+
+    def _job_done(self, job: BackgroundJob, result) -> None:
+        if self._job_still_wanted(job):
+            self.statusBar().clearMessage()
+            job.on_done(result)
+
+    def _job_failed(self, job: BackgroundJob, message: str) -> None:
+        if self._job_still_wanted(job):
+            self.statusBar().clearMessage()
+            QMessageBox.warning(self, job.label, message)
+
+    def wait_for_jobs(self, msecs: int = 30000) -> bool:
+        """Block until background reads end and their results are applied (tests)."""
+        remaining = msecs
+        while self._jobs and remaining > 0:
+            self.thread_pool.waitForDone(20)
+            QApplication.processEvents()
+            remaining -= 20
+        return not self._jobs
+
     def _cancel_loading(self) -> None:
         for worker in self._workers:
             worker.cancelled = True
+        for job in self._jobs:
+            job.cancelled = True
+        self.files_panel.selector.cancel_reads()
         self.statusBar().showMessage("Cancelling data loads…", 3000)
 
     def _refresh_dataset_list(self) -> None:
@@ -2989,6 +3135,9 @@ class MainWindow(QMainWindow):
             # silently drop a running load (review 2026-12, L2).
             for worker in self._workers:
                 worker.cancelled = True
+            for job in self._jobs:
+                job.cancelled = True
+            self.files_panel.selector.cancel_reads()
             self._release_workspace_lock()
             event.accept()
         else:

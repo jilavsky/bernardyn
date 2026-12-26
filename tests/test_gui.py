@@ -89,6 +89,7 @@ def test_pyirena_distribution_import_creates_a_typed_linear_graph(qapp, monkeypa
         lambda *args: ([str(fixture)], ""),
     )
     window._import_result_selection([fixture], {"size_distribution": ("volume_distribution",)})
+    window.wait_for_jobs()
     assert len(window.controller.workspace.graphs) == 2
     graph = window.controller.workspace.graphs[-1]
     assert graph.x_axis.label == "Radius [Å]"
@@ -110,6 +111,7 @@ def test_pyirena_waxs_import_uses_linear_axes_and_includes_peaks(qapp, monkeypat
         lambda *args: ([str(fixture)], ""),
     )
     window._import_result_selection([fixture], {"waxs_peakfit": ("iq",)})
+    window.wait_for_jobs()
     graph = window.controller.workspace.graphs[0]
     assert not graph.x_axis.log and not graph.y_axis.log
     assert len(graph.series) == 10
@@ -408,6 +410,7 @@ def test_folder_selector_uses_pyirena_style_type_filter_and_sort(qapp, tmp_path)
     dialog._select_all_visible()
     assert [path.name for path in dialog.selected_paths()] == ["sample_20C_01.h5"]
     dialog.file_list.setCurrentRow(0)
+    dialog.selector.wait_for_reads()
     assert dialog.data_list.count() == 2
     assert all(
         dialog.data_list.item(index).checkState() == Qt.CheckState.Unchecked
@@ -419,6 +422,7 @@ def test_folder_selector_uses_pyirena_style_type_filter_and_sort(qapp, tmp_path)
     ]
     dialog.filter.clear()
     dialog.file_list.setCurrentRow(1)
+    dialog.selector.wait_for_reads()
     assert dialog.data_list.item(1).checkState() == Qt.CheckState.Checked
     dialog.close()
     direct = DataFileSelectorDialog(tmp_path, discover, paths=[tmp_path / "sample_20C_01.h5"])
@@ -440,6 +444,7 @@ def test_folder_selector_records_the_visible_single_curve_default(qapp, tmp_path
     dialog = DataFileSelectorDialog(tmp_path, lambda _: locations, paths=[path])
     dialog.file_list.item(0).setSelected(True)
     dialog.file_list.setCurrentRow(0)
+    dialog.selector.wait_for_reads()
     assert dialog.data_list.item(0).checkState() == Qt.CheckState.Checked
     assert dialog.selected_locations() == locations
     dialog.close()
@@ -1211,6 +1216,7 @@ def test_batch_result_import_groups_each_kind_into_one_graph(qapp, monkeypatch, 
     count = window.undo_stack.count()
 
     window._import_result_selection(files, {"unified_fit": ("iq", "residuals")})
+    window.wait_for_jobs()
 
     iq_graph, residual_graph = window.controller.workspace.graphs
     assert len(iq_graph.series) == 4  # data + fit for each of two files
@@ -1237,6 +1243,7 @@ def test_several_analyses_arrive_in_one_undo_step(qapp, monkeypatch):
         [fixture],
         {"unified_fit": ("residuals",), "size_distribution": ("residuals", "volume_distribution")},
     )
+    window.wait_for_jobs()
     titles = [graph.title for graph in window.controller.workspace.graphs[1:]]
     assert titles == [
         "Unified Fit residuals", "Size Distribution residuals", "Size Distribution volume distribution"
@@ -1295,6 +1302,7 @@ def test_data_selector_lists_iq_data_and_results_side_by_side(qapp, tmp_path):
     )
     first = dialog.file_list.findItems("a_sample.h5", Qt.MatchFlag.MatchExactly)[0]
     dialog.file_list.setCurrentItem(first)
+    dialog.selector.wait_for_reads()
     labels = [dialog.results_list.item(i).text() for i in range(dialog.results_list.count())]
     assert "Unified Fit · Residuals" in labels
     assert "Size Distribution · Volume distribution" in labels
@@ -1308,10 +1316,12 @@ def test_data_selector_lists_iq_data_and_results_side_by_side(qapp, tmp_path):
     # Results alone are enough to accept, although these files hold two I(Q)
     # curves each and none is checked.
     dialog._accept_selection()
+    dialog.selector.wait_for_reads()  # Add reads the selected files first
     assert dialog.result() == dialog.DialogCode.Accepted
     assert dialog.preferences()["result_kinds"] == ["unified_fit/residuals"]
     plain = dialog.file_list.findItems("c_plain.h5", Qt.MatchFlag.MatchExactly)[0]
     dialog.file_list.setCurrentItem(plain)
+    dialog.selector.wait_for_reads()
     assert dialog.results_list.count() == 0
     assert dialog.results_status.text() == "No saved pyIrena results in this file."
     dialog.close()
@@ -1359,6 +1369,7 @@ def test_add_from_workspace_offers_loaded_results_that_fit_the_view(qapp, monkey
     fixture = Path(__file__).parents[1] / "testData" / "Al_Mg_Si__40C_0min_0498.h5"
     window = MainWindow()
     window._import_result_selection([fixture], {"unified_fit": ("iq", "residuals")})
+    window.wait_for_jobs()
     # A new, empty I(Q) graph can take every loaded result curve.
     window._new_graph("plot2d")
     offered = []
