@@ -588,3 +588,58 @@ def test_m16_dpi_alone_keeps_the_physical_page():
     sized = graph.with_output_size(width_px=1600, height_px=1000, dpi=250)
     assert (sized.width_in, sized.height_in) == (6.4, 4.0)
     assert graph.with_output_size() is graph
+
+
+# ------------------------------------------------ group 6: state, locks
+
+
+def test_m13_two_windows_keep_each_others_state(tmp_path):
+    from bernardyn.state import UserState
+
+    first = UserState(tmp_path / "state.json")
+    second = UserState(tmp_path / "state.json")
+    second.set("recent_workspace_paths", ["/x/B.bernardyn.h5"])
+    second.save()
+    first.set("files_panel", {"folder": "/data"})
+    first.save()
+    stored = UserState(tmp_path / "state.json")
+    assert stored.get("recent_workspace_paths") == ["/x/B.bernardyn.h5"]
+    assert stored.get("files_panel") == {"folder": "/data"}
+
+
+@pytest.mark.skipif(
+    __import__("sys").platform == "win32" or __import__("os").geteuid() == 0,
+    reason="POSIX permissions",
+)
+def test_m14_package_in_a_read_only_folder_opens_without_a_lock(window, tmp_path):
+    import os
+
+    folder = tmp_path / "share"
+    folder.mkdir()
+    controller = ApplicationController()
+    controller.add_dataset(_dataset(), graph_id=controller.workspace.graphs[0].id)
+    path = controller.save(folder / "shared.bernardyn.h5")
+    os.chmod(folder, 0o555)
+    try:
+        assert window.open_workspace(path, remember=False, restore_layout=False)
+        assert window.controller.package_path is None  # Save asks for a new file
+        assert window._workspace_lock is None
+        assert len(window.controller.workspace.datasets) == 1
+    finally:
+        os.chmod(folder, 0o755)
+
+
+def test_m15_recent_workspaces_on_a_missing_drive_are_kept(window, tmp_path):
+    from bernardyn.gui.main_window import LAST_WORKSPACE_PATH_KEY, RECENT_WORKSPACES_KEY
+
+    missing = str(tmp_path / "unmounted" / "w.bernardyn.h5")
+    window.user_state.set(RECENT_WORKSPACES_KEY, [missing])
+    window.user_state.set(LAST_WORKSPACE_PATH_KEY, missing)
+    window.user_state.save()
+    window._populate_recent_workspaces_menu()
+    actions = [action.text() for action in window.recent_workspaces_menu.actions()]
+    assert any("w.bernardyn.h5" in text for text in actions)
+    window._startup_restore_pending = True
+    window.restore_last_workspace()
+    assert window.user_state.get(RECENT_WORKSPACES_KEY) == [missing]
+    assert window.user_state.get(LAST_WORKSPACE_PATH_KEY) == missing

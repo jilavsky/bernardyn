@@ -475,6 +475,7 @@ class MainWindow(QMainWindow):
         self._refreshing_dataset_list = False
         self._startup_restore_pending = True
         self.user_state = UserState()
+        self._lock_failure: str | None = None
         self._workspace_lock: QLockFile | None = None
         self._locked_workspace_path: Path | None = None
         self.undo_stack = QUndoStack(self)
@@ -867,9 +868,41 @@ class MainWindow(QMainWindow):
         # take over a live lock after that time.  A lock left by a crash
         # elsewhere is broken explicitly (see _lock_or_ask).
         lock.setStaleLockTime(0)
+        self._lock_failure = None
         if lock.tryLock(0):
             return lock, True
+        # A read-only share cannot hold a lock file at all; that is not
+        # "open in another window" and breaking the lock cannot help
+        # (review 2026-12, M14).
+        self._lock_failure = (
+            "permission" if lock.error() == QLockFile.LockError.PermissionError else "held"
+        )
         return None, False
+
+    def _activate_window_with(self, target: Path) -> bool:
+        """Bring forward another window of this process that holds ``target``'s lock.
+
+        Offering to break a lock held by Bernardyn's own process makes no
+        sense; the user wants that window.
+        """
+        for widget in QApplication.topLevelWidgets():
+            if (
+                isinstance(widget, MainWindow)
+                and widget is not self
+                and widget._workspace_lock is not None
+                and widget._locked_workspace_path == target
+            ):
+                QMessageBox.information(
+                    self,
+                    "Workspace already open",
+                    f"{target.name} is open in another Bernardyn window, which is brought "
+                    "to the front.",
+                )
+                widget.show()
+                widget.raise_()
+                widget.activateWindow()
+                return True
+        return False
 
     @staticmethod
     def _lock_owner(target: Path) -> str:
@@ -898,11 +931,28 @@ class MainWindow(QMainWindow):
         box.exec()
         return box.clickedButton() is breaker
 
-    def _lock_or_ask(self, target: Path) -> tuple[QLockFile | None, bool]:
-        """Acquire the edit lock, offering to break a lock held elsewhere."""
+    def _lock_or_ask(
+        self, target: Path, *, read_only_ok: bool = False
+    ) -> tuple[QLockFile | None, bool]:
+        """Acquire the edit lock, offering to break a lock held elsewhere.
+
+        With ``read_only_ok`` a folder where no lock file can be created is
+        not reported; the caller opens the package without a lock.
+        """
         lock, acquired = self._try_lock_workspace(target)
         if lock is not None:
             return lock, acquired
+        if self._lock_failure == "permission":
+            if not read_only_ok:
+                QMessageBox.critical(
+                    self,
+                    "Folder not writable",
+                    f"Bernardyn cannot create the lock file {target.name}.lock: "
+                    f"the folder {target.parent} is not writable.",
+                )
+            return None, False
+        if self._activate_window_with(target):
+            return None, False
         if not self._ask_break_lock(target, self._lock_owner(target)):
             return None, False
         try:
@@ -936,9 +986,12 @@ class MainWindow(QMainWindow):
         """Open one package after acquiring its lifetime edit lock."""
         target = Path(path).expanduser().resolve()
         lock, acquired = (
-            self._lock_or_ask(target) if show_errors else self._try_lock_workspace(target)
+            self._lock_or_ask(target, read_only_ok=True)
+            if show_errors
+            else self._try_lock_workspace(target)
         )
-        if lock is None:
+        read_only_folder = lock is None and self._lock_failure == "permission"
+        if lock is None and not read_only_folder:
             if not show_errors:
                 self.statusBar().showMessage(f"Previous workspace is already open: {target.name}", 5000)
             return False
@@ -953,12 +1006,14 @@ class MainWindow(QMainWindow):
             raise
         previous_lock = self._workspace_lock
         previous_path = self._locked_workspace_path
-        if loaded.future_schema:
+        if loaded.future_schema or read_only_folder:
             # Written by a newer Bernardyn: shown as archived previews only.
             # The controller has no package path, so Save asks for a new
             # file and this one can never be overwritten; no edit lock either.
+            # A package in a read-only folder is opened the same way.
             if acquired:
                 lock.unlock()
+            self.controller.package_path = None
             self._workspace_lock = None
             self._locked_workspace_path = None
             if previous_lock is not None:
@@ -986,6 +1041,13 @@ class MainWindow(QMainWindow):
             )
         elif loaded.messages:
             QMessageBox.warning(self, "Package warnings", "\n".join(loaded.messages))
+        if read_only_folder and not loaded.future_schema and show_errors:
+            QMessageBox.information(
+                self,
+                "Read-only folder",
+                f"{target.name} is in a folder that cannot be written. It is open for "
+                "viewing and editing, but Save will ask for a new file name.",
+            )
         if restore_layout:
             self._restore_layout()
         return True
@@ -1004,49 +1066,68 @@ class MainWindow(QMainWindow):
     def _remember_workspace(self, path: str | Path) -> None:
         """Store the last full workspace without putting it in the package."""
         resolved = str(Path(path).resolve())
+        self.user_state.reload()
         existing = self.user_state.get(RECENT_WORKSPACES_KEY, [])
         paths = existing if isinstance(existing, list) else []
         recent = [resolved]
+        # Stored entries were resolved when they were added; resolving them
+        # again would touch every (possibly unmounted) drive.
         for item in paths:
-            try:
-                candidate = str(Path(item).expanduser().resolve())
-            except (OSError, TypeError):
-                continue
-            if candidate != resolved and candidate not in recent:
-                recent.append(candidate)
+            if isinstance(item, str) and item and item != resolved and item not in recent:
+                recent.append(item)
         self.user_state.set(LAST_WORKSPACE_PATH_KEY, resolved)
         self.user_state.set(RECENT_WORKSPACES_KEY, recent[:RECENT_WORKSPACES_LIMIT])
         self.user_state.save()
 
     def _populate_recent_workspaces_menu(self) -> None:
+        """List recent workspaces without touching the file system.
+
+        Entries are never pruned here: a workspace on a beamline drive that is
+        not mounted yet must not be forgotten, and checking each path would
+        block the GUI on an unreachable drive (review 2026-12, M15).  A
+        missing entry is offered for removal when it is picked.
+        """
         self.recent_workspaces_menu.clear()
+        self.user_state.reload()
         saved = self.user_state.get(RECENT_WORKSPACES_KEY, [])
-        entries = saved if isinstance(saved, list) else []
-        valid: list[Path] = []
-        for item in entries:
-            try:
-                path = Path(item).expanduser().resolve()
-            except (OSError, TypeError):
-                continue
-            if path.is_file() and path not in valid:
-                valid.append(path)
-        if [str(path) for path in valid] != entries:
-            self.user_state.set(RECENT_WORKSPACES_KEY, [str(path) for path in valid])
-            if self.user_state.get(LAST_WORKSPACE_PATH_KEY) not in {str(path) for path in valid}:
-                self.user_state.set(LAST_WORKSPACE_PATH_KEY, str(valid[0]) if valid else "")
-            self.user_state.save()
-        if not valid:
+        entries: list[Path] = []
+        for item in saved if isinstance(saved, list) else []:
+            if isinstance(item, str) and item and Path(item) not in entries:
+                entries.append(Path(item))
+        if not entries:
             empty = self.recent_workspaces_menu.addAction("No recent workspaces")
             empty.setEnabled(False)
             return
-        for path in valid:
+        for path in entries:
             action = self.recent_workspaces_menu.addAction(f"{path.name} — {path.parent}")
             action.setToolTip(str(path))
             action.triggered.connect(
-                lambda _checked=False, selected=path: self.openWorkspaceRequested.emit(selected)
+                lambda _checked=False, selected=path: self._open_recent_workspace(selected)
             )
         self.recent_workspaces_menu.addSeparator()
         self.recent_workspaces_menu.addAction("Clear recent workspaces", self._clear_recent_workspaces)
+
+    def _open_recent_workspace(self, path: Path) -> None:
+        if path.is_file():
+            self.openWorkspaceRequested.emit(path)
+            return
+        answer = QMessageBox.question(
+            self,
+            "Recent workspace not found",
+            f"{path} was not found. Its drive may not be mounted.\n\n"
+            "Remove it from the recent workspaces?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.user_state.reload()
+        saved = self.user_state.get(RECENT_WORKSPACES_KEY, [])
+        remaining = [item for item in (saved if isinstance(saved, list) else []) if item != str(path)]
+        self.user_state.set(RECENT_WORKSPACES_KEY, remaining)
+        if self.user_state.get(LAST_WORKSPACE_PATH_KEY) == str(path):
+            self.user_state.set(LAST_WORKSPACE_PATH_KEY, "")
+        self.user_state.save()
 
     def _clear_recent_workspaces(self) -> None:
         self.user_state.set(RECENT_WORKSPACES_KEY, [])
@@ -1063,9 +1144,9 @@ class MainWindow(QMainWindow):
             return
         path = Path(saved_path).expanduser()
         if not path.is_file():
-            # Do not repeatedly try a workspace that has been moved or deleted.
-            self.user_state.set(LAST_WORKSPACE_PATH_KEY, "")
-            self.user_state.save()
+            # Kept for the next start: the drive may not be mounted yet.
+            # Only a package that fails to open is forgotten (below).
+            self.statusBar().showMessage(f"Previous workspace not found: {path}", 8000)
             return
         try:
             if self.open_workspace(path, remember=True, restore_layout=True, show_errors=False):

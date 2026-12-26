@@ -20,6 +20,11 @@ class UserState:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path is not None else Path.home() / ".bernardyn" / "state.json"
         self.values: dict[str, Any] = self._read()
+        # Keys set since the last save.  Several windows (each with its own
+        # UserState) share one file: save() writes only these keys over what
+        # is on disk now, so one window no longer wipes another's recent
+        # workspaces or File-browser settings (review 2026-12, M13).
+        self._changed: set[str] = set()
 
     def _read(self) -> dict[str, Any]:
         try:
@@ -33,9 +38,19 @@ class UserState:
 
     def set(self, key: str, value: Any) -> None:
         self.values[key] = value
+        self._changed.add(key)
+
+    def reload(self) -> None:
+        """Re-read the file, keeping values set here and not yet saved.
+
+        Call before a read-modify-write of a shared value (the recent
+        workspace list), so another window's additions are kept.
+        """
+        self.values = {**self._read(), **{key: self.values[key] for key in self._changed}}
 
     def save(self) -> None:
         temporary: Path | None = None
+        self.reload()
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             descriptor, name = tempfile.mkstemp(
@@ -45,6 +60,7 @@ class UserState:
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
                 json.dump(self.values, stream, indent=2, sort_keys=True)
             os.replace(temporary, self.path)
+            self._changed.clear()
         except OSError:
             # Preferences must never prevent opening or saving scientific data.
             if temporary is not None:

@@ -8,6 +8,7 @@ data.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -291,7 +292,10 @@ class FileBrowserPanel(QWidget):
         if not accessible:
             self.show_message(f"Folder not found: {target}")
             return False
-        target = target.resolve()
+        # abspath, not resolve(): on Windows resolve() can turn the mapped
+        # SSHFS-Win drive X:\data into \\sshfs\..., which then lands in the
+        # path box, Recent and Favorites (review 2026-12, L12).
+        target = Path(os.path.abspath(target))
         if history and self.folder is not None and target != self.folder:
             self._back.append(self.folder)
         self.folder = target
