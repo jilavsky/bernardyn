@@ -5,12 +5,10 @@ from __future__ import annotations
 import base64
 import json
 import logging
-import re
 from dataclasses import replace
 from pathlib import Path
 
 from bernardyn import __version__
-from bernardyn._docs import docs_url
 from bernardyn.core.colorscales import COLOR_SCALES, apply_series_preset
 from bernardyn.core.controller import (
     PALETTE,
@@ -42,11 +40,9 @@ from bernardyn.gui._qt import (
     QMainWindow,
     QMenu,
     QMessageBox,
-    QObject,
     QPrintDialog,
     QPrinter,
     QPushButton,
-    QRunnable,
     QStandardPaths,
     Qt,
     QTabWidget,
@@ -54,7 +50,6 @@ from bernardyn.gui._qt import (
     QTimer,
     QUndoCommand,
     QUndoStack,
-    QUrl,
     QVBoxLayout,
     QWidget,
     Signal,
@@ -63,7 +58,6 @@ from bernardyn.gui.dataset_filters import (
     DATASET_FILTERS,
     dataset_category_label,
     graph_curve_categories,
-    graph_takes_iq,
     matches_dataset_filter,
     result_curve_category,
 )
@@ -72,16 +66,45 @@ from bernardyn.gui.dialogs import (
     ChecklistDialog,
     DataFileSelectorDialog,
     GraphSelectionDialog,
-    HDFMappingDialog,
-    LocationDialog,
     SeriesTransformParameterDialog,
 )
 from bernardyn.gui.file_browser_panel import FileBrowserPanel
 from bernardyn.gui.graph_page import GraphPage, OutputPreviewDialog, PreviewPage
 from bernardyn.gui.inspector import InspectorWidget
+from bernardyn.gui.loading import LoadingMixin
+from bernardyn.gui.preview import PreviewMixin
+from bernardyn.gui.undo_commands import (  # noqa: F401
+    DatasetImportCommand,
+    GraphEditCommand,
+    WorkspaceEditCommand,
+)
+from bernardyn.gui.window_support import (  # noqa: F401
+    _UNDO_OVERRIDE_PREFIX,
+    DATA_SELECTOR_KEY,
+    FILES_PANEL_KEY,
+    LAST_EXPORT_FOLDER_KEY,
+    LAST_WORKSPACE_PATH_KEY,
+    RECENT_WORKSPACES_KEY,
+    RECENT_WORKSPACES_LIMIT,
+    _documentation_url,
+    _edit_error_text,
+    _results_in_file,
+    _safe_file_stem,
+    _same_graph,
+    _skipped_text,
+)
+from bernardyn.gui.workers import (  # noqa: F401
+    BackgroundJob,
+    BackgroundJobSignals,
+    PreviewLoadWorker,
+    PreviewSignals,
+    SourceLoadWorker,
+    WorkerSignals,
+)
+from bernardyn.gui.workspace_lock import WorkspaceLockMixin
 from bernardyn.io.container import ensure_package_suffix, load_package
 from bernardyn.io.igor import export_datasets_to_h5xp
-from bernardyn.io.result_batch import IQ_KIND, ResultBatch, load_result_batch, survey_results
+from bernardyn.io.result_batch import ResultBatch, load_result_batch, survey_results
 from bernardyn.renderers import builtin_renderers
 from bernardyn.state import UserState
 from bernardyn.template.graph_templates import (
@@ -97,343 +120,22 @@ from bernardyn.template.graph_templates import (
 
 log = logging.getLogger(__name__)
 
-LAST_WORKSPACE_PATH_KEY = "last_workspace_path"
-RECENT_WORKSPACES_KEY = "recent_workspace_paths"
-RECENT_WORKSPACES_LIMIT = 10
-FILES_PANEL_KEY = "files_panel"
-DATA_SELECTOR_KEY = "data_selector"
 
 
-def _documentation_url() -> QUrl:
-    """Return the online documentation home page on Read the Docs."""
-    return QUrl(docs_url("home"))
 
 
-_UNDO_OVERRIDE_PREFIX = re.compile(r"^Error calling Python override of \w+::\w+\(\): ")
 
 
-def _edit_error_text(exc: BaseException) -> str:
-    """Return the message of an exception raised inside an undo command.
-
-    PySide re-raises such exceptions with a prefix naming the C++ override,
-    which is noise to a user.
-    """
-    return _UNDO_OVERRIDE_PREFIX.sub("", str(exc))
 
 
-LAST_EXPORT_FOLDER_KEY = "last_export_folder"
 
 
-def _safe_file_stem(text: str, fallback: str) -> str:
-    """A file name made from a title: ``/`` or ``:`` must not become a path."""
-    safe = "".join(char if char.isalnum() or char in "-_ ." else "_" for char in text).strip(" .")
-    return safe or fallback
 
 
-def _same_graph(first: GraphDocument, second: GraphDocument) -> bool:
-    """Compare two graph documents; anything not comparable counts as changed.
-
-    The graph dataclasses hold no arrays, but ``renderer_config`` and
-    ``extras`` are free-form mappings and might.
-    """
-    try:
-        return bool(first == second)
-    except (TypeError, ValueError):
-        return False
 
 
-def _results_in_file(path: Path) -> dict[str, tuple[str, tuple[str, ...]]]:
-    """Saved pyIrena results in one file, {analysis: (title, kinds)}, for the selector."""
-    (found,) = survey_results([path]).files
-    if found.error is not None:
-        raise ValueError(found.error)
-    return {
-        analysis: (descriptor.title, found.kinds[analysis])
-        for analysis, descriptor in found.descriptors.items()
-    }
 
 
-def _skipped_text(skipped) -> str:
-    lines = [f"{path.name}: {reason}" for path, reason in skipped[:12]]
-    if len(skipped) > 12:
-        lines.append(f"… and {len(skipped) - 12} more")
-    return "\n".join(lines)
-
-
-class WorkerSignals(QObject):
-    loaded = Signal(object, object)
-    failed = Signal(str)
-    finished = Signal(object)
-
-
-class SourceLoadWorker(QRunnable):
-    def __init__(
-        self, controller, location, graph_id, q_unit, error_fraction,
-        workspace_id, workspace_generation, batch_id, ordinal,
-    ) -> None:
-        super().__init__()
-        self.controller = controller
-        self.location = location
-        self.graph_id = graph_id
-        self.q_unit = q_unit
-        self.error_fraction = error_fraction
-        self.workspace_id = workspace_id
-        self.workspace_generation = workspace_generation
-        self.batch_id = batch_id
-        self.ordinal = ordinal
-        self.signals = WorkerSignals()
-        self.cancelled = False
-
-    def run(self) -> None:
-        try:
-            if self.cancelled:
-                return
-            record = self.controller.sources.load_location(
-                self.location,
-                q_unit=self.q_unit,
-                error_fraction=self.error_fraction,
-            )
-            if not self.cancelled:
-                self.signals.loaded.emit(record, self)
-        except Exception as exc:
-            self.signals.failed.emit(f"{self.location.display_name}: {exc}")
-        finally:
-            self.signals.finished.emit(self)
-
-
-class BackgroundJobSignals(QObject):
-    # (job, result)
-    done = Signal(object, object)
-    # (job, message)
-    failed = Signal(object, str)
-
-
-class BackgroundJob(QRunnable):
-    """Runs ``work(is_cancelled)`` on the window's one-thread pool.
-
-    For file reads that used to run on the GUI thread (TODO B13).  The window
-    hands the result to ``on_done`` on the GUI thread, unless Cancel loading
-    or a workspace change came first.
-    """
-
-    def __init__(self, work, on_done, label: str) -> None:
-        super().__init__()
-        self.setAutoDelete(False)
-        self.work = work
-        self.on_done = on_done
-        self.label = label
-        self.cancelled = False
-        self.signals = BackgroundJobSignals()
-
-    def run(self) -> None:
-        if self.cancelled:
-            self.signals.done.emit(self, None)
-            return
-        try:
-            result = self.work(lambda: self.cancelled)
-        except Exception as exc:
-            self.signals.failed.emit(self, str(exc) or type(exc).__name__)
-            return
-        self.signals.done.emit(self, result)
-
-
-class PreviewSignals(QObject):
-    # (token, loaded records)
-    loaded = Signal(int, object)
-    # (token, message)
-    failed = Signal(int, str)
-
-
-class PreviewLoadWorker(QRunnable):
-    """Loads the File browser's current file for preview curves.
-
-    Emits ``(dataset, solid)`` pairs: I(Q) data and saved result curves, with
-    fits flagged to be drawn solid.  Runs on the window's one-thread pool,
-    like every data load: concurrent HDF5 opens over SSHFS-Win fail.
-    """
-
-    def __init__(
-        self, controller, path, locations, results, q_unit, error_fraction, token: int
-    ) -> None:
-        super().__init__()
-        # The window keeps the worker until it ends, so a queued one can be
-        # taken back with QThreadPool.tryTake when the user moves on.
-        self.setAutoDelete(False)
-        self.controller = controller
-        self.path = Path(path)
-        self.locations = tuple(locations)
-        # {analysis: kinds} of saved results to show
-        self.results = dict(results)
-        self.q_unit = q_unit
-        self.error_fraction = error_fraction
-        self.token = token
-        self.signals = PreviewSignals()
-
-    def run(self) -> None:
-        try:
-            items = [
-                (
-                    self.controller.sources.load_location(
-                        location, q_unit=self.q_unit, error_fraction=self.error_fraction
-                    ).to_dataset(),
-                    False,
-                )
-                for location in self.locations
-            ]
-            if self.results:
-                survey = survey_results([self.path])
-                for analysis, kinds in self.results.items():
-                    batch = load_result_batch(survey, analysis, kinds)
-                    if batch.skipped and not (batch.iq or batch.curves):
-                        raise ValueError(batch.skipped[0][1])
-                    for _, bundle in batch.iq:
-                        for record in bundle.records:
-                            role = record.metadata["bernardyn_result"]["role"]
-                            items.append((record.to_dataset(), role == "fit"))
-                    for curves in batch.curves.values():
-                        items.extend((bundle.curve, False) for _, bundle in curves)
-        except Exception as exc:
-            self.signals.failed.emit(self.token, str(exc) or type(exc).__name__)
-            return
-        self.signals.loaded.emit(self.token, items)
-
-
-class GraphEditCommand(QUndoCommand):
-    def __init__(self, window, before: GraphDocument, after: GraphDocument, recompute: bool, text: str):
-        super().__init__(text)
-        self.window = window
-        self.before = before
-        self.after = after
-        self.recompute = recompute
-        # The resolved arrays shown before the edit.  Undo puts these back
-        # exactly instead of recomputing them, so undoing an edit never turns
-        # archived older-version snapshots into current-version data.
-        self.before_snapshots: dict | None = None
-
-    def redo(self) -> None:
-        controller = self.window.controller
-        snapshots = dict(controller.snapshots.get(self.after.id, {}))
-        try:
-            self.window._commit_graph(self.after, self.recompute)
-        except Exception:
-            # update_graph validates before mutating, so nothing changed.
-            # An obsolete command is dropped by QUndoStack.push instead of
-            # leaving an undo entry for an edit that never happened.
-            self.setObsolete(True)
-            raise
-        if self.before_snapshots is None:
-            self.before_snapshots = snapshots
-
-    def undo(self) -> None:
-        if self.before_snapshots is None:  # pragma: no cover - redo always runs first
-            self.window._commit_graph(self.before, self.recompute)
-            return
-        controller = self.window.controller
-        controller.workspace.replace_graph(self.before)
-        controller.snapshots[self.before.id] = dict(self.before_snapshots)
-        self.window._render_graph(self.before.id)
-        self.window._refresh_dataset_list()
-        self.window._sync_inspector()
-
-
-class DatasetImportCommand(QUndoCommand):
-    """One undoable import preserves both graph views and the dataset catalog.
-
-    With ``replace_series_ids`` the datasets replace those series' data
-    instead of being added (File browser "Replace selected series").
-    """
-
-    def __init__(
-        self,
-        window,
-        datasets,
-        graph_id: str,
-        transform_parameters=None,
-        series_styles=None,
-        *,
-        replace_series_ids: tuple[str, ...] | None = None,
-    ) -> None:
-        super().__init__("Replace datasets" if replace_series_ids else "Import datasets")
-        self.window = window
-        self.datasets = tuple(datasets)
-        self.graph_id = graph_id
-        self.transform_parameters = transform_parameters
-        self.series_styles = series_styles
-        self.replace_series_ids = replace_series_ids
-        self.series_ids: tuple[str, ...] = ()
-        self.before = None
-        self.after = None
-
-    def redo(self) -> None:
-        if self.after is None:
-            self.before = self.window._controller_state()
-            try:
-                if self.replace_series_ids:
-                    views = self.window.controller.replace_series_datasets(
-                        self.graph_id,
-                        self.replace_series_ids,
-                        self.datasets,
-                        transform_parameters=self.transform_parameters,
-                    )
-                else:
-                    views = self.window.controller.add_datasets(
-                        self.datasets,
-                        graph_id=self.graph_id,
-                        transform_parameters=self.transform_parameters,
-                        series_styles=self.series_styles,
-                    )
-            except Exception:
-                self.window._restore_controller_state(self.before)
-                self.setObsolete(True)
-                raise
-            self.series_ids = tuple(view.id for view in views)
-            self.after = self.window._controller_state()
-        else:
-            self.window._restore_controller_state(self.after)
-        self.window._render_graph(self.graph_id)
-        self.window._refresh_dataset_list()
-        # Selecting what just arrived sets up the File browser's correction
-        # loop: a wrong file is fixed with "next file, Replace selected series".
-        self.window._select_series(self.series_ids)
-        self.window._sync_inspector()
-
-    def undo(self) -> None:
-        self.window._restore_controller_state(self.before)
-        self.window._render_graph(self.graph_id)
-        self.window._refresh_dataset_list()
-        self.window._sync_inspector()
-
-
-class WorkspaceEditCommand(QUndoCommand):
-    """Undoable graph-tab lifecycle operation with snapshot restoration."""
-
-    def __init__(self, window, text: str, action) -> None:
-        super().__init__(text)
-        self.window = window
-        self.action = action
-        self.before = None
-        self.after = None
-
-    def redo(self) -> None:
-        if self.after is None:
-            self.before = self.window._controller_state()
-            try:
-                self.action()
-            except Exception:
-                # A multi-step action may fail after earlier steps succeeded
-                # (e.g. a later graph of a result import).  Roll all of it back.
-                self.window._restore_controller_state(self.before)
-                self.window._rebuild_tabs()
-                self.setObsolete(True)
-                raise
-            self.after = self.window._controller_state()
-        else:
-            self.window._restore_controller_state(self.after)
-        self.window._rebuild_tabs()
-
-    def undo(self) -> None:
-        self.window._restore_controller_state(self.before)
-        self.window._rebuild_tabs()
 
 
 class DatasetListWidget(QListWidget):
@@ -492,7 +194,7 @@ class DatasetListWidget(QListWidget):
         return super().viewportEvent(event)
 
 
-class MainWindow(QMainWindow):
+class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
     newWindowRequested = Signal()
     openWorkspaceRequested = Signal(object)
 
@@ -904,124 +606,12 @@ class MainWindow(QMainWindow):
         self.workspace_indicator.setText(f"Workspace: {title} (unsaved)")
         self.workspace_indicator.setToolTip("Current workspace has not been saved yet.")
 
-    def _try_lock_workspace(self, path: str | Path) -> tuple[QLockFile | None, bool]:
-        """Acquire an edit lock, returning whether this call acquired it."""
-        target = Path(path).expanduser().resolve()
-        if self._locked_workspace_path == target and self._workspace_lock is not None:
-            return self._workspace_lock, False
-        lock = QLockFile(f"{target}.lock")
-        # Never stale by age.  QLockFile still clears a lock whose process has
-        # died on this computer, but it cannot see processes on other hosts:
-        # with an age limit, a second machine on a shared beamline disk would
-        # take over a live lock after that time.  A lock left by a crash
-        # elsewhere is broken explicitly (see _lock_or_ask).
-        lock.setStaleLockTime(0)
-        self._lock_failure = None
-        if lock.tryLock(0):
-            return lock, True
-        # A read-only share cannot hold a lock file at all; that is not
-        # "open in another window" and breaking the lock cannot help
-        # (review 2026-12, M14).
-        self._lock_failure = (
-            "permission" if lock.error() == QLockFile.LockError.PermissionError else "held"
-        )
-        return None, False
 
-    def _activate_window_with(self, target: Path) -> bool:
-        """Bring forward another window of this process that holds ``target``'s lock.
 
-        Offering to break a lock held by Bernardyn's own process makes no
-        sense; the user wants that window.
-        """
-        for widget in QApplication.topLevelWidgets():
-            if (
-                isinstance(widget, MainWindow)
-                and widget is not self
-                and widget._workspace_lock is not None
-                and widget._locked_workspace_path == target
-            ):
-                QMessageBox.information(
-                    self,
-                    "Workspace already open",
-                    f"{target.name} is open in another Bernardyn window, which is brought "
-                    "to the front.",
-                )
-                widget.show()
-                widget.raise_()
-                widget.activateWindow()
-                return True
-        return False
 
-    @staticmethod
-    def _lock_owner(target: Path) -> str:
-        # PySide6 returns (pid, hostname, appname), or a falsy value when the
-        # lock file cannot be read.
-        info = QLockFile(f"{target}.lock").getLockInfo()
-        if not info or len(info) != 3 or not info[0]:
-            return "another program"
-        pid, host, application = info
-        return f"{application or 'a program'} (process {pid}) on {host or 'an unknown computer'}"
 
-    def _ask_break_lock(self, target: Path, owner: str) -> bool:
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("Workspace already open")
-        box.setText(self._workspace_locked_message(target))
-        box.setInformativeText(
-            f"It is locked by {owner}.\n\n"
-            "If that program is no longer running, for example after a crash on another "
-            "computer, you can break the lock. If it is still running, whichever copy is "
-            "saved last will overwrite the other."
-        )
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        breaker = box.addButton("Break lock", QMessageBox.ButtonRole.DestructiveRole)
-        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        box.exec()
-        return box.clickedButton() is breaker
 
-    def _lock_or_ask(
-        self, target: Path, *, read_only_ok: bool = False
-    ) -> tuple[QLockFile | None, bool]:
-        """Acquire the edit lock, offering to break a lock held elsewhere.
 
-        With ``read_only_ok`` a folder where no lock file can be created is
-        not reported; the caller opens the package without a lock.
-        """
-        lock, acquired = self._try_lock_workspace(target)
-        if lock is not None:
-            return lock, acquired
-        if self._lock_failure == "permission":
-            if not read_only_ok:
-                QMessageBox.critical(
-                    self,
-                    "Folder not writable",
-                    f"Bernardyn cannot create the lock file {target.name}.lock: "
-                    f"the folder {target.parent} is not writable.",
-                )
-            return None, False
-        if self._activate_window_with(target):
-            return None, False
-        if not self._ask_break_lock(target, self._lock_owner(target)):
-            return None, False
-        try:
-            Path(f"{target}.lock").unlink(missing_ok=True)
-        except OSError as exc:
-            QMessageBox.critical(self, "Workspace already open", f"Could not break the lock: {exc}")
-            return None, False
-        return self._try_lock_workspace(target)
-
-    def _release_workspace_lock(self) -> None:
-        if self._workspace_lock is not None:
-            self._workspace_lock.unlock()
-        self._workspace_lock = None
-        self._locked_workspace_path = None
-
-    def _workspace_locked_message(self, path: Path) -> str:
-        return (
-            f"{path.name} is already open for editing in another Bernardyn window or process.\n\n"
-            "To prevent one save from silently overwriting the other, Bernardyn will not open "
-            "a second editable copy. Open a different workspace or use Save As to make a copy."
-        )
 
     def open_workspace(
         self,
@@ -2019,138 +1609,12 @@ class MainWindow(QMainWindow):
         if results:
             self._import_result_selection(paths, results)
 
-    def _preview_file(self, path: Path | None) -> None:
-        """Show *path*'s checked I(Q) data as a temporary curve in the active graph."""
-        self._preview_token += 1
-        if self._preview_worker is not None:
-            self.thread_pool.tryTake(self._preview_worker)
-            self._preview_worker = None
-        panel = self.files_panel
-        page = self._current_page()
-        graph = self._current_graph()
-        if path is None or not isinstance(page, GraphPage) or graph is None:
-            self._clear_preview()
-            if path is not None:
-                panel.show_message("Preview needs a graph.")
-            return
-        path = Path(path)
-        selector = panel.selector
-        if not selector.read_files(
-            [path], lambda: self._preview_file(path) if selector.current_path == path else None
-        ):
-            panel.show_message(f"Preview: reading {path.name}…")
-            return
-        catalog = self.controller.workspace.datasets
-        # I(Q) data (plain or Data + fit) only into an I(Q) graph; residuals
-        # and distributions only into a graph that already compares them.
-        takes_iq = graph_takes_iq(graph, catalog)
-        compared = graph_curve_categories(graph, catalog)
-        locations = selector.selected_locations([path]) if takes_iq else []
-        checked_results = selector.selected_results([path])
-        results = {
-            analysis: shown
-            for analysis, kinds in checked_results.items()
-            if (
-                shown := tuple(
-                    kind
-                    for kind in kinds
-                    if (kind == IQ_KIND and takes_iq)
-                    or (kind != IQ_KIND and result_curve_category(analysis, kind) in compared)
-                )
-            )
-        }
-        if not locations and not results:
-            self._clear_preview()
-            reasons = []
-            if takes_iq and selector.unresolved_paths([path]):
-                reasons.append(f"check the I(Q) data to show from {path.name}.")
-            if checked_results:
-                reasons.append(
-                    "checked results show in a graph that already compares that kind "
-                    "(Data + fit: in an I(Q) graph)."
-                )
-            if not takes_iq:
-                reasons.append(
-                    "this graph shows residuals or distributions; I(Q) data preview in an I(Q) graph."
-                )
-            if not reasons:
-                reasons.append(f"{path.name} has nothing checked to show.")
-            panel.show_message("Preview: " + " Also, ".join(reasons))
-            return
-        worker = PreviewLoadWorker(
-            self.controller,
-            path,
-            locations,
-            results,
-            selector.q_unit.currentText(),
-            selector.error_fraction.value() / 100.0,
-            self._preview_token,
-        )
-        worker.signals.loaded.connect(self._preview_loaded)
-        worker.signals.failed.connect(self._preview_failed)
-        self._preview_worker = worker
-        panel.show_message(f"Preview: loading {Path(path).name}…")
-        self.thread_pool.start(worker)
 
-    def _preview_loaded(self, token: int, items) -> None:
-        if token != self._preview_token:
-            return
-        self._preview_worker = None
-        page = self._current_page()
-        graph = self._current_graph()
-        if not isinstance(page, GraphPage) or graph is None:
-            return
-        if self._preview_page is not page:
-            self._clear_preview()
-        self._preview_datasets = list(items)
-        if self._show_preview(page, graph):
-            names = ", ".join(dataset.label for dataset, _ in self._preview_datasets)
-            self.files_panel.show_message(f"Preview: {names}. Add or Replace to keep it.")
 
-    def _show_preview(self, page: GraphPage, graph: GraphDocument) -> bool:
-        """Draw the loaded preview data in *graph*'s current view."""
-        datasets = [dataset for dataset, _ in self._preview_datasets]
-        solid = [flag for _, flag in self._preview_datasets]
-        try:
-            snapshots = self.controller.preview_series(graph.id, datasets)
-        except ValueError as exc:
-            self._clear_preview()
-            self.files_panel.show_message(f"Preview not available in this view: {exc}")
-            return False
-        if not page.set_preview(snapshots, solid):
-            self._preview_datasets = []
-            self.files_panel.show_message("Preview works in 2D graphs.")
-            return False
-        self._preview_page = page
-        return True
 
-    def _refresh_preview(self) -> None:
-        """Follow view and axis changes of the previewed graph without reloading."""
-        page = self._current_page()
-        graph = self._current_graph()
-        if page is self._preview_page and graph is not None and self._preview_datasets:
-            self._show_preview(page, graph)
 
-    def _end_preview(self) -> None:
-        """The real series replaces the preview of the same data."""
-        self._preview_token += 1
-        self._clear_preview()
 
-    def _preview_failed(self, token: int, message: str) -> None:
-        if token != self._preview_token:
-            return
-        self._preview_worker = None
-        self._clear_preview()
-        self.files_panel.show_message(f"Preview failed: {message}")
 
-    def _clear_preview(self) -> None:
-        self._preview_datasets = []
-        if self._preview_page is not None:
-            try:
-                self._preview_page.set_preview(())
-            except RuntimeError:
-                pass  # the tab was closed and its widgets deleted
-            self._preview_page = None
 
     def _remember_files_choices(self, folder: Path) -> None:
         """Share the File browser's choices with the data dialog and keep its place."""
@@ -2201,359 +1665,22 @@ class MainWindow(QMainWindow):
                 return True
         return super().eventFilter(watched, event)
 
-    def _open_data_paths(self, paths: list[Path], *, use_preferred: bool) -> None:
-        graph = self._current_graph()
-        if graph is None:
-            return
-        q_unit = "1/A"
-        error_fraction = 0.05
-        text_paths = [path for path in paths if path.suffix.lower() in (".dat", ".txt", ".csv")]
-        if text_paths:
-            q_unit, ok = QInputDialog.getItem(
-                self, "Text data Q unit", "Q unit for selected text data:",
-                ["1/A", "1/nm", "1/pm", "1/um", "1/mm"], 0, False,
-            )
-            if not ok:
-                return
-            error_percent, ok = QInputDialog.getDouble(
-                self,
-                "Missing text uncertainty",
-                "Synthesized intensity uncertainty for selected text data (%):",
-                5.0,
-                0.0001,
-                100.0,
-                3,
-            )
-            if not ok:
-                return
-            error_fraction = error_percent / 100.0
-        if paths:
-            self.user_state.set("last_data_folder", str(paths[0].parent))
-            self.user_state.save()
-        discover = self.controller.sources.discover_path
 
-        def read(is_cancelled):
-            found: dict[Path, object] = {}
-            for path in paths:
-                if is_cancelled():
-                    return None
-                try:
-                    found[path] = discover(path)
-                except Exception as exc:
-                    found[path] = exc
-            return found
 
-        def finish(found) -> None:
-            if found is not None:
-                self._open_discovered(
-                    paths, found, graph.id, q_unit, error_fraction, use_preferred=use_preferred
-                )
 
-        # Discovery reads every file; do it off the GUI thread (TODO B13).
-        self._start_job(read, finish, "Reading data files")
 
-    def _open_discovered(
-        self,
-        paths: list[Path],
-        found: dict,
-        graph_id: str,
-        q_unit: str,
-        error_fraction: float,
-        *,
-        use_preferred: bool,
-    ) -> None:
-        """Ask about unknown layouts and multi-curve files, then load (Open data)."""
-        locations_to_load = []
-        for path in paths:
-            try:
-                locations = found[path]
-                if isinstance(locations, Exception):
-                    raise locations
-            except Exception as exc:
-                if path.suffix.lower() in (".h5", ".hdf5", ".hdf", ".nxs"):
-                    try:
-                        dialog = HDFMappingDialog(path, self)
-                    except OSError as error:
-                        # Truncated, or still being written: report it and
-                        # go on with the rest of the batch.
-                        QMessageBox.warning(self, "Data discovery", f"{path.name}: {error}")
-                        continue
-                    if dialog.exec() != dialog.DialogCode.Accepted:
-                        continue
-                    locations = [dialog.location()]
-                else:
-                    QMessageBox.warning(self, "Data discovery", str(exc))
-                    continue
-            if use_preferred:
-                locations = self.controller.sources.select_preferred_locations(locations)
-            elif len(locations) > 1:
-                dialog = LocationDialog(locations, self)
-                if dialog.exec() != dialog.DialogCode.Accepted:
-                    continue
-                locations = dialog.selected()
-            locations_to_load.extend(locations)
-        self._queue_locations(locations_to_load, graph_id, q_unit, error_fraction)
 
-    def _queue_locations(
-        self,
-        locations,
-        graph_id: str,
-        q_unit: str,
-        error_fraction: float,
-        *,
-        replace_series_ids: tuple[str, ...] | None = None,
-    ) -> None:
-        locations = list(locations)
-        if not locations:
-            return
-        self._next_load_batch_id += 1
-        batch_id = self._next_load_batch_id
-        batch = {
-            "workspace_id": self.controller.workspace.id,
-            "workspace_generation": self.controller.workspace_generation,
-            "graph_id": graph_id,
-            "workers": set(),
-            "finished": set(),
-            "records": {},
-            "failures": [],
-            "failed_locations": [],
-            "replace_series_ids": replace_series_ids,
-            # Kept so the failure report can offer Retry with the same choices.
-            "locations": locations,
-            "q_unit": q_unit,
-            "error_fraction": error_fraction,
-        }
-        self._load_batches[batch_id] = batch
-        for ordinal, location in enumerate(locations):
-            worker = SourceLoadWorker(
-                self.controller, location, graph_id, q_unit, error_fraction,
-                batch["workspace_id"], batch["workspace_generation"], batch_id, ordinal,
-            )
-            batch["workers"].add(worker)
-            worker.signals.loaded.connect(self._source_loaded)
-            worker.signals.failed.connect(
-                lambda message, source=worker: self._source_failed(message, source)
-            )
-            worker.signals.finished.connect(self._worker_finished)
-            self._workers.add(worker)
-            self.thread_pool.start(worker)
-        self.statusBar().showMessage("Loading data…")
 
-    def _source_loaded(self, record, worker: SourceLoadWorker) -> None:
-        batch = self._load_batches.get(worker.batch_id)
-        if batch is None or worker.cancelled:
-            return
-        # Defer mutations until every selected source completes.  This keeps
-        # selection order and makes the batch a single undoable operation.
-        batch["records"][worker.ordinal] = record
 
-    def _source_failed(self, message: str, worker: SourceLoadWorker) -> None:
-        """Record a failed file in its batch; reported once when the batch ends.
 
-        Failures after Cancel loading are dropped (review 2026-12, L3).
-        """
-        batch = self._load_batches.get(worker.batch_id)
-        if batch is None or worker.cancelled:
-            return
-        batch.setdefault("failures", []).append(message)
-        location = getattr(worker, "location", None)
-        if location is not None:
-            batch.setdefault("failed_locations", []).append(location)
 
-    def _worker_finished(self, worker) -> None:
-        self._workers.discard(worker)
-        batch = self._load_batches.get(worker.batch_id)
-        message = None
-        if batch is not None:
-            batch["finished"].add(worker)
-            if batch["finished"] == batch["workers"]:
-                message = self._finish_batch(worker, batch)
-        self._finish_idle_loading(message)
 
-    def _finish_batch(self, worker: SourceLoadWorker, batch: dict) -> str | None:
-        """Import a completed batch as one undo step; return the status text."""
-        self._load_batches.pop(worker.batch_id, None)
-        failures: list[str] = batch.get("failures", [])
-        current = self.controller.workspace
-        graph_id = batch["graph_id"]
-        graph_open = (
-            current.id == batch["workspace_id"]
-            and self.controller.workspace_generation == batch["workspace_generation"]
-            and any(graph.id == graph_id for graph in current.graphs)
-        )
-        retry = (
-            self._report_load_failures(batch, can_retry=graph_open and not worker.cancelled)
-            if failures
-            else None
-        )
-        failed_note = f"; {len(failures)} file(s) failed" if failures else ""
-        if worker.cancelled:
-            return "Loading cancelled"
-        if not graph_open:
-            # Say so instead of dropping the data silently.
-            return "Loaded data discarded: its graph or workspace was closed during loading"
-        if retry and batch.get("replace_series_ids"):
-            # Replace pairs files with series by position; it needs the whole
-            # selection, so the whole batch is loaded again.
-            self._requeue(batch, retry)
-            return f"Loading {len(retry)} file(s) again"
-        if retry:
-            self._requeue(batch, retry)
-            failed_note = f"; loading {len(retry)} failed file(s) again"
-        if not batch["records"]:
-            return f"Nothing loaded{failed_note}"
-        datasets = [batch["records"][ordinal].to_dataset() for ordinal in sorted(batch["records"])]
-        try:
-            accepted, parameters = self._ask_transform_parameters(datasets, graph_id)
-            if not accepted:
-                return "Data import cancelled"
-            replace_ids = batch["replace_series_ids"]
-            if replace_ids:
-                self.controller.validate_series_replacement(
-                    graph_id, replace_ids, datasets, transform_parameters=parameters
-                )
-                command = DatasetImportCommand(
-                    self, datasets, graph_id, parameters, replace_series_ids=replace_ids
-                )
-                done = f"Replaced {len(datasets)} series"
-            else:
-                self.controller.validate_add_datasets(
-                    datasets, graph_id=graph_id, transform_parameters=parameters
-                )
-                command = DatasetImportCommand(self, datasets, graph_id, parameters)
-                done = f"Loaded {len(datasets)} dataset(s)"
-            # The command renders the graph; nothing is left for later.
-            self.undo_stack.push(command)
-            return done + failed_note
-        except Exception as exc:
-            QMessageBox.warning(self, "Load error", _edit_error_text(exc))
-            return None
 
-    def _report_load_failures(self, batch: dict, *, can_retry: bool) -> list | None:
-        """Show a batch's failed files once; return the locations to load again.
 
-        Retry is offered when the files can be loaded again into the same
-        graph: the failed ones for Add, the whole selection for Replace.
-        """
-        failures: list[str] = batch.get("failures", [])
-        shown = failures[:12] + ([f"… and {len(failures) - 12} more"] if len(failures) > 12 else [])
-        text = f"{len(failures)} file(s) could not be loaded:\n\n" + "\n".join(shown)
-        if batch.get("replace_series_ids"):
-            candidates = list(batch.get("locations") or ())
-            hint = "Retry loads the whole selection again (Replace needs every file)."
-        else:
-            candidates = list(batch.get("failed_locations") or ())
-            hint = "Retry loads the failed file(s) again, for example after a drive reconnects."
-        if not (can_retry and candidates and "q_unit" in batch):
-            QMessageBox.warning(self, "Load error", text)
-            return None
-        answer = QMessageBox.warning(
-            self,
-            "Load error",
-            f"{text}\n\n{hint}",
-            QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Close,
-            QMessageBox.StandardButton.Close,
-        )
-        return candidates if answer == QMessageBox.StandardButton.Retry else None
 
-    def _requeue(self, batch: dict, locations: list) -> None:
-        self._queue_locations(
-            locations,
-            batch["graph_id"],
-            batch["q_unit"],
-            batch["error_fraction"],
-            replace_series_ids=batch.get("replace_series_ids"),
-        )
 
-    def _finish_idle_loading(self, message: str | None = None) -> None:
-        """Once no load is running, refresh the lists and show *message*.
 
-        Each batch's import command renders its own graph, once.  (A set of
-        graphs to render again here made every import render twice, and a
-        stale id in it once broke all later loads, review 2026-12 M1.)
-        """
-        if self._workers:
-            return
-        self._refresh_dataset_list()
-        self._sync_inspector()
-        if message:
-            self.statusBar().showMessage(message, 5000)
-        else:
-            self.statusBar().showMessage("Ready", 2000)
 
-    def _ask_transform_parameters(self, datasets, graph_id: str) -> tuple[bool, list | None]:
-        """View parameters for incoming data: (accepted, per-dataset rows or None).
-
-        Values carried by the data are used as they are; the user is asked
-        only when the graph's view needs one that some dataset lacks.
-        """
-        transform = self.controller.transforms.get(
-            self.controller.workspace.graph(graph_id).view_transform_id
-        )
-        parameter_rows = []
-        needs_prompt = False
-        for dataset in datasets:
-            initial = {
-                parameter.id: value
-                for parameter in transform.parameters
-                if (value := metadata_parameter(dataset, parameter.id)) is not None
-            }
-            needs_prompt |= any(
-                parameter.required and parameter.id not in initial
-                for parameter in transform.parameters
-            )
-            parameter_rows.append((dataset.id, dataset.label, initial))
-        if not needs_prompt:
-            return True, None
-        dialog = SeriesTransformParameterDialog(transform, parameter_rows, self)
-        if dialog.exec() != dialog.DialogCode.Accepted:
-            return False, None
-        values = dialog.values()
-        return True, [values[dataset.id] for dataset in datasets]
-
-    def _start_job(self, work, on_done, label: str) -> BackgroundJob:
-        job = BackgroundJob(work, on_done, label)
-        job.signals.done.connect(self._job_done)
-        job.signals.failed.connect(self._job_failed)
-        self._jobs[job] = (self.controller.workspace.id, self.controller.workspace_generation)
-        self.statusBar().showMessage(f"{label}…")
-        self.thread_pool.start(job)
-        return job
-
-    def _job_still_wanted(self, job: BackgroundJob) -> bool:
-        started = self._jobs.pop(job, None)
-        return (
-            started is not None
-            and not job.cancelled
-            and started == (self.controller.workspace.id, self.controller.workspace_generation)
-        )
-
-    def _job_done(self, job: BackgroundJob, result) -> None:
-        if self._job_still_wanted(job):
-            self.statusBar().clearMessage()
-            job.on_done(result)
-
-    def _job_failed(self, job: BackgroundJob, message: str) -> None:
-        if self._job_still_wanted(job):
-            self.statusBar().clearMessage()
-            QMessageBox.warning(self, job.label, message)
-
-    def wait_for_jobs(self, msecs: int = 30000) -> bool:
-        """Block until background reads end and their results are applied (tests)."""
-        remaining = msecs
-        while self._jobs and remaining > 0:
-            self.thread_pool.waitForDone(20)
-            QApplication.processEvents()
-            remaining -= 20
-        return not self._jobs
-
-    def _cancel_loading(self) -> None:
-        for worker in self._workers:
-            worker.cancelled = True
-        for job in self._jobs:
-            job.cancelled = True
-        self.files_panel.selector.cancel_reads()
-        self.statusBar().showMessage("Cancelling data loads…", 3000)
 
     def _refresh_dataset_list(self) -> None:
         graph = self._current_graph()
