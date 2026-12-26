@@ -34,6 +34,8 @@ behavior changes.
 
 ### Added
 
+- **View parameters in the inspector**: each series' I₀ and Rg (dimensionless
+  Kratky) with unit and origin, editable per series.
 - **Edit several series at once**: with several rows selected in the
   inspector, style, colour, multiplier, offset and Q-range edits apply to all
   of them (only the changed value), one Undo step; a note lists differing values.

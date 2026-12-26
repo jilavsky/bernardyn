@@ -218,6 +218,11 @@ is also covered there).
 - Use **Shift-click** to select a contiguous block of rows.
 - Use **Command-click** on macOS or **Ctrl-click** on Windows/Linux to add or
   remove individual rows from the selection.
+- A view that needs parameters (the dimensionless Kratky view's I₀ and Rg)
+  shows them under **View parameters** for the current row: the value, its
+  unit (I₀ in the data's intensity unit, Rg in Å) and where it came from
+  (the file's pyIrena Simple Fits result, the data's metadata, or entered).
+  Edit a value to change it for that series only.
 - With several rows selected, a style, colour, multiplier, offset or Q-range
   edit is applied to all of them as one Undo step. Only the value you change
   is set: changing the line width keeps each series' symbol and colour. The

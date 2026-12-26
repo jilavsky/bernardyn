@@ -245,3 +245,40 @@ def test_edits_apply_to_all_selected_series_as_one_undo_step(window):
     window.undo_stack.undo()  # the Q range, for all three at once
     graph = controller.workspace.graph(graph_id)
     assert all(view.q_range[0] is None for view in graph.series)
+
+
+def test_view_parameters_show_value_unit_origin_and_can_be_edited(window):
+    """TODO N07: I₀ and Rg per series in the inspector, with unit and origin."""
+    from dataclasses import replace
+
+    dataset = _curve("gel")
+    dataset = replace(
+        dataset,
+        metadata={"I0": 50.0, "Rg": 25.0, "pyirena_simple_fit": {"model": "Guinier"}},
+    )
+    graph_id = _window_with_curve(window, dataset)
+    window.controller.set_transform(graph_id, "dimensionless_kratky", {"I0": 50.0, "Rg": 25.0})
+    window._rebuild_tabs()
+    inspector = window.inspector
+
+    details = {
+        d.id: d
+        for d in window.controller.view_parameter_details(
+            graph_id, window.controller.workspace.graph(graph_id).series[0].id
+        )
+    }
+    assert details["I0"].value == 50.0 and details["I0"].unit == "1/cm"
+    assert details["Rg"].unit == "angstrom"
+    assert details["Rg"].origin == "pyIrena Simple Fits Guinier result"
+    assert not inspector.parameters_box.isHidden()
+    assert set(inspector._parameter_inputs) == {"I0", "Rg"}
+
+    box = inspector._parameter_inputs["Rg"]
+    box.setValue(30.0)
+    box.editingFinished.emit()
+    view = window.controller.workspace.graph(graph_id).series[0]
+    assert view.transform_parameters["Rg"] == 30.0
+    rg = next(
+        d for d in window.controller.view_parameter_details(graph_id, view.id) if d.id == "Rg"
+    )
+    assert rg.origin == "entered"

@@ -256,6 +256,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         self.inspector.outputPreviewRequested.connect(self._preview_output)
         self.inspector.autoscaleRequested.connect(self._autoscale_current_graph)
         self.inspector.zoomLimitsRequested.connect(self._use_zoom_as_limits)
+        self.inspector.parameter_details = self.controller.view_parameter_details
         self._build_docks()
         self._build_actions()
         self._build_menus()

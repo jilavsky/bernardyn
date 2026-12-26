@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,7 @@ from bernardyn.io.sources import ScatteringLocation, SourceRegistry, builtin_sou
 
 __all__ = [
     "ApplicationController",
+    "ViewParameter",
     "PALETTE",
     "READ_ONLY_MESSAGE",
     "RECOMPUTE_HINT",
@@ -59,6 +60,17 @@ PALETTE = (
 # Stands in for "default scattering units" when a graph has no data yet, so
 # an empty graph is labelled as q [Å⁻¹] / Intensity [cm⁻¹] in every view.
 _NOMINAL_DATASET = Dataset(q=[1.0], intensity=[1.0], label="nominal")
+
+
+@dataclass(frozen=True)
+class ViewParameter:
+    """One view parameter of a series, as shown in the inspector (TODO N07)."""
+
+    id: str
+    label: str
+    value: float | None
+    unit: str
+    origin: str
 
 
 def metadata_parameter(dataset: Dataset | GenericCurve, key: str) -> float | None:
@@ -1227,6 +1239,53 @@ class ApplicationController:
             + list(self.estimated_uncertainty_notes(graph_id).values())
             + self.parameter_source_notes(graph_id)
         )
+
+    def view_parameter_details(self, graph_id: str, series_id: str) -> list[ViewParameter]:
+        """The current view's parameters for one series (TODO N07).
+
+        Each with its value, unit and origin: the file's pyIrena Simple Fits
+        result or other metadata when the value equals what the data store,
+        otherwise "entered".  I₀ is in the data's intensity unit and Rg in Å
+        (Q is in Å⁻¹).
+        """
+        try:
+            graph = self.workspace.graph(graph_id)
+            transform = self.transforms.get(graph.view_transform_id)
+        except KeyError:
+            return []
+        view = next((item for item in graph.series if item.id == series_id), None)
+        if view is None or not transform.parameters:
+            return []
+        dataset = self.workspace.datasets.get(view.dataset_id)
+        details = []
+        for spec in transform.parameters:
+            value = view.transform_parameters.get(spec.id, spec.default)
+            value = None if value is None else float(value)
+            stored = None if dataset is None else metadata_parameter(dataset, spec.id)
+            if value is None:
+                origin = "missing"
+            elif stored is not None and stored == value:
+                fit = dataset.metadata.get("pyirena_simple_fit")
+                model = fit.get("model") if isinstance(fit, Mapping) else None
+                origin = (
+                    f"pyIrena Simple Fits {model} result"
+                    if model
+                    else "pyIrena Simple Fits result"
+                    if isinstance(fit, Mapping)
+                    else "the data's metadata"
+                )
+            elif spec.default is not None and value == spec.default:
+                origin = "default"
+            else:
+                origin = "entered"
+            if spec.id.lower() == "i0":
+                unit = getattr(dataset, "intensity_unit", "") or ""
+            elif spec.id.lower() == "rg":
+                unit = "angstrom"
+            else:
+                unit = ""
+            details.append(ViewParameter(spec.id, spec.label, value, unit, origin))
+        return details
 
     def parameter_source_notes(self, graph_id: str) -> list[str]:
         """Say which series use view parameters stored with their own data.

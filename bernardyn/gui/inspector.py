@@ -7,6 +7,7 @@ from dataclasses import fields, replace
 
 from bernardyn.core.models import Dataset, GraphDocument, PlotSeries, SeriesView
 from bernardyn.core.transforms import TransformRegistry
+from bernardyn.core.units import format_unit
 from bernardyn.gui import raised_buttons
 from bernardyn.gui._qt import (
     QAbstractItemView,
@@ -558,6 +559,16 @@ class InspectorWidget(QScrollArea):
         self.mixed_note.setStyleSheet("color: #6b5900")
         self.mixed_note.setVisible(False)
         form.addRow("", self.mixed_note)
+        # The view's parameters (I₀, Rg) for the current series, with unit and
+        # origin (TODO N07).  Filled by _sync_view_parameters.
+        self.parameters_box = QWidget(group)
+        self.parameters_form = QFormLayout(self.parameters_box)
+        self.parameters_form.setContentsMargins(0, 0, 0, 0)
+        self.parameters_box.setVisible(False)
+        form.addRow(self.parameters_box)
+        #: (graph id, series id) -> controller ViewParameter list; set by the window.
+        self.parameter_details = None
+        self._parameter_inputs: dict[str, ScientificSpinBox] = {}
         details_layout.addLayout(form)
         self.series_controls = [
             self.series_label,
@@ -1198,7 +1209,55 @@ class InspectorWidget(QScrollArea):
         self.q_max.setText(
             "" if series.q_range[1] is None else format_scientific(series.q_range[1])
         )
+        self._sync_view_parameters(series)
         self._syncing = False
+
+    def _sync_view_parameters(self, series: SeriesView) -> None:
+        while self.parameters_form.rowCount():
+            self.parameters_form.removeRow(0)
+        self._parameter_inputs = {}
+        details = (
+            self.parameter_details(self._graph.id, series.id)
+            if self.parameter_details is not None and self._graph is not None
+            else []
+        )
+        self.parameters_box.setVisible(bool(details))
+        if details:
+            self.parameters_form.addRow(QLabel("<b>View parameters</b> (this series)"))
+        for detail in details:
+            box = ScientificSpinBox(self.parameters_box, minimum=1e-300)
+            if detail.value is not None:
+                box.setValue(detail.value)
+            box.setToolTip(f"{detail.label}: used by this view for this series only.")
+            box.editingFinished.connect(
+                lambda parameter=detail.id: self._edit_view_parameter(parameter)
+            )
+            unit = format_unit(detail.unit)
+            note = QLabel(f"{unit}  · {detail.origin}" if unit else f"· {detail.origin}")
+            note.setToolTip(f"Origin of the value: {detail.origin}")
+            row = QWidget(self.parameters_box)
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.addWidget(box, 1)
+            layout.addWidget(note)
+            self.parameters_form.addRow(f"{detail.label}:", row)
+            self._parameter_inputs[detail.id] = box
+
+    def _edit_view_parameter(self, parameter: str) -> None:
+        if self._syncing or (series := self._series()) is None:
+            return
+        box = self._parameter_inputs.get(parameter)
+        if box is None:
+            return
+        value = float(box.value())
+        if series.transform_parameters.get(parameter) == value:
+            return
+        parameters = {**series.transform_parameters, parameter: value}
+        self._replace_series(
+            replace(series, transform_parameters=parameters),
+            recompute=True,
+            text=f"Change {parameter}",
+        )
 
     def _series_visibility(self, item: QListWidgetItem) -> None:
         if self._syncing or self._graph is None:
