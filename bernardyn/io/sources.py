@@ -675,6 +675,13 @@ class HDF5SourceAdapter:
             )
 
 
+def _synthesized_uncertainty_kind(synthesized: np.ndarray) -> str:
+    """Uncertainty kind of a curve whose *synthesized* points were estimated."""
+    if not np.any(synthesized):
+        return UNCERTAINTY_MEASURED
+    return UNCERTAINTY_ESTIMATED if np.all(synthesized) else UNCERTAINTY_PARTLY_ESTIMATED
+
+
 class TextSourceAdapter:
     id = "text"
     suffixes = (".dat", ".txt", ".csv")
@@ -711,10 +718,25 @@ class TextSourceAdapter:
                     q_unit=q_unit,
                     error_fraction=error_fraction,
                 )
+            intensity = np.asarray(record.intensity, dtype=float)
+            if record.uncertainty is None:
+                uncertainty = np.abs(intensity) * error_fraction
+                measured = False
+            else:
+                uncertainty = np.array(record.uncertainty, dtype=float, copy=True)
+            if measured:
+                # pyIrena keeps zero, negative and non-finite values of a
+                # measured column; replace them as the reader below does.
+                bad_error = ~np.isfinite(uncertainty) | (uncertainty <= 0)
+                uncertainty[bad_error] = np.abs(intensity[bad_error]) * error_fraction
+            else:
+                # pyIrena fills a missing third column with error_fraction x I
+                # and does not say so.
+                bad_error = np.ones(len(uncertainty), dtype=bool)
             return ScatteringRecord(
                 q=record.q,
                 intensity=record.intensity,
-                uncertainty=record.uncertainty,
+                uncertainty=uncertainty,
                 dq=record.dq,
                 q_unit=record.q_unit,
                 # A text file states no intensity unit (pyIrena says 1/cm).
@@ -723,13 +745,12 @@ class TextSourceAdapter:
                 metadata={
                     **dict(record.metadata),
                     "intensity_unit_missing": True,
-                    # pyIrena fills a missing third column with
-                    # error_fraction x I and does not say so.
-                    "uncertainties_synthesized": 0 if measured else len(record.q),
+                    "uncertainties_synthesized": int(np.count_nonzero(bad_error)),
+                    "error_fraction": error_fraction,
                 },
                 provenance={**dict(record.provenance), "intensity_unit_missing": True},
                 source_fingerprint=record.source_fingerprint,
-                uncertainty_kind=UNCERTAINTY_MEASURED if measured else UNCERTAINTY_ESTIMATED,
+                uncertainty_kind=_synthesized_uncertainty_kind(bad_error),
             )
         except (ImportError, ValueError):
             pass
@@ -741,9 +762,8 @@ class TextSourceAdapter:
             line = raw_line.strip()
             if not line or line.startswith(("#", ";", "//")):
                 continue
-            fields = line.split(delimiter) if delimiter is not None else line.split()
             try:
-                values = [float(field.strip().replace("D", "E").replace("d", "e")) for field in fields]
+                values = self._numbers(line, delimiter)
             except ValueError:
                 skipped += 1
                 continue
@@ -787,13 +807,7 @@ class TextSourceAdapter:
                 "intensity_unit_missing": True,
             },
             source_fingerprint=_fingerprint(location.path),
-            uncertainty_kind=(
-                UNCERTAINTY_MEASURED
-                if not np.any(bad_error)
-                else UNCERTAINTY_ESTIMATED
-                if np.all(bad_error)
-                else UNCERTAINTY_PARTLY_ESTIMATED
-            ),
+            uncertainty_kind=_synthesized_uncertainty_kind(bad_error),
         )
 
     @classmethod
@@ -805,13 +819,28 @@ class TextSourceAdapter:
             line = raw_line.strip()
             if not line or line.startswith(("#", ";", "//")):
                 continue
-            fields = line.split(delimiter) if delimiter is not None else line.split()
             try:
-                [float(item.strip().replace("D", "E").replace("d", "e")) for item in fields]
+                return len(cls._numbers(line, delimiter))
             except ValueError:
                 continue
-            return len(fields)
         return 0
+
+    @staticmethod
+    def _numbers(line: str, delimiter: str | None) -> list[float]:
+        """Parse one data line; Fortran ``D`` exponents are accepted.
+
+        Semicolon-separated files use decimal commas (``0,0123;45,6``), as
+        spreadsheets write them in many European locales; pyIrena reads them
+        the same way.
+        """
+        fields = line.split(delimiter) if delimiter is not None else line.split()
+        values = []
+        for field in fields:
+            text = field.strip().replace("D", "E").replace("d", "e")
+            if delimiter == ";":
+                text = text.replace(",", ".")
+            values.append(float(text))
+        return values
 
     @staticmethod
     def _read_text(path: Path) -> str:
@@ -826,6 +855,8 @@ class TextSourceAdapter:
             line = raw_line.strip()
             if not line or line.startswith(("#", ";", "//")):
                 continue
+            if ";" in line:
+                return ";"
             if "," in line:
                 return ","
             if "\t" in line:

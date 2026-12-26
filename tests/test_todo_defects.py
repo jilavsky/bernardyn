@@ -64,3 +64,48 @@ def test_minor_grid_lines_follow_axis_spec(qapp, log_x):
     assert total_off == total_on > majors  # minor ticks are still drawn
     assert long_off == majors  # only major ticks span the plot
     assert long_on == total_on  # every tick is a grid line
+
+
+def _load_text(path, *, with_pyirena: bool):
+    from unittest import mock
+
+    from bernardyn.io.sources import TextSourceAdapter
+
+    adapter = TextSourceAdapter()
+    location = adapter.discover(path)[0]
+    if with_pyirena:
+        pytest.importorskip("pyirena.io")
+        return adapter.load(location)
+    with mock.patch.dict("sys.modules", {"pyirena.io": None}):
+        return adapter.load(location)
+
+
+@pytest.mark.parametrize("with_pyirena", [True, False])
+def test_zero_and_negative_text_uncertainties_are_estimated(tmp_path, with_pyirena):
+    """TODO Q10: through pyIrena they were kept and the curve labelled measured."""
+    import numpy as np
+
+    path = tmp_path / "zero.dat"
+    path.write_text("# q I e\n0.01 100 1\n0.02 50 0\n0.03 20 -1\n0.04 10 0.5\n", encoding="utf-8")
+
+    record = _load_text(path, with_pyirena=with_pyirena)
+
+    np.testing.assert_allclose(record.uncertainty, [1.0, 2.5, 1.0, 0.5])
+    assert record.uncertainty_kind == "partly_estimated"
+    assert record.metadata["uncertainties_synthesized"] == 2
+
+
+@pytest.mark.parametrize("with_pyirena", [True, False])
+def test_semicolon_csv_with_decimal_commas(tmp_path, with_pyirena):
+    """TODO Q10: Bernardyn's reader failed and miscounted the measured column."""
+    import numpy as np
+
+    path = tmp_path / "euro.csv"
+    path.write_text("q;I;e\n0,01;100,5;1,5\n0,02;50,1;0,9\n", encoding="utf-8")
+
+    record = _load_text(path, with_pyirena=with_pyirena)
+
+    np.testing.assert_allclose(record.q, [0.01, 0.02])
+    np.testing.assert_allclose(record.intensity, [100.5, 50.1])
+    np.testing.assert_allclose(record.uncertainty, [1.5, 0.9])
+    assert record.uncertainty_kind == "measured"
