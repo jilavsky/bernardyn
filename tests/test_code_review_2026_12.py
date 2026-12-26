@@ -183,7 +183,9 @@ def test_h3_simple_fit_parameters_only_from_matching_models(
         "load_simple_fit_results",
         lambda path: {"model": model, "params": dict(params), "derived": {"I0": 7.0}},
     )
-    metadata = sources._pyirena_fit_metadata(tmp_path / "x.h5", "")
+    path = tmp_path / "x.h5"
+    path.write_bytes(b"")
+    metadata = sources._pyirena_fit_metadata(path, "")
     assert {key: metadata[key] for key in ("I0", "Rg") if key in metadata} == expected
     if expected:
         assert metadata["pyirena_simple_fit"]["model"] == model
@@ -839,3 +841,25 @@ def test_l23_cli_refuses_one_parameter_set_for_several_inputs(tmp_path):
     )
     with pytest.raises(ValueError, match="one sample"):
         _request_from_args(args)
+
+
+def test_c1_simple_fit_result_is_read_once_per_file_version(monkeypatch, tmp_path):
+    pytest.importorskip("pyirena.io.nxcansas_simple_fits")
+    import pyirena.io.nxcansas_simple_fits as simple_fits
+
+    from bernardyn.io import sources
+
+    calls = []
+    monkeypatch.setattr(
+        simple_fits,
+        "load_simple_fit_results",
+        lambda path: calls.append(path) or {"model": "Guinier", "params": {"I0": 1.0, "Rg": 2.0}},
+    )
+    path = tmp_path / "x.h5"
+    path.write_bytes(b"a")
+    for _ in range(3):
+        sources._pyirena_fit_metadata(path, "")
+    assert len(calls) == 1
+    path.write_bytes(b"changed")
+    sources._pyirena_fit_metadata(path, "")
+    assert len(calls) == 2

@@ -155,6 +155,36 @@ SIMPLE_FIT_VIEW_PARAMETERS: dict[str, tuple[str, ...]] = {
 }
 
 
+_SIMPLE_FIT_CACHE: dict[tuple[str, int, int], dict[str, Any] | None] = {}
+_SIMPLE_FIT_CACHE_SIZE = 64
+
+
+def _simple_fit_result(path: Path) -> dict[str, Any] | None:
+    """The file's pyIrena Simple Fits result, read once per file version.
+
+    Every curve of a file used to reopen it for this (two or more extra
+    opens per file on SSHFS; review 2026-12, C1).  Keyed by size and
+    modification time, like the result readers' cache.
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    if key in _SIMPLE_FIT_CACHE:
+        return _SIMPLE_FIT_CACHE[key]
+    try:
+        from pyirena.io.nxcansas_simple_fits import load_simple_fit_results
+
+        result = load_simple_fit_results(path)
+    except (ImportError, KeyError, OSError, ValueError):
+        result = None
+    if len(_SIMPLE_FIT_CACHE) >= _SIMPLE_FIT_CACHE_SIZE:
+        _SIMPLE_FIT_CACHE.pop(next(iter(_SIMPLE_FIT_CACHE)))
+    _SIMPLE_FIT_CACHE[key] = result
+    return result
+
+
 def _pyirena_fit_metadata(path: Path, variant: str) -> dict[str, Any]:
     """View parameters from the file's pyIrena Simple Fits result.
 
@@ -165,11 +195,8 @@ def _pyirena_fit_metadata(path: Path, variant: str) -> dict[str, Any]:
     """
     if variant == "slit-smeared":
         return {}
-    try:
-        from pyirena.io.nxcansas_simple_fits import load_simple_fit_results
-
-        result = load_simple_fit_results(path)
-    except (ImportError, KeyError, OSError, ValueError):
+    result = _simple_fit_result(path)
+    if result is None:
         return {}
     if not result or not result.get("found", True):
         return {}
