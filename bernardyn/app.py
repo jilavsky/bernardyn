@@ -159,6 +159,12 @@ def main(argv: list[str] | None = None) -> int:
     log_path = configure_logging(level)
     install_exception_hooks(log_path)
     log.info("Bernardyn %s starting", __version__)
+    if QApplication.instance() is None:
+        # PyQtGraph compiles each 3-D item's shader program once, in the first
+        # OpenGL context, and reuses it in every view.  Without shared
+        # contexts a second 3-D graph gets glUseProgram "invalid value" and
+        # its lines do not draw.  Must be set before QApplication exists.
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QApplication.instance() or QApplication([sys.argv[0], *args])
     app.setApplicationName("Bernardyn")
     app.setApplicationVersion(__version__)

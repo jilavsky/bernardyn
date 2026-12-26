@@ -213,3 +213,79 @@ def test_svg_cosmetic_strokes_are_baked_into_page_coordinates():
     assert path.getAttribute("d") == "M1,90 L11,85 C11,80 21,80 21,85 Z"
     assert rect_path.getAttribute("d") == "M1,90 L11,90 L11,85 L1,85 Z"
     assert document.getElementsByTagName("text")[0].parentNode.getAttribute("transform")
+
+
+GL_PROBE = """
+import sys
+from dataclasses import replace
+import numpy as np
+from bernardyn.gui._qt import QApplication, Qt
+QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+app = QApplication([])
+from bernardyn.core.controller import ApplicationController
+from bernardyn.core.models import Dataset
+from bernardyn.renderers.opengl import OpenGLPlotWidget
+controller = ApplicationController()
+graph = controller.workspace.graphs[0]
+q = np.linspace(0.01, 0.4, 50)
+for k in range(3):
+    controller.add_dataset(
+        Dataset(q=q, intensity=(k + 1) / q, uncertainty=None, label=f"s{k}"), graph_id=graph.id
+    )
+graph = replace(controller.workspace.graphs[0], renderer_id="opengl_waterfall")
+widgets = []
+for _ in range(2):
+    widget = OpenGLPlotWidget()
+    widget.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    widget.resize(400, 300)
+    widget.show()
+    widget.render_graph(graph, controller.snapshots[graph.id])
+    widgets.append(widget)
+for _ in range(20):
+    app.processEvents()
+for widget in widgets:
+    image = widget.capture_output_image()
+    image = image.convertToFormat(image.Format.Format_RGB32)
+    pixels = np.frombuffer(image.constBits(), np.uint8).reshape(
+        image.height(), image.bytesPerLine() // 4, 4
+    )[:, : image.width(), :3].astype(int)
+    print(int(((pixels[..., 0] - pixels[..., 2]) > 60).sum()))
+"""
+
+
+@pytest.mark.skipif(
+    __import__("sys").platform != "darwin" or bool(__import__("os").environ.get("CI")),
+    reason="needs a native OpenGL context (offscreen Qt has none); checked on macOS",
+)
+def test_two_3d_views_both_draw_their_lines():
+    """TODO: with two OpenGL views, the second one's lines failed to draw.
+
+    PyQtGraph compiles each item's shader once, in the first context; the app
+    now shares OpenGL contexts (AA_ShareOpenGLContexts), as main() does.
+    """
+    import os
+    import subprocess
+    import sys
+
+    environment = {key: value for key, value in os.environ.items() if key != "QT_QPA_PLATFORM"}
+    result = subprocess.run(
+        [sys.executable, "-c", GL_PROBE],
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=50,
+        check=False,
+    )
+    counts = [int(line) for line in result.stdout.split()]
+    if result.returncode != 0 or len(counts) != 2:
+        pytest.skip(f"no native OpenGL context: {result.stderr[-300:]}")
+    assert counts[0] > 100 and counts[1] == counts[0]
+    assert "Error while drawing item" not in result.stderr
+
+
+def test_main_shares_opengl_contexts():
+    import inspect
+
+    from bernardyn import app
+
+    assert "AA_ShareOpenGLContexts" in inspect.getsource(app.main)

@@ -36,9 +36,12 @@ def _private_user_folder(tmp_path_factory, monkeypatch):
 @pytest.fixture(scope="session")
 def qapp():
     try:
-        from bernardyn.gui._qt import QApplication
+        from bernardyn.gui._qt import QApplication, Qt
     except ImportError:
         pytest.skip("PySide6 is not installed")
+    if QApplication.instance() is None:
+        # As bernardyn.app.main: several 3-D views share PyQtGraph's shaders.
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QApplication.instance() or QApplication([])
     yield app
     app.processEvents()
