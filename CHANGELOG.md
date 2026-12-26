@@ -10,6 +10,10 @@ behavior changes.
 
 ### Changed
 
+- **One graph-compatibility rule**: Add, Copy/Move and Add from workspace
+  refuse a curve whose X axis means something else (a radius distribution
+  into a Q graph), with the reason; Replace needs data of the same kind.
+  Residuals next to their data and model are still allowed.
 - **One Undo step per live edit**: holding a spin-box arrow or several quick
   edits of one kind (within 1.5 s) undo together.
 - **Files are read in the background.** Selecting a file in the File browser

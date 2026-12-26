@@ -616,3 +616,62 @@ def test_batch_intent_says_what_add_and_replace_will_do(window, qapp, tmp_path):
     assert "Replace needs one data set per selected series: 1 series, 2" in (
         window.files_panel.intent.text()
     )
+
+
+def _distribution(label="dist"):
+    from bernardyn.core.models import CurveRole, GenericCurve
+
+    return GenericCurve(
+        x=np.geomspace(10, 1000, 20),
+        y=np.ones(20),
+        label=label,
+        role=CurveRole.DISTRIBUTION,
+        x_semantic="particle_radius",
+        y_semantic="volume_fraction_density_per_radius",
+        x_unit="angstrom",
+        y_unit="1/angstrom",
+    )
+
+
+def _residual(label="res"):
+    from bernardyn.core.models import CurveRole, GenericCurve
+
+    return GenericCurve(
+        x=np.geomspace(0.005, 0.5, 20),
+        y=np.zeros(20),
+        label=label,
+        role=CurveRole.RESIDUAL,
+        x_semantic="scattering_q",
+        y_semantic="normalised_residual",
+        x_unit="1/angstrom",
+        y_unit="",
+    )
+
+
+def test_one_compatibility_rule_for_add_copy_move_and_replace():
+    """TODO §4: shared graph-compatibility rules (X meaning must match)."""
+    from bernardyn.core.compatibility import incompatibility, replacement_incompatibility
+    from bernardyn.core.controller import ApplicationController
+    from bernardyn.core.models import GraphDocument
+
+    controller = ApplicationController()
+    iq_graph = controller.workspace.graphs[0].id
+    controller.add_dataset(_curve("sample"), graph_id=iq_graph)
+    controller.add_dataset(_residual(), graph_id=iq_graph)  # same X (Q): allowed, as before
+
+    with pytest.raises(ValueError, match="one X axis cannot show both particle radius and Q"):
+        controller.add_dataset(_distribution(), graph_id=iq_graph)
+
+    other = controller.new_graph()
+    controller.add_dataset(_distribution(), graph_id=other.id)
+    sample_view = controller.workspace.graph(iq_graph).series[0]
+    with pytest.raises(ValueError, match="one X axis"):
+        controller.transfer_series(iq_graph, other.id, [sample_view.id], move=False)
+    controller.transfer_series_to_new_graph(
+        iq_graph, GraphDocument(title="new"), [sample_view.id], move=False
+    )  # a new graph takes it
+
+    with pytest.raises(ValueError, match="cannot replace"):
+        controller.replace_series_datasets(iq_graph, [sample_view.id], [_residual("r2")])
+    assert replacement_incompatibility(_curve("a"), _curve("b")) is None
+    assert incompatibility(GraphDocument(), {}, [_distribution(), _curve()]) is not None

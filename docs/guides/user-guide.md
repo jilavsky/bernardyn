@@ -163,6 +163,12 @@ does not hide or remove a curve from the graph. Drag rows within the unfiltered
 list to change drawing order, or select rows and use **Remove selected from
 graph** to hide them from that graph. Removing a row does not delete the
 canonical dataset from the workspace.
+Curves on one graph must share what the X axis shows: Q curves (data, fits,
+residuals) go together, size distributions against radius go together. Add,
+Copy, Move and Add from workspace refuse a curve that does not fit and say
+why (use another graph or a new one); Add from workspace lists only curves
+that fit. Replace needs data of the same kind as the series it replaces.
+
 Use **Add from workspace…** to tick one or more loaded catalog datasets,
 including imported result curves, and place them in the active graph without
 reading their source files again. Each entry names its kind (for example

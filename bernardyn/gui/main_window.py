@@ -10,6 +10,7 @@ from pathlib import Path
 
 from bernardyn import __version__
 from bernardyn.core.colorscales import COLOR_SCALES, apply_series_preset
+from bernardyn.core.compatibility import fits_graph
 from bernardyn.core.controller import (
     PALETTE,
     ApplicationController,
@@ -1326,11 +1327,13 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         catalog = self.controller.workspace.datasets
         # Results (fits, residuals, distributions) are catalog data too.  Typed
         # non-I(Q) curves can join only a graph in the General I(Q) view.
+        # Only curves whose X axis matches the graph's (TODO §4 shared rules).
         compatible = [
             dataset
             for dataset in catalog.values()
             if dataset.id not in present
             and (graph.view_transform_id == "raw" or not isinstance(dataset, GenericCurve))
+            and fits_graph(graph, catalog, dataset)
         ]
         choices = [
             (

@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from bernardyn.core.compatibility import incompatibility, replacement_incompatibility
 from bernardyn.core.models import (
     ESTIMATED_UNCERTAINTY_KINDS,
     UNCERTAINTY_MEASURED,
@@ -411,6 +412,9 @@ class ApplicationController:
             raise PermissionError(READ_ONLY_MESSAGE)
         self._refuse_stale(graph.id, "add data to")
         additions = tuple(datasets_to_add)
+        # One rule for every way data join a graph (TODO §4).
+        if problem := incompatibility(graph, self.workspace.datasets, additions):
+            raise ValueError(problem)
         given_parameters = tuple(transform_parameters or ())
         given_styles = tuple(series_styles or ())
         if given_parameters and len(given_parameters) != len(additions):
@@ -490,6 +494,12 @@ class ApplicationController:
         self._refuse_stale(source.id, "copy or move", series_ids=chosen_ids)
         if any(graph.id == target.id for graph in self.workspace.graphs):
             self._refuse_stale(target.id, "add data to")
+        if problem := incompatibility(
+            target,
+            self.workspace.datasets,
+            [self.workspace.datasets[view.dataset_id] for view in chosen],
+        ):
+            raise ValueError(problem)
         transferred: list[SeriesView] = []
         for view in chosen:
             dataset = self.workspace.datasets[view.dataset_id]
@@ -675,6 +685,10 @@ class ApplicationController:
             raise ValueError(f"series {missing[0]} is no longer in this graph")
         updates: dict[str, SeriesView] = {}
         views = {view.id: view for view in graph.series}
+        for series_id, dataset in zip(chosen_ids, additions, strict=True):
+            replaced = self.workspace.datasets.get(views[series_id].dataset_id)
+            if replaced is not None and (problem := replacement_incompatibility(replaced, dataset)):
+                raise ValueError(problem)
         for index, (series_id, dataset) in enumerate(zip(chosen_ids, additions, strict=True)):
             view = views[series_id]
             supplied = given_parameters[index] if given_parameters else None
