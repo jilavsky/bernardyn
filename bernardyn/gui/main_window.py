@@ -5,13 +5,12 @@ from __future__ import annotations
 import base64
 import json
 import logging
-import re
 from dataclasses import replace
 from pathlib import Path
 
 from bernardyn import __version__
-from bernardyn._docs import docs_url
-from bernardyn.core.colorscales import COLOR_SCALES, apply_series_preset
+from bernardyn.core.colorscales import COLOR_SCALES, apply_series_preset, series_groups
+from bernardyn.core.compatibility import fits_graph
 from bernardyn.core.controller import (
     PALETTE,
     ApplicationController,
@@ -34,6 +33,7 @@ from bernardyn.gui._qt import (
     QGridLayout,
     QHBoxLayout,
     QInputDialog,
+    QItemSelectionModel,
     QKeySequence,
     QLabel,
     QListWidget,
@@ -42,11 +42,9 @@ from bernardyn.gui._qt import (
     QMainWindow,
     QMenu,
     QMessageBox,
-    QObject,
     QPrintDialog,
     QPrinter,
     QPushButton,
-    QRunnable,
     QStandardPaths,
     Qt,
     QTabWidget,
@@ -54,16 +52,15 @@ from bernardyn.gui._qt import (
     QTimer,
     QUndoCommand,
     QUndoStack,
-    QUrl,
     QVBoxLayout,
     QWidget,
     Signal,
+    qt_alive,
 )
 from bernardyn.gui.dataset_filters import (
     DATASET_FILTERS,
     dataset_category_label,
     graph_curve_categories,
-    graph_takes_iq,
     matches_dataset_filter,
     result_curve_category,
 )
@@ -72,331 +69,66 @@ from bernardyn.gui.dialogs import (
     ChecklistDialog,
     DataFileSelectorDialog,
     GraphSelectionDialog,
-    HDFMappingDialog,
-    LocationDialog,
     SeriesTransformParameterDialog,
 )
 from bernardyn.gui.file_browser_panel import FileBrowserPanel
 from bernardyn.gui.graph_page import GraphPage, OutputPreviewDialog, PreviewPage
 from bernardyn.gui.inspector import InspectorWidget
-from bernardyn.io.container import ensure_package_suffix, load_package
+from bernardyn.gui.loading import LoadingMixin
+from bernardyn.gui.preview import PreviewMixin
+from bernardyn.gui.undo_commands import (  # noqa: F401
+    DatasetImportCommand,
+    GraphEditCommand,
+    WorkspaceEditCommand,
+)
+from bernardyn.gui.window_support import (
+    DATA_SELECTOR_KEY,
+    FILES_PANEL_KEY,
+    LAST_EXPORT_FOLDER_KEY,
+    LAST_WORKSPACE_PATH_KEY,
+    RECENT_WORKSPACES_KEY,
+    RECENT_WORKSPACES_LIMIT,
+    _documentation_url,
+    _edit_error_text,
+    _results_in_file,
+    _safe_file_stem,
+    _same_graph,
+    _skipped_text,
+    log_failure,
+)
+from bernardyn.gui.workers import (  # noqa: F401
+    BackgroundJob,
+    BackgroundJobSignals,
+    PreviewLoadWorker,
+    PreviewSignals,
+    SourceLoadWorker,
+    WorkerSignals,
+)
+from bernardyn.gui.workspace_lock import WorkspaceLockMixin
+from bernardyn.io.container import ensure_package_suffix, is_package, load_package
 from bernardyn.io.igor import export_datasets_to_h5xp
-from bernardyn.io.result_batch import IQ_KIND, ResultBatch, load_result_batch, survey_results
+from bernardyn.io.result_batch import ResultBatch, load_result_batch, survey_results
 from bernardyn.renderers import builtin_renderers
 from bernardyn.state import UserState
 from bernardyn.template.graph_templates import (
+    STYLE_PARTS,
+    TEMPLATE_PARTS,
     TEMPLATE_SUFFIX,
     apply_template,
     load_template,
     rename_template,
     save_template,
     template_file_name,
+    template_folder,
     template_summary,
 )
 
+__all__ = [
+    "DatasetListWidget",
+    "MainWindow",
+]
+
 log = logging.getLogger(__name__)
-
-LAST_WORKSPACE_PATH_KEY = "last_workspace_path"
-RECENT_WORKSPACES_KEY = "recent_workspace_paths"
-RECENT_WORKSPACES_LIMIT = 10
-FILES_PANEL_KEY = "files_panel"
-DATA_SELECTOR_KEY = "data_selector"
-
-
-def _documentation_url() -> QUrl:
-    """Return the online documentation home page on Read the Docs."""
-    return QUrl(docs_url("home"))
-
-
-_UNDO_OVERRIDE_PREFIX = re.compile(r"^Error calling Python override of \w+::\w+\(\): ")
-
-
-def _edit_error_text(exc: BaseException) -> str:
-    """Return the message of an exception raised inside an undo command.
-
-    PySide re-raises such exceptions with a prefix naming the C++ override,
-    which is noise to a user.
-    """
-    return _UNDO_OVERRIDE_PREFIX.sub("", str(exc))
-
-
-LAST_EXPORT_FOLDER_KEY = "last_export_folder"
-
-
-def _safe_file_stem(text: str, fallback: str) -> str:
-    """A file name made from a title: ``/`` or ``:`` must not become a path."""
-    safe = "".join(char if char.isalnum() or char in "-_ ." else "_" for char in text).strip(" .")
-    return safe or fallback
-
-
-def _same_graph(first: GraphDocument, second: GraphDocument) -> bool:
-    """Compare two graph documents; anything not comparable counts as changed.
-
-    The graph dataclasses hold no arrays, but ``renderer_config`` and
-    ``extras`` are free-form mappings and might.
-    """
-    try:
-        return bool(first == second)
-    except (TypeError, ValueError):
-        return False
-
-
-def _results_in_file(path: Path) -> dict[str, tuple[str, tuple[str, ...]]]:
-    """Saved pyIrena results in one file, {analysis: (title, kinds)}, for the selector."""
-    (found,) = survey_results([path]).files
-    if found.error is not None:
-        raise ValueError(found.error)
-    return {
-        analysis: (descriptor.title, found.kinds[analysis])
-        for analysis, descriptor in found.descriptors.items()
-    }
-
-
-def _skipped_text(skipped) -> str:
-    lines = [f"{path.name}: {reason}" for path, reason in skipped[:12]]
-    if len(skipped) > 12:
-        lines.append(f"… and {len(skipped) - 12} more")
-    return "\n".join(lines)
-
-
-class WorkerSignals(QObject):
-    loaded = Signal(object, object)
-    failed = Signal(str)
-    finished = Signal(object)
-
-
-class SourceLoadWorker(QRunnable):
-    def __init__(
-        self, controller, location, graph_id, q_unit, error_fraction,
-        workspace_id, workspace_generation, batch_id, ordinal,
-    ) -> None:
-        super().__init__()
-        self.controller = controller
-        self.location = location
-        self.graph_id = graph_id
-        self.q_unit = q_unit
-        self.error_fraction = error_fraction
-        self.workspace_id = workspace_id
-        self.workspace_generation = workspace_generation
-        self.batch_id = batch_id
-        self.ordinal = ordinal
-        self.signals = WorkerSignals()
-        self.cancelled = False
-
-    def run(self) -> None:
-        try:
-            if self.cancelled:
-                return
-            record = self.controller.sources.load_location(
-                self.location,
-                q_unit=self.q_unit,
-                error_fraction=self.error_fraction,
-            )
-            if not self.cancelled:
-                self.signals.loaded.emit(record, self)
-        except Exception as exc:
-            self.signals.failed.emit(f"{self.location.display_name}: {exc}")
-        finally:
-            self.signals.finished.emit(self)
-
-
-class PreviewSignals(QObject):
-    # (token, loaded records)
-    loaded = Signal(int, object)
-    # (token, message)
-    failed = Signal(int, str)
-
-
-class PreviewLoadWorker(QRunnable):
-    """Loads the File browser's current file for preview curves.
-
-    Emits ``(dataset, solid)`` pairs: I(Q) data and saved result curves, with
-    fits flagged to be drawn solid.  Runs on the window's one-thread pool,
-    like every data load: concurrent HDF5 opens over SSHFS-Win fail.
-    """
-
-    def __init__(
-        self, controller, path, locations, results, q_unit, error_fraction, token: int
-    ) -> None:
-        super().__init__()
-        # The window keeps the worker until it ends, so a queued one can be
-        # taken back with QThreadPool.tryTake when the user moves on.
-        self.setAutoDelete(False)
-        self.controller = controller
-        self.path = Path(path)
-        self.locations = tuple(locations)
-        # {analysis: kinds} of saved results to show
-        self.results = dict(results)
-        self.q_unit = q_unit
-        self.error_fraction = error_fraction
-        self.token = token
-        self.signals = PreviewSignals()
-
-    def run(self) -> None:
-        try:
-            items = [
-                (
-                    self.controller.sources.load_location(
-                        location, q_unit=self.q_unit, error_fraction=self.error_fraction
-                    ).to_dataset(),
-                    False,
-                )
-                for location in self.locations
-            ]
-            if self.results:
-                survey = survey_results([self.path])
-                for analysis, kinds in self.results.items():
-                    batch = load_result_batch(survey, analysis, kinds)
-                    if batch.skipped and not (batch.iq or batch.curves):
-                        raise ValueError(batch.skipped[0][1])
-                    for _, bundle in batch.iq:
-                        for record in bundle.records:
-                            role = record.metadata["bernardyn_result"]["role"]
-                            items.append((record.to_dataset(), role == "fit"))
-                    for curves in batch.curves.values():
-                        items.extend((bundle.curve, False) for _, bundle in curves)
-        except Exception as exc:
-            self.signals.failed.emit(self.token, str(exc) or type(exc).__name__)
-            return
-        self.signals.loaded.emit(self.token, items)
-
-
-class GraphEditCommand(QUndoCommand):
-    def __init__(self, window, before: GraphDocument, after: GraphDocument, recompute: bool, text: str):
-        super().__init__(text)
-        self.window = window
-        self.before = before
-        self.after = after
-        self.recompute = recompute
-        # The resolved arrays shown before the edit.  Undo puts these back
-        # exactly instead of recomputing them, so undoing an edit never turns
-        # archived older-version snapshots into current-version data.
-        self.before_snapshots: dict | None = None
-
-    def redo(self) -> None:
-        controller = self.window.controller
-        snapshots = dict(controller.snapshots.get(self.after.id, {}))
-        try:
-            self.window._commit_graph(self.after, self.recompute)
-        except Exception:
-            # update_graph validates before mutating, so nothing changed.
-            # An obsolete command is dropped by QUndoStack.push instead of
-            # leaving an undo entry for an edit that never happened.
-            self.setObsolete(True)
-            raise
-        if self.before_snapshots is None:
-            self.before_snapshots = snapshots
-
-    def undo(self) -> None:
-        if self.before_snapshots is None:  # pragma: no cover - redo always runs first
-            self.window._commit_graph(self.before, self.recompute)
-            return
-        controller = self.window.controller
-        controller.workspace.replace_graph(self.before)
-        controller.snapshots[self.before.id] = dict(self.before_snapshots)
-        self.window._render_graph(self.before.id)
-        self.window._refresh_dataset_list()
-        self.window._sync_inspector()
-
-
-class DatasetImportCommand(QUndoCommand):
-    """One undoable import preserves both graph views and the dataset catalog.
-
-    With ``replace_series_ids`` the datasets replace those series' data
-    instead of being added (File browser "Replace selected series").
-    """
-
-    def __init__(
-        self,
-        window,
-        datasets,
-        graph_id: str,
-        transform_parameters=None,
-        series_styles=None,
-        *,
-        replace_series_ids: tuple[str, ...] | None = None,
-    ) -> None:
-        super().__init__("Replace datasets" if replace_series_ids else "Import datasets")
-        self.window = window
-        self.datasets = tuple(datasets)
-        self.graph_id = graph_id
-        self.transform_parameters = transform_parameters
-        self.series_styles = series_styles
-        self.replace_series_ids = replace_series_ids
-        self.series_ids: tuple[str, ...] = ()
-        self.before = None
-        self.after = None
-
-    def redo(self) -> None:
-        if self.after is None:
-            self.before = self.window._controller_state()
-            try:
-                if self.replace_series_ids:
-                    views = self.window.controller.replace_series_datasets(
-                        self.graph_id,
-                        self.replace_series_ids,
-                        self.datasets,
-                        transform_parameters=self.transform_parameters,
-                    )
-                else:
-                    views = self.window.controller.add_datasets(
-                        self.datasets,
-                        graph_id=self.graph_id,
-                        transform_parameters=self.transform_parameters,
-                        series_styles=self.series_styles,
-                    )
-            except Exception:
-                self.window._restore_controller_state(self.before)
-                self.setObsolete(True)
-                raise
-            self.series_ids = tuple(view.id for view in views)
-            self.after = self.window._controller_state()
-        else:
-            self.window._restore_controller_state(self.after)
-        self.window._render_graph(self.graph_id)
-        self.window._refresh_dataset_list()
-        # Selecting what just arrived sets up the File browser's correction
-        # loop: a wrong file is fixed with "next file, Replace selected series".
-        self.window._select_series(self.series_ids)
-        self.window._sync_inspector()
-
-    def undo(self) -> None:
-        self.window._restore_controller_state(self.before)
-        self.window._render_graph(self.graph_id)
-        self.window._refresh_dataset_list()
-        self.window._sync_inspector()
-
-
-class WorkspaceEditCommand(QUndoCommand):
-    """Undoable graph-tab lifecycle operation with snapshot restoration."""
-
-    def __init__(self, window, text: str, action) -> None:
-        super().__init__(text)
-        self.window = window
-        self.action = action
-        self.before = None
-        self.after = None
-
-    def redo(self) -> None:
-        if self.after is None:
-            self.before = self.window._controller_state()
-            try:
-                self.action()
-            except Exception:
-                # A multi-step action may fail after earlier steps succeeded
-                # (e.g. a later graph of a result import).  Roll all of it back.
-                self.window._restore_controller_state(self.before)
-                self.window._rebuild_tabs()
-                self.setObsolete(True)
-                raise
-            self.after = self.window._controller_state()
-        else:
-            self.window._restore_controller_state(self.after)
-        self.window._rebuild_tabs()
-
-    def undo(self) -> None:
-        self.window._restore_controller_state(self.before)
-        self.window._rebuild_tabs()
 
 
 class DatasetListWidget(QListWidget):
@@ -405,6 +137,24 @@ class DatasetListWidget(QListWidget):
     pathsDropped = Signal(object)
     #: Files dragged from the File browser; added with its current choices.
     browserPathsDropped = Signal(object)
+    #: Keyboard: Space (toggle visibility), Delete (remove), Ctrl+arrows (move).
+    toggleVisibilityRequested = Signal()
+    removeRequested = Signal()
+    moveRequested = Signal(int)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        key = event.key()
+        control = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        if key == Qt.Key.Key_Space and self.selectedItems():
+            self.toggleVisibilityRequested.emit()
+        elif key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.selectedItems():
+            self.removeRequested.emit()
+        elif control and key in (Qt.Key.Key_Up, Qt.Key.Key_Down) and self.selectedItems():
+            self.moveRequested.emit(-1 if key == Qt.Key.Key_Up else 1)
+        else:
+            super().keyPressEvent(event)
+            return
+        event.accept()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -455,7 +205,7 @@ class DatasetListWidget(QListWidget):
         return super().viewportEvent(event)
 
 
-class MainWindow(QMainWindow):
+class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
     newWindowRequested = Signal()
     openWorkspaceRequested = Signal(object)
 
@@ -463,6 +213,8 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("Bernardyn")
         self.resize(1500, 900)
+        # Packages and data files can be dropped anywhere on the window.
+        self.setAcceptDrops(True)
         self.controller = ApplicationController()
         self.renderers = builtin_renderers()
         # Source files load one at a time.  h5py already serializes HDF5 calls,
@@ -471,11 +223,13 @@ class MainWindow(QMainWindow):
         # fail with a spurious "HDF5 group not found".
         self.thread_pool = QThreadPool(self)
         self.thread_pool.setMaxThreadCount(1)
+        # Background file reads (BackgroundJob), with the workspace they were
+        # started for: (workspace id, generation).
+        self._jobs: dict[BackgroundJob, tuple[str, int]] = {}
         self._workers: set[SourceLoadWorker] = set()
         self._load_batches: dict[int, dict] = {}
         self._next_load_batch_id = 0
         self._output_previews: list[OutputPreviewDialog] = []
-        self._pending_graph_renders: set[str] = set()
         # File browser preview: the newest request wins; older results are dropped.
         self._preview_token = 0
         self._preview_worker: PreviewLoadWorker | None = None
@@ -510,23 +264,35 @@ class MainWindow(QMainWindow):
         self.dataset_list.pathsDropped.connect(self._dropped_data_paths)
         self.dataset_list.browserPathsDropped.connect(self._add_from_files_panel)
         self.dataset_list.customContextMenuRequested.connect(self._dataset_context_menu)
+        # The Data browser is the one list of the graph's curves; the
+        # inspector edits its selection (PLAN step 1).
+        self.dataset_list.itemSelectionChanged.connect(self._sync_series_selection)
+        # Bound methods, not lambdas: Qt disconnects them when the window is
+        # destroyed, so tearing down the list cannot call into a deleted
+        # inspector (a lambda here crashed the process during cleanup).
+        self.dataset_list.currentItemChanged.connect(self._dataset_current_changed)
+        self.dataset_list.itemChanged.connect(self._dataset_visibility_changed)
+        self.dataset_list.toggleVisibilityRequested.connect(self._toggle_selected_visibility)
+        self.dataset_list.removeRequested.connect(self._remove_datasets)
+        self.dataset_list.moveRequested.connect(self._move_selected_series)
         self.dataset_list.model().rowsMoved.connect(
             lambda *_: QTimer.singleShot(0, self._dataset_list_reordered)
         )
         self.inspector = InspectorWidget(self.controller.transforms, self)
         self.inspector.graphChanged.connect(self._queue_graph_change)
-        self.inspector.seriesListChanged.connect(
-            lambda graph, recompute, text: self._queue_graph_change(
-                graph, recompute, text, series_edit=True
-            )
-        )
         self.inspector.transformRequested.connect(self._set_transform)
         self.inspector.resetRequested.connect(self._reset_graph_defaults)
         self.inspector.outputPreviewRequested.connect(self._preview_output)
         self.inspector.autoscaleRequested.connect(self._autoscale_current_graph)
+        self.inspector.zoomLimitsRequested.connect(self._use_zoom_as_limits)
+        self.inspector.parameter_details = self.controller.view_parameter_details
         self._build_docks()
         self._build_actions()
         self._build_menus()
+        # Cursor X/Y and the nearest point, while the mouse is over a plot.
+        self.cursor_indicator = QLabel(self)
+        self.cursor_indicator.setObjectName("cursorIndicator")
+        self.statusBar().addPermanentWidget(self.cursor_indicator)
         self.version_indicator = QLabel(f"Bernardyn {__version__}", self)
         self.version_indicator.setObjectName("versionIndicator")
         self.statusBar().addPermanentWidget(self.version_indicator)
@@ -562,7 +328,9 @@ class MainWindow(QMainWindow):
         self.dataset_filter = QComboBox(data_widget)
         for label, filter_id in DATASET_FILTERS:
             self.dataset_filter.addItem(label, filter_id)
-        self.dataset_filter.setToolTip("Filter the data shown in this graph without changing the graph.")
+        self.dataset_filter.setToolTip(
+            "Filter the data shown in this graph without changing the graph."
+        )
         self.dataset_filter.currentIndexChanged.connect(self._refresh_dataset_list)
         filter_row.addWidget(self.dataset_filter, 1)
         layout.addLayout(filter_row)
@@ -570,7 +338,9 @@ class MainWindow(QMainWindow):
         # and saved pyIrena results side by side; the catalog reuses anything
         # already loaded.
         open_button = QPushButton("Add data…", data_widget)
-        open_button.setToolTip("Choose files, then add their I(Q) data, saved pyIrena results, or both.")
+        open_button.setToolTip(
+            "Choose files, then add their I(Q) data, saved pyIrena results, or both."
+        )
         open_button.clicked.connect(self._open_data)
         open_folder_button = QPushButton("Open folder…", data_widget)
         open_folder_button.setToolTip(
@@ -592,9 +362,23 @@ class MainWindow(QMainWindow):
         button_grid.addWidget(add_catalog_button, 1, 0, 1, 2)
         layout.addLayout(button_grid)
         layout.addWidget(self.dataset_list, 1)
+        up_button = QPushButton("Up", data_widget)
+        up_button.setToolTip("Move the selected series up in plot and legend order (Ctrl+↑)")
+        up_button.clicked.connect(lambda: self._move_selected_series(-1))
+        down_button = QPushButton("Down", data_widget)
+        down_button.setToolTip("Move the selected series down (Ctrl+↓)")
+        down_button.clicked.connect(lambda: self._move_selected_series(1))
+        remove_button.setToolTip("Remove the selected series from this graph (Delete)")
+        self.dataset_list.setToolTip(
+            "Check boxes show or hide curves (Space for the selection). Select curves to edit "
+            "them in the Graph inspector; drag or Ctrl+↑/↓ to reorder; Delete removes them "
+            "from the graph; right-click for more."
+        )
         action_grid = QGridLayout()
-        action_grid.addWidget(remove_button, 0, 0)
-        action_grid.addWidget(cancel_button, 0, 1)
+        action_grid.addWidget(up_button, 0, 0)
+        action_grid.addWidget(down_button, 0, 1)
+        action_grid.addWidget(remove_button, 1, 0)
+        action_grid.addWidget(cancel_button, 1, 1)
         layout.addLayout(action_grid)
         self.datasets_dock.setWidget(data_widget)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.datasets_dock)
@@ -614,6 +398,22 @@ class MainWindow(QMainWindow):
         )
         self.files_panel.stateChanged.connect(self._save_files_panel_state)
         self.files_panel.previewRequested.connect(self._preview_file)
+        # What Add / Replace would do, kept up to date (TODO §4 batch intent).
+        self._intent_timer = QTimer(self)
+        self._intent_timer.setSingleShot(True)
+        self._intent_timer.setInterval(150)
+        self._intent_timer.timeout.connect(self._update_batch_intent)
+        selector = self.files_panel.selector
+        for signal in (
+            selector.file_list.itemSelectionChanged,
+            selector.data_list.itemChanged,
+            selector.results_list.itemChanged,
+            selector.contentsRead,
+            self.dataset_list.itemSelectionChanged,
+            self.tabs.currentChanged,
+            self.undo_stack.indexChanged,
+        ):
+            signal.connect(self._schedule_batch_intent)
         self.files_dock.setWidget(self.files_panel)
         self.files_dock.setMinimumWidth(300)
         self._place_files_dock()
@@ -629,9 +429,7 @@ class MainWindow(QMainWindow):
         )
         raised_buttons.set_role(self.documentation_button, "help")
         self.documentation_button.clicked.connect(self._open_documentation)
-        inspector_layout.addWidget(
-            self.documentation_button, 0, Qt.AlignmentFlag.AlignRight
-        )
+        inspector_layout.addWidget(self.documentation_button, 0, Qt.AlignmentFlag.AlignRight)
         inspector_layout.addWidget(self.inspector, 1)
         self.inspector_dock.setWidget(inspector_widget)
         self.inspector_dock.setMinimumWidth(340)
@@ -641,6 +439,25 @@ class MainWindow(QMainWindow):
         # visible beside other apps (Finder, Matilda).  No effect elsewhere.
         for dock in (self.files_dock, self.datasets_dock, self.inspector_dock):
             dock.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
+        self._compact_docks_if_narrow()
+
+    #: Screens narrower than this get the compact default panel layout.
+    COMPACT_SCREEN_WIDTH = 1600
+
+    def _compact_docks_if_narrow(self) -> None:
+        """On a laptop-size screen, stack the Data browser above the inspector.
+
+        Side by side, the File browser, Data browser and inspector leave a
+        1366 px wide window about 200 px for the graph.  The list over its
+        editor in the right column leaves about 570 px.  Only the default and
+        View → Reset panel layout; a saved layout is restored as it was.
+        """
+        screen = self.screen()
+        width = screen.availableGeometry().width() if screen is not None else 1920
+        if width >= self.COMPACT_SCREEN_WIDTH:
+            return
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.datasets_dock)
+        self.splitDockWidget(self.datasets_dock, self.inspector_dock, Qt.Orientation.Vertical)
 
     def _action(self, text, slot, shortcut=None) -> QAction:
         action = QAction(text, self)
@@ -650,9 +467,13 @@ class MainWindow(QMainWindow):
         return action
 
     def _build_actions(self) -> None:
-        self.new_workspace_action = self._action("New workspace", self._new_workspace, QKeySequence.StandardKey.New)
+        self.new_workspace_action = self._action(
+            "New workspace", self._new_workspace, QKeySequence.StandardKey.New
+        )
         self.new_window_action = self._action("New window", self.newWindowRequested.emit)
-        self.open_data_action = self._action("Add data…", self._open_data, QKeySequence.StandardKey.Open)
+        self.open_data_action = self._action(
+            "Add data…", self._open_data, QKeySequence.StandardKey.Open
+        )
         self.open_folder_action = self._action("Open folder…", self._open_folder, "Ctrl+Shift+F")
         self.browse_datasets_action = self._action("Browse data sets…", self._browse_datasets)
         self.workspace_properties_action = self._action(
@@ -664,26 +485,50 @@ class MainWindow(QMainWindow):
         )
         self.import_graph_action = self._action("Import graph from package…", self._import_graph)
         self.save_action = self._action("Save", self._save, QKeySequence.StandardKey.Save)
-        self.save_as_action = self._action("Save workspace package as…", self._save_workspace_as, QKeySequence.StandardKey.SaveAs)
+        self.save_as_action = self._action(
+            "Save workspace package as…", self._save_workspace_as, QKeySequence.StandardKey.SaveAs
+        )
         self.save_graph_action = self._action("Save graph package…", self._save_graph)
         self.export_image_action = self._action("Export image…", self._export_image, "Ctrl+E")
         self.output_preview_action = self._action("Preview output…", self._preview_output)
-        self.print_action = self._action("Print graph…", self._print_graph, QKeySequence.StandardKey.Print)
+        self.print_action = self._action(
+            "Print graph…", self._print_graph, QKeySequence.StandardKey.Print
+        )
         self.export_csv_action = self._action("Export displayed data as CSV…", self._export_csv)
-        self.export_itx_action = self._action("Export displayed data as Igor ITX…", self._export_itx)
-        self.export_h5xp_action = self._action("Export canonical data to Igor h5xp…", self._export_h5xp)
-        self.copy_action = self._action("Copy graph image", self._copy_graph, QKeySequence.StandardKey.Copy)
+        self.export_itx_action = self._action(
+            "Export displayed data as Igor ITX…", self._export_itx
+        )
+        self.export_h5xp_action = self._action(
+            "Export canonical data to Igor h5xp…", self._export_h5xp
+        )
+        self.copy_action = self._action(
+            "Copy graph image", self._copy_graph, QKeySequence.StandardKey.Copy
+        )
         self.new_2d_action = self._action(
             "New 2D graph", lambda: self._new_graph("plot2d"), "Ctrl+Shift+N"
         )
-        self.new_waterfall_action = self._action("New 3D waterfall", lambda: self._new_graph("opengl_waterfall"))
-        self.new_surface_action = self._action("New 3D surface", lambda: self._new_graph("opengl_surface"))
+        self.new_waterfall_action = self._action(
+            "New 3D waterfall", lambda: self._new_graph("opengl_waterfall")
+        )
+        self.new_surface_action = self._action(
+            "New 3D surface", lambda: self._new_graph("opengl_surface")
+        )
         self.duplicate_graph_action = self._action("Duplicate graph", self._duplicate_graph)
         self.remove_unused_data_action = self._action(
             "Remove unused data from workspace…", self._remove_unused_data
         )
-        self.recompute_action = self._action("Recompute with current version", self._recompute_graph)
-        self.reset_graph_action = self._action("Reset graph to defaults…", self._reset_graph_defaults)
+        self.recompute_action = self._action(
+            "Recompute with current version", self._recompute_graph
+        )
+        self.reset_graph_action = self._action(
+            "Reset graph to defaults…", self._reset_graph_defaults
+        )
+        self.use_zoom_action = self._action(
+            "Use current zoom as axis limits", self._use_zoom_as_limits, "Ctrl+Shift+L"
+        )
+        self.autoscale_action = self._action(
+            "Autoscale axes", lambda: self.inspector._autoscale_axes(), "Ctrl+Shift+A"
+        )
         self.color_preset_action = self._action(
             "Color preset", lambda: self._apply_series_preset("color")
         )
@@ -696,6 +541,9 @@ class MainWindow(QMainWindow):
         }
         self.save_template_action = self._action("Save graph template…", self._save_template)
         self.apply_template_action = self._action("Apply graph template…", self._apply_template)
+        self.apply_template_parts_action = self._action(
+            "Apply template, choose parts…", self._apply_template_parts
+        )
         self.rename_template_action = self._action("Rename graph template…", self._rename_template)
         self.delete_template_action = self._action("Delete graph template…", self._delete_template)
         self.undo_action = self.undo_stack.createUndoAction(self, "Undo")
@@ -703,10 +551,12 @@ class MainWindow(QMainWindow):
         self.redo_action = self.undo_stack.createRedoAction(self, "Redo")
         self.redo_action.setShortcut(QKeySequence.StandardKey.Redo)
         self.reopen_data_browser_action = self._action(
-            "Open Data Browser", lambda: self._reopen_dock(self.datasets_dock, Qt.DockWidgetArea.LeftDockWidgetArea)
+            "Open Data Browser",
+            lambda: self._reopen_dock(self.datasets_dock, Qt.DockWidgetArea.LeftDockWidgetArea),
         )
         self.reopen_inspector_action = self._action(
-            "Open Graph Inspector", lambda: self._reopen_dock(self.inspector_dock, Qt.DockWidgetArea.RightDockWidgetArea)
+            "Open Graph Inspector",
+            lambda: self._reopen_dock(self.inspector_dock, Qt.DockWidgetArea.RightDockWidgetArea),
         )
         self.open_file_browser_action = self._action(
             "Open File Browser", self._show_files_dock, "Ctrl+Shift+B"
@@ -718,19 +568,33 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
         for action in (
-            self.new_workspace_action, self.new_window_action, self.workspace_properties_action,
-            self.open_data_action, self.open_folder_action, self.browse_datasets_action,
-            self.open_package_action, self.open_package_new_window_action,
+            self.new_workspace_action,
+            self.new_window_action,
+            self.workspace_properties_action,
+            self.open_data_action,
+            self.open_folder_action,
+            self.browse_datasets_action,
+            self.open_package_action,
+            self.open_package_new_window_action,
         ):
             file_menu.addAction(action)
         self.recent_workspaces_menu = file_menu.addMenu("Recent workspaces")
         self.recent_workspaces_menu.aboutToShow.connect(self._populate_recent_workspaces_menu)
         file_menu.addSeparator()
         for action in (
-            self.import_graph_action, None, self.save_action, self.save_as_action,
-            self.save_graph_action, None, self.export_image_action, self.copy_action,
-            self.print_action, self.output_preview_action, self.export_csv_action,
-            self.export_itx_action, self.export_h5xp_action,
+            self.import_graph_action,
+            None,
+            self.save_action,
+            self.save_as_action,
+            self.save_graph_action,
+            None,
+            self.export_image_action,
+            self.copy_action,
+            self.print_action,
+            self.output_preview_action,
+            self.export_csv_action,
+            self.export_itx_action,
+            self.export_h5xp_action,
         ):
             file_menu.addSeparator() if action is None else file_menu.addAction(action)
         edit_menu = self.menuBar().addMenu("&Edit")
@@ -749,6 +613,8 @@ class MainWindow(QMainWindow):
                 self.reset_graph_action,
             ]
         )
+        graph_menu.addSeparator()
+        graph_menu.addActions([self.use_zoom_action, self.autoscale_action])
         preset_menu = graph_menu.addMenu("Series presets")
         preset_menu.addActions([self.color_preset_action, self.bw_preset_action])
         preset_menu.addSeparator()
@@ -758,6 +624,7 @@ class MainWindow(QMainWindow):
             [
                 self.save_template_action,
                 self.apply_template_action,
+                self.apply_template_parts_action,
                 self.rename_template_action,
                 self.delete_template_action,
             ]
@@ -802,6 +669,7 @@ class MainWindow(QMainWindow):
         self._reopen_dock(self.datasets_dock, Qt.DockWidgetArea.LeftDockWidgetArea)
         self._reopen_dock(self.inspector_dock, Qt.DockWidgetArea.RightDockWidgetArea)
         self._place_files_dock()
+        self._compact_docks_if_narrow()
 
     def _place_files_dock(self) -> None:
         """Dock the File browser at the left of the Data browser."""
@@ -817,7 +685,9 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _on_some_screen(widget: QWidget) -> bool:
         frame = widget.frameGeometry()
-        return any(screen.availableGeometry().intersects(frame) for screen in QApplication.screens())
+        return any(
+            screen.availableGeometry().intersects(frame) for screen in QApplication.screens()
+        )
 
     def _show_files_dock(self) -> None:
         """Show the File browser where it was last, unless it floats off every screen."""
@@ -865,125 +735,6 @@ class MainWindow(QMainWindow):
         self.workspace_indicator.setText(f"Workspace: {title} (unsaved)")
         self.workspace_indicator.setToolTip("Current workspace has not been saved yet.")
 
-    def _try_lock_workspace(self, path: str | Path) -> tuple[QLockFile | None, bool]:
-        """Acquire an edit lock, returning whether this call acquired it."""
-        target = Path(path).expanduser().resolve()
-        if self._locked_workspace_path == target and self._workspace_lock is not None:
-            return self._workspace_lock, False
-        lock = QLockFile(f"{target}.lock")
-        # Never stale by age.  QLockFile still clears a lock whose process has
-        # died on this computer, but it cannot see processes on other hosts:
-        # with an age limit, a second machine on a shared beamline disk would
-        # take over a live lock after that time.  A lock left by a crash
-        # elsewhere is broken explicitly (see _lock_or_ask).
-        lock.setStaleLockTime(0)
-        self._lock_failure = None
-        if lock.tryLock(0):
-            return lock, True
-        # A read-only share cannot hold a lock file at all; that is not
-        # "open in another window" and breaking the lock cannot help
-        # (review 2026-12, M14).
-        self._lock_failure = (
-            "permission" if lock.error() == QLockFile.LockError.PermissionError else "held"
-        )
-        return None, False
-
-    def _activate_window_with(self, target: Path) -> bool:
-        """Bring forward another window of this process that holds ``target``'s lock.
-
-        Offering to break a lock held by Bernardyn's own process makes no
-        sense; the user wants that window.
-        """
-        for widget in QApplication.topLevelWidgets():
-            if (
-                isinstance(widget, MainWindow)
-                and widget is not self
-                and widget._workspace_lock is not None
-                and widget._locked_workspace_path == target
-            ):
-                QMessageBox.information(
-                    self,
-                    "Workspace already open",
-                    f"{target.name} is open in another Bernardyn window, which is brought "
-                    "to the front.",
-                )
-                widget.show()
-                widget.raise_()
-                widget.activateWindow()
-                return True
-        return False
-
-    @staticmethod
-    def _lock_owner(target: Path) -> str:
-        # PySide6 returns (pid, hostname, appname), or a falsy value when the
-        # lock file cannot be read.
-        info = QLockFile(f"{target}.lock").getLockInfo()
-        if not info or len(info) != 3 or not info[0]:
-            return "another program"
-        pid, host, application = info
-        return f"{application or 'a program'} (process {pid}) on {host or 'an unknown computer'}"
-
-    def _ask_break_lock(self, target: Path, owner: str) -> bool:
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Warning)
-        box.setWindowTitle("Workspace already open")
-        box.setText(self._workspace_locked_message(target))
-        box.setInformativeText(
-            f"It is locked by {owner}.\n\n"
-            "If that program is no longer running, for example after a crash on another "
-            "computer, you can break the lock. If it is still running, whichever copy is "
-            "saved last will overwrite the other."
-        )
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        breaker = box.addButton("Break lock", QMessageBox.ButtonRole.DestructiveRole)
-        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        box.exec()
-        return box.clickedButton() is breaker
-
-    def _lock_or_ask(
-        self, target: Path, *, read_only_ok: bool = False
-    ) -> tuple[QLockFile | None, bool]:
-        """Acquire the edit lock, offering to break a lock held elsewhere.
-
-        With ``read_only_ok`` a folder where no lock file can be created is
-        not reported; the caller opens the package without a lock.
-        """
-        lock, acquired = self._try_lock_workspace(target)
-        if lock is not None:
-            return lock, acquired
-        if self._lock_failure == "permission":
-            if not read_only_ok:
-                QMessageBox.critical(
-                    self,
-                    "Folder not writable",
-                    f"Bernardyn cannot create the lock file {target.name}.lock: "
-                    f"the folder {target.parent} is not writable.",
-                )
-            return None, False
-        if self._activate_window_with(target):
-            return None, False
-        if not self._ask_break_lock(target, self._lock_owner(target)):
-            return None, False
-        try:
-            Path(f"{target}.lock").unlink(missing_ok=True)
-        except OSError as exc:
-            QMessageBox.critical(self, "Workspace already open", f"Could not break the lock: {exc}")
-            return None, False
-        return self._try_lock_workspace(target)
-
-    def _release_workspace_lock(self) -> None:
-        if self._workspace_lock is not None:
-            self._workspace_lock.unlock()
-        self._workspace_lock = None
-        self._locked_workspace_path = None
-
-    def _workspace_locked_message(self, path: Path) -> str:
-        return (
-            f"{path.name} is already open for editing in another Bernardyn window or process.\n\n"
-            "To prevent one save from silently overwriting the other, Bernardyn will not open "
-            "a second editable copy. Open a different workspace or use Save As to make a copy."
-        )
-
     def open_workspace(
         self,
         path: str | Path,
@@ -1002,7 +753,9 @@ class MainWindow(QMainWindow):
         read_only_folder = lock is None and self._lock_failure == "permission"
         if lock is None and not read_only_folder:
             if not show_errors:
-                self.statusBar().showMessage(f"Previous workspace is already open: {target.name}", 5000)
+                self.statusBar().showMessage(
+                    f"Previous workspace is already open: {target.name}", 5000
+                )
             return False
         try:
             loaded = self.controller.open_package(target)
@@ -1032,7 +785,6 @@ class MainWindow(QMainWindow):
             self._locked_workspace_path = target
             if previous_lock is not None and previous_lock is not lock and previous_path != target:
                 previous_lock.unlock()
-        self._pending_graph_renders.clear()
         self.undo_stack.clear()
         self._mark_saved()
         self._rebuild_tabs()
@@ -1066,7 +818,6 @@ class MainWindow(QMainWindow):
             return
         self._release_workspace_lock()
         self.controller.new_workspace()
-        self._pending_graph_renders.clear()
         self.undo_stack.clear()
         self._mark_saved()
         self._rebuild_tabs()
@@ -1114,7 +865,9 @@ class MainWindow(QMainWindow):
                 lambda _checked=False, selected=path: self._open_recent_workspace(selected)
             )
         self.recent_workspaces_menu.addSeparator()
-        self.recent_workspaces_menu.addAction("Clear recent workspaces", self._clear_recent_workspaces)
+        self.recent_workspaces_menu.addAction(
+            "Clear recent workspaces", self._clear_recent_workspaces
+        )
 
     def _open_recent_workspace(self, path: Path) -> None:
         if path.is_file():
@@ -1132,7 +885,9 @@ class MainWindow(QMainWindow):
             return
         self.user_state.reload()
         saved = self.user_state.get(RECENT_WORKSPACES_KEY, [])
-        remaining = [item for item in (saved if isinstance(saved, list) else []) if item != str(path)]
+        remaining = [
+            item for item in (saved if isinstance(saved, list) else []) if item != str(path)
+        ]
         self.user_state.set(RECENT_WORKSPACES_KEY, remaining)
         if self.user_state.get(LAST_WORKSPACE_PATH_KEY) == str(path):
             self.user_state.set(LAST_WORKSPACE_PATH_KEY, "")
@@ -1185,6 +940,7 @@ class MainWindow(QMainWindow):
         )
         if not ok:
             return
+
         def action() -> None:
             self.controller.workspace.title = title
             self.controller.workspace.description = description
@@ -1243,7 +999,10 @@ class MainWindow(QMainWindow):
                     unknown_renderer = True
                     if graph.id in self.controller.previews:
                         self.controller.preview_only_graphs.add(graph.id)
-                if graph.id in self.controller.preview_only_graphs and graph.id in self.controller.previews:
+                if (
+                    graph.id in self.controller.preview_only_graphs
+                    and graph.id in self.controller.previews
+                ):
                     page = PreviewPage(graph.id, self.controller.previews[graph.id], self)
                     self.tabs.addTab(page, f"{graph.title} (preview)")
                 else:
@@ -1253,7 +1012,9 @@ class MainWindow(QMainWindow):
                         )
                     page = GraphPage(graph, self, renderers=self.renderers)
                     page.powerLawMoved.connect(self._move_power_law)
+                    page.legendMoved.connect(self._move_legend)
                     page.statusMessage.connect(self.statusBar().showMessage)
+                    page.cursorMoved.connect(self._show_cursor)
                     self.tabs.addTab(page, graph.title)
                     self._render_page(page, graph)
             for index in range(self.tabs.count()):
@@ -1265,7 +1026,7 @@ class MainWindow(QMainWindow):
         self._sync_inspector()
 
     def _render_page(self, page: GraphPage, graph: GraphDocument) -> None:
-        page.render(graph, self.controller.snapshots.get(graph.id, {}))
+        page.render_graph(graph, self.controller.snapshots.get(graph.id, {}))
         messages: list[str] = []
         if page.fallback_reason:
             messages.append(f"OpenGL unavailable; showing 2D fallback: {page.fallback_reason}")
@@ -1286,15 +1047,21 @@ class MainWindow(QMainWindow):
                 self.tabs.setTabText(index, graph.title)
                 return
 
+    def _move_legend(self, graph_id: str, offset: tuple[float, float]) -> None:
+        """Keep a dragged legend's place, one Undo step (TODO N08)."""
+        graph = self.controller.workspace.graph(graph_id)
+        if graph.legend.offset == tuple(offset):
+            return
+        after = replace(graph, legend=replace(graph.legend, offset=tuple(offset)))
+        self._push_edit(GraphEditCommand(self, graph, after, False, "Move legend"), "Move legend")
+
     def _move_power_law(
         self, graph_id: str, annotation_id: str, position: tuple[float, float]
     ) -> None:
         """Persist a finished drag as an undoable annotation edit."""
         graph = self.controller.workspace.graph(graph_id)
         annotations = tuple(
-            replace(annotation, position=position)
-            if annotation.id == annotation_id
-            else annotation
+            replace(annotation, position=position) if annotation.id == annotation_id else annotation
             for annotation in graph.annotations
         )
         if annotations == graph.annotations:
@@ -1430,6 +1197,36 @@ class MainWindow(QMainWindow):
                     autoscale()
                 return
 
+    def _show_cursor(self, text: str | None) -> None:
+        self.cursor_indicator.setText(text or "")
+
+    def _use_zoom_as_limits(self) -> None:
+        """Store the zoomed view as fixed axis limits, one Undo step (TODO N02).
+
+        A mouse zoom is only a view: it is lost on save and reopen and absent
+        from exports.  This keeps it.  Limits are rounded to 4 significant
+        digits so the inspector shows readable values.
+        """
+        graph = self._current_graph()
+        page = self._current_page()
+        limits = getattr(getattr(page, "renderer", None), "current_view_limits", None)
+        if graph is None or limits is None:
+            self.statusBar().showMessage("Zoom limits apply to 2-D graphs.", 5000)
+            return
+        (x_low, x_high), (y_low, y_high) = limits()
+        rounded = [float(f"{value:.4g}") for value in (x_low, x_high, y_low, y_high)]
+        after = replace(
+            graph,
+            x_axis=replace(graph.x_axis, auto_range=False, minimum=rounded[0], maximum=rounded[1]),
+            y_axis=replace(graph.y_axis, auto_range=False, minimum=rounded[2], maximum=rounded[3]),
+        )
+        if _same_graph(after, graph):
+            return
+        self._push_edit(
+            GraphEditCommand(self, graph, after, False, "Use zoom as axis limits"),
+            "Use zoom as axis limits",
+        )
+
     def _sync_inspector(self) -> None:
         graph = self._current_graph()
         self.files_panel.selector.set_iq_results_allowed(
@@ -1447,6 +1244,8 @@ class MainWindow(QMainWindow):
                 in (self.controller.read_only_graphs | self.controller.preview_only_graphs)
             ),
         )
+        # The Data browser is the inspector's series list: keep them together.
+        self._refresh_dataset_list()
         self._refresh_preview()
 
     def _queue_graph_change(
@@ -1467,6 +1266,7 @@ class MainWindow(QMainWindow):
             self.controller.validate_graph_update(graph, recompute=recompute)
             self.undo_stack.push(GraphEditCommand(self, before, graph, recompute, text))
         except Exception as exc:
+            log_failure("Graph change", exc)
             QMessageBox.warning(self, "Graph change", _edit_error_text(exc))
             self._sync_inspector()
 
@@ -1479,6 +1279,7 @@ class MainWindow(QMainWindow):
         try:
             self.undo_stack.push(command)
         except Exception as exc:
+            log_failure(title, exc)
             QMessageBox.warning(self, title, _edit_error_text(exc))
             self._sync_inspector()
             return False
@@ -1503,8 +1304,7 @@ class MainWindow(QMainWindow):
                 initial = {
                     parameter.id: value
                     for parameter in transform.parameters
-                    if (value := metadata_parameter(dataset, parameter.id))
-                    is not None
+                    if (value := metadata_parameter(dataset, parameter.id)) is not None
                 }
                 rows.append((item.id, dataset.label, initial))
             dialog = SeriesTransformParameterDialog(transform, rows, self)
@@ -1515,7 +1315,9 @@ class MainWindow(QMainWindow):
         before = graph
         x_label, y_label = self.controller.axis_labels(
             transform_id,
-            self.controller.workspace.datasets[graph.series[0].dataset_id] if graph.series else None,
+            self.controller.workspace.datasets[graph.series[0].dataset_id]
+            if graph.series
+            else None,
         )
         series = tuple(
             replace(
@@ -1529,13 +1331,20 @@ class MainWindow(QMainWindow):
             graph,
             view_transform_id=transform_id,
             series=series,
-            x_axis=replace(graph.x_axis, label=x_label, log=transform.default_x_log, auto_range=True),
-            y_axis=replace(graph.y_axis, label=y_label, log=transform.default_y_log, auto_range=True),
+            x_axis=replace(
+                graph.x_axis, label=x_label, log=transform.default_x_log, auto_range=True
+            ),
+            y_axis=replace(
+                graph.y_axis, label=y_label, log=transform.default_y_log, auto_range=True
+            ),
         )
         try:
             self.controller.validate_graph_update(after, recompute=True)
-            self.undo_stack.push(GraphEditCommand(self, before, after, True, f"Set {transform.name} view"))
+            self.undo_stack.push(
+                GraphEditCommand(self, before, after, True, f"Set {transform.name} view")
+            )
         except Exception as exc:
+            log_failure("Graph change", exc)
             QMessageBox.warning(self, "Graph change", _edit_error_text(exc))
             self._sync_inspector()
 
@@ -1580,11 +1389,13 @@ class MainWindow(QMainWindow):
         catalog = self.controller.workspace.datasets
         # Results (fits, residuals, distributions) are catalog data too.  Typed
         # non-I(Q) curves can join only a graph in the General I(Q) view.
+        # Only curves whose X axis matches the graph's (TODO §4 shared rules).
         compatible = [
             dataset
             for dataset in catalog.values()
             if dataset.id not in present
             and (graph.view_transform_id == "raw" or not isinstance(dataset, GenericCurve))
+            and fits_graph(graph, catalog, dataset)
         ]
         choices = [
             (
@@ -1608,6 +1419,7 @@ class MainWindow(QMainWindow):
             self.controller.validate_add_datasets(datasets, graph_id=graph.id)
             self.undo_stack.push(DatasetImportCommand(self, datasets, graph.id))
         except Exception as exc:
+            log_failure("Add from workspace", exc)
             QMessageBox.warning(self, "Add from workspace", _edit_error_text(exc))
 
     def _duplicate_graph(self) -> None:
@@ -1639,7 +1451,9 @@ class MainWindow(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         self._push_edit(
-            WorkspaceEditCommand(self, "Remove unused data", self.controller.remove_unused_datasets),
+            WorkspaceEditCommand(
+                self, "Remove unused data", self.controller.remove_unused_datasets
+            ),
             "Remove unused data",
         )
 
@@ -1651,9 +1465,81 @@ class MainWindow(QMainWindow):
         if not self.dataset_list.selectedItems():
             return
         menu = QMenu(self.dataset_list)
+        menu.addAction("Check selected (show)", lambda: self._set_selected_visibility(True))
+        menu.addAction("Uncheck selected (hide)", lambda: self._set_selected_visibility(False))
+        menu.addSeparator()
+        menu.addAction("Move up\tCtrl+↑", lambda: self._move_selected_series(-1))
+        menu.addAction("Move down\tCtrl+↓", lambda: self._move_selected_series(1))
+        menu.addAction("Remove from graph\tDelete", self._remove_datasets)
+        menu.addSeparator()
         menu.addAction("Copy selected to…", lambda: self._transfer_selected_series(move=False))
         menu.addAction("Move selected to…", lambda: self._transfer_selected_series(move=True))
         menu.exec(self.dataset_list.mapToGlobal(position))
+
+    def _dataset_current_changed(self, *_args) -> None:
+        self._sync_series_selection()
+
+    def _sync_series_selection(self) -> None:
+        """Hand the Data browser's current row and selection to the inspector."""
+        if getattr(self, "_refreshing_dataset_list", False) or not hasattr(self, "inspector"):
+            return
+        # The list can signal while the window is being torn down (Python's
+        # garbage collector freeing it); never touch half-deleted widgets.
+        if not (qt_alive(self.dataset_list) and qt_alive(self.inspector)):
+            return
+        current = self.dataset_list.currentItem()
+        selected = self._selected_series_ids()
+        current_id = current.data(Qt.ItemDataRole.UserRole) if current is not None else None
+        if current_id not in selected and selected:
+            current_id = selected[0]
+        self.inspector.set_series_selection(
+            current_id, selected or (() if current_id is None else (current_id,))
+        )
+
+    def _dataset_visibility_changed(self, item: QListWidgetItem) -> None:
+        if getattr(self, "_refreshing_dataset_list", False):
+            return
+        visible = item.checkState() == Qt.CheckState.Checked
+        self._set_visibility({item.data(Qt.ItemDataRole.UserRole)}, visible)
+
+    def _set_selected_visibility(self, visible: bool) -> None:
+        self._set_visibility(set(self._selected_series_ids()), visible)
+
+    def _toggle_selected_visibility(self) -> None:
+        """Space: hide the selection if any of it is shown, else show it."""
+        graph = self._current_graph()
+        chosen = set(self._selected_series_ids())
+        if graph is None or not chosen:
+            return
+        any_shown = any(view.visible for view in graph.series if view.id in chosen)
+        self._set_visibility(chosen, not any_shown)
+
+    def _set_visibility(self, series_ids: set, visible: bool) -> None:
+        graph = self._current_graph()
+        if graph is None or not series_ids:
+            return
+        after = graph.replace_series(
+            replace(view, visible=visible) if view.id in series_ids else view
+            for view in graph.series
+        )
+        text = "Show datasets" if visible else "Hide datasets"
+        if len(series_ids) == 1:
+            text = "Toggle dataset visibility"
+        self._queue_graph_change(after, False, text)
+
+    def _move_selected_series(self, offset: int) -> None:
+        """Move the selected series one place up (-1) or down (+1), keeping their order."""
+        graph = self._current_graph()
+        chosen = set(self._selected_series_ids())
+        if graph is None or not chosen:
+            return
+        items = list(graph.series)
+        indices = [index for index, view in enumerate(items) if view.id in chosen]
+        if (offset < 0 and indices[0] == 0) or (offset > 0 and indices[-1] == len(items) - 1):
+            return
+        for index in indices if offset < 0 else reversed(indices):
+            items[index + offset], items[index] = items[index], items[index + offset]
+        self._queue_graph_change(graph.replace_series(items), False, "Reorder datasets")
 
     def _transfer_selected_series(self, *, move: bool) -> None:
         source = self._current_graph()
@@ -1682,9 +1568,7 @@ class MainWindow(QMainWindow):
         target_id = next(graph_id for label, graph_id in choices if label == selected)
         try:
             if target_id is None:
-                target = GraphDocument(
-                    title=f"Scattering plot {len(self.controller.workspace.graphs) + 1}"
-                )
+                target = GraphDocument(title=self.controller.next_default_title())
                 self.controller.validate_series_transfer(source.id, target, series_ids, move=move)
 
                 def action() -> None:
@@ -1696,11 +1580,11 @@ class MainWindow(QMainWindow):
                 self.controller.validate_series_transfer(source.id, target, series_ids, move=move)
 
                 def action() -> None:
-                    self.controller.transfer_series(
-                        source.id, target.id, series_ids, move=move
-                    )
+                    self.controller.transfer_series(source.id, target.id, series_ids, move=move)
+
             self.undo_stack.push(WorkspaceEditCommand(self, f"{verb} datasets", action))
         except Exception as exc:
+            log_failure(f"{verb} datasets", exc)
             QMessageBox.warning(self, f"{verb} datasets", _edit_error_text(exc))
 
     def _import_result_selection(
@@ -1714,8 +1598,37 @@ class MainWindow(QMainWindow):
         graph = self._current_graph()
         if graph is None or not paths or not selection:
             return
-        survey = survey_results(paths)
-        batches = [load_result_batch(survey, analysis, kinds) for analysis, kinds in selection.items()]
+        graph_id = graph.id
+        selection = dict(selection)
+
+        def read(is_cancelled):
+            survey = survey_results(paths)
+            batches = []
+            for analysis, kinds in selection.items():
+                if is_cancelled():
+                    return None
+                batches.append(load_result_batch(survey, analysis, kinds))
+            return survey, batches
+
+        def finish(result) -> None:
+            if result is not None and any(
+                item.id == graph_id for item in self.controller.workspace.graphs
+            ):
+                self._finish_result_import(paths, selection, graph_id, *result)
+
+        # Surveying and reading results takes a file read per file (TODO B13).
+        self._start_job(read, finish, "Reading pyIrena results")
+
+    def _finish_result_import(
+        self,
+        paths: list[Path],
+        selection: dict[str, tuple[str, ...]],
+        graph_id: str,
+        survey,
+        batches,
+    ) -> None:
+        """Add result batches read in the background as one Undo step."""
+        graph = self.controller.workspace.graph(graph_id)
         batches = [batch for batch in batches if batch.iq or batch.curves]
         contributed = {
             bundle.descriptor.path
@@ -1734,10 +1647,11 @@ class MainWindow(QMainWindow):
         ]
         if not batches:
             QMessageBox.warning(
-                self, "pyIrena results", "No checked results could be added.\n\n" + _skipped_text(skipped)
+                self,
+                "pyIrena results",
+                "No checked results could be added.\n\n" + _skipped_text(skipped),
             )
             return
-        graph_id = graph.id
 
         # A kind the active graph already compares (say a Volume distribution
         # graph from an earlier import) joins it instead of a new graph.
@@ -1757,11 +1671,15 @@ class MainWindow(QMainWindow):
                 graph_id if any_iq or joined or not new_graph_ids else new_graph_ids[0]
             )
 
-        if not self._push_edit(WorkspaceEditCommand(self, "Import pyIrena results", action), "pyIrena results"):
+        if not self._push_edit(
+            WorkspaceEditCommand(self, "Import pyIrena results", action), "pyIrena results"
+        ):
             return
         if skipped:
             QMessageBox.information(
-                self, "pyIrena results", "No checked results were found in:\n\n" + _skipped_text(skipped)
+                self,
+                "pyIrena results",
+                "No checked results were found in:\n\n" + _skipped_text(skipped),
             )
 
     def _add_result_batch(
@@ -1784,7 +1702,9 @@ class MainWindow(QMainWindow):
             base = len(graph.series)
             for file_index, bundle in batch.iq:
                 has_measured = bundle.records[0].metadata["bernardyn_result"]["role"] == "measured"
-                for index, (record, style) in enumerate(zip(bundle.records, bundle.styles, strict=True)):
+                for index, (record, style) in enumerate(
+                    zip(bundle.records, bundle.styles, strict=True)
+                ):
                     if several:
                         # Role is shown by style: symbols for data, a solid
                         # line for the fit, dashes for components.
@@ -1798,11 +1718,13 @@ class MainWindow(QMainWindow):
             if not graph.series and all(
                 bundle.descriptor.analysis == "waxs_peakfit" for _, bundle in batch.iq
             ):
-                self.controller.update_graph(replace(
-                    graph,
-                    x_axis=replace(graph.x_axis, log=False),
-                    y_axis=replace(graph.y_axis, log=False),
-                ))
+                self.controller.update_graph(
+                    replace(
+                        graph,
+                        x_axis=replace(graph.x_axis, log=False),
+                        y_axis=replace(graph.y_axis, log=False),
+                    )
+                )
             self.controller.add_datasets(datasets, graph_id=graph.id, series_styles=styles)
         new_graph_ids = []
         joined = False
@@ -1825,8 +1747,12 @@ class MainWindow(QMainWindow):
             new_graph_ids.append(target.id)
             target = replace(
                 target,
-                x_axis=AxisSpec(label=axis_label(first.curve.x_label, first.curve.x_unit), log=first.x_log),
-                y_axis=AxisSpec(label=axis_label(first.curve.y_label, first.curve.y_unit), log=first.y_log),
+                x_axis=AxisSpec(
+                    label=axis_label(first.curve.x_label, first.curve.x_unit), log=first.x_log
+                ),
+                y_axis=AxisSpec(
+                    label=axis_label(first.curve.y_label, first.curve.y_unit), log=first.y_log
+                ),
             )
             self.controller.update_graph(target)
             # One curve per file: colour by file.  Several per file (Modeling
@@ -1836,17 +1762,64 @@ class MainWindow(QMainWindow):
                 tuple(bundle.curve for _, bundle in items),
                 graph_id=target.id,
                 series_styles=tuple(
-                    replace(bundle.style, color=PALETTE[(file_index if by_file else position) % len(PALETTE)])
+                    replace(
+                        bundle.style,
+                        color=PALETTE[(file_index if by_file else position) % len(PALETTE)],
+                    )
                     for position, (file_index, bundle) in enumerate(items)
                 ),
             )
         return new_graph_ids, joined
 
+    @property
+    def is_pristine(self) -> bool:
+        """An unsaved, untouched window with no data: a package can open here."""
+        return (
+            self.workspace_path is None
+            and not self.controller.workspace.dirty
+            and not self.controller.workspace.datasets
+        )
+
+    def open_package_here_or_new(self, path: Path) -> None:
+        """Open a dropped or system-opened package (TODO N03).
+
+        In this window when it is pristine, otherwise in a new window (or the
+        window that already has it), so nothing unsaved is put at risk.
+        """
+        if self.is_pristine:
+            self.open_workspace(path)
+        else:
+            self.openWorkspaceRequested.emit(Path(path))
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt API
+        urls = event.mimeData().urls() if event.mimeData().hasUrls() else []
+        paths = [Path(url.toLocalFile()) for url in urls if url.isLocalFile()]
+        if not paths:
+            super().dropEvent(event)
+            return
+        event.acceptProposedAction()
+        if event.mimeData().hasFormat(FILE_BROWSER_MIME_TYPE):
+            self._add_from_files_panel(paths)
+        else:
+            self._dropped_data_paths(paths)
+
     def _dropped_data_paths(self, dropped: list[Path]) -> None:
-        """Open dropped files/folders through the normal profile-aware importer."""
+        """Open dropped packages as workspaces; import other files and folders as data."""
         paths = [path for path in dropped if path.exists()]
         if not paths:
             self.statusBar().showMessage("No accessible files or folders were dropped.", 5000)
+            return
+        packages = [path for path in paths if is_package(path)]
+        for package in packages:
+            self.open_package_here_or_new(package)
+        paths = [path for path in paths if path not in packages]
+        if not paths:
             return
         files_by_folder: dict[Path, list[Path]] = {}
         folders: list[Path] = []
@@ -1918,6 +1891,13 @@ class MainWindow(QMainWindow):
             report("Select one or more files in the File browser.")
             return
         self._remember_files_choices(paths[0].parent)
+        # Read every file's contents off the GUI thread first; the checks
+        # below then use what was read (TODO B13).  Cancel loading stops it.
+        if not selector.read_files(
+            paths, lambda: self._add_from_files_panel(paths, replace_selected=replace_selected)
+        ):
+            report(f"Reading {len(paths)} file(s)…")
+            return
         q_unit = selector.q_unit.currentText()
         error_fraction = selector.error_fraction.value() / 100.0
         if replace_selected:
@@ -1956,134 +1936,6 @@ class MainWindow(QMainWindow):
         if results:
             self._import_result_selection(paths, results)
 
-    def _preview_file(self, path: Path | None) -> None:
-        """Show *path*'s checked I(Q) data as a temporary curve in the active graph."""
-        self._preview_token += 1
-        if self._preview_worker is not None:
-            self.thread_pool.tryTake(self._preview_worker)
-            self._preview_worker = None
-        panel = self.files_panel
-        page = self._current_page()
-        graph = self._current_graph()
-        if path is None or not isinstance(page, GraphPage) or graph is None:
-            self._clear_preview()
-            if path is not None:
-                panel.show_message("Preview needs a graph.")
-            return
-        path = Path(path)
-        selector = panel.selector
-        catalog = self.controller.workspace.datasets
-        # I(Q) data (plain or Data + fit) only into an I(Q) graph; residuals
-        # and distributions only into a graph that already compares them.
-        takes_iq = graph_takes_iq(graph, catalog)
-        compared = graph_curve_categories(graph, catalog)
-        locations = selector.selected_locations([path]) if takes_iq else []
-        checked_results = selector.selected_results([path])
-        results = {
-            analysis: shown
-            for analysis, kinds in checked_results.items()
-            if (
-                shown := tuple(
-                    kind
-                    for kind in kinds
-                    if (kind == IQ_KIND and takes_iq)
-                    or (kind != IQ_KIND and result_curve_category(analysis, kind) in compared)
-                )
-            )
-        }
-        if not locations and not results:
-            self._clear_preview()
-            reasons = []
-            if takes_iq and selector.unresolved_paths([path]):
-                reasons.append(f"check the I(Q) data to show from {path.name}.")
-            if checked_results:
-                reasons.append(
-                    "checked results show in a graph that already compares that kind "
-                    "(Data + fit: in an I(Q) graph)."
-                )
-            if not takes_iq:
-                reasons.append(
-                    "this graph shows residuals or distributions; I(Q) data preview in an I(Q) graph."
-                )
-            if not reasons:
-                reasons.append(f"{path.name} has nothing checked to show.")
-            panel.show_message("Preview: " + " Also, ".join(reasons))
-            return
-        worker = PreviewLoadWorker(
-            self.controller,
-            path,
-            locations,
-            results,
-            selector.q_unit.currentText(),
-            selector.error_fraction.value() / 100.0,
-            self._preview_token,
-        )
-        worker.signals.loaded.connect(self._preview_loaded)
-        worker.signals.failed.connect(self._preview_failed)
-        self._preview_worker = worker
-        panel.show_message(f"Preview: loading {Path(path).name}…")
-        self.thread_pool.start(worker)
-
-    def _preview_loaded(self, token: int, items) -> None:
-        if token != self._preview_token:
-            return
-        self._preview_worker = None
-        page = self._current_page()
-        graph = self._current_graph()
-        if not isinstance(page, GraphPage) or graph is None:
-            return
-        if self._preview_page is not page:
-            self._clear_preview()
-        self._preview_datasets = list(items)
-        if self._show_preview(page, graph):
-            names = ", ".join(dataset.label for dataset, _ in self._preview_datasets)
-            self.files_panel.show_message(f"Preview: {names}. Add or Replace to keep it.")
-
-    def _show_preview(self, page: GraphPage, graph: GraphDocument) -> bool:
-        """Draw the loaded preview data in *graph*'s current view."""
-        datasets = [dataset for dataset, _ in self._preview_datasets]
-        solid = [flag for _, flag in self._preview_datasets]
-        try:
-            snapshots = self.controller.preview_series(graph.id, datasets)
-        except ValueError as exc:
-            self._clear_preview()
-            self.files_panel.show_message(f"Preview not available in this view: {exc}")
-            return False
-        if not page.set_preview(snapshots, solid):
-            self._preview_datasets = []
-            self.files_panel.show_message("Preview works in 2D graphs.")
-            return False
-        self._preview_page = page
-        return True
-
-    def _refresh_preview(self) -> None:
-        """Follow view and axis changes of the previewed graph without reloading."""
-        page = self._current_page()
-        graph = self._current_graph()
-        if page is self._preview_page and graph is not None and self._preview_datasets:
-            self._show_preview(page, graph)
-
-    def _end_preview(self) -> None:
-        """The real series replaces the preview of the same data."""
-        self._preview_token += 1
-        self._clear_preview()
-
-    def _preview_failed(self, token: int, message: str) -> None:
-        if token != self._preview_token:
-            return
-        self._preview_worker = None
-        self._clear_preview()
-        self.files_panel.show_message(f"Preview failed: {message}")
-
-    def _clear_preview(self) -> None:
-        self._preview_datasets = []
-        if self._preview_page is not None:
-            try:
-                self._preview_page.set_preview(())
-            except RuntimeError:
-                pass  # the tab was closed and its widgets deleted
-            self._preview_page = None
-
     def _remember_files_choices(self, folder: Path) -> None:
         """Share the File browser's choices with the data dialog and keep its place."""
         shared = dict(self.user_state.get(DATA_SELECTOR_KEY, {}))
@@ -2098,6 +1950,61 @@ class MainWindow(QMainWindow):
         self.user_state.set(FILES_PANEL_KEY, self.files_panel.state())
         self.user_state.save()
         self.files_panel.settings_changed = False
+
+    #: Selections up to this size are read ahead so the intent line can count
+    #: their data; larger ones are read when Add is pressed.
+    INTENT_READ_LIMIT = 50
+
+    def _schedule_batch_intent(self, *_args) -> None:
+        self._intent_timer.start()
+
+    def _update_batch_intent(self) -> None:
+        """Say what Add and Replace would do with the File browser selection."""
+        panel = self.files_panel
+        selector = panel.selector
+        paths = selector.selected_paths()
+        graph = self._current_graph()
+        if not paths or graph is None:
+            panel.intent.setText("")
+            return
+        unread = [path for path in paths if not selector._is_read(path)]
+        reading = bool(unread) and len(paths) <= self.INTENT_READ_LIMIT
+        if reading:
+            selector.read_files(unread)
+        known = [path for path in paths if selector._is_read(path)]
+        locations = selector.selected_locations(known)
+        results = selector.selected_results(known)
+        parts = [f"{len(locations)} I(Q) data set(s)"]
+        if results:
+            kinds = sum(len(value) for value in results.values())
+            parts.append(f"{kinds} saved result kind(s)")
+        text = f"Add {len(paths)} file(s) to “{graph.title}”: " + ", ".join(parts)
+        if unread:
+            text += (
+                f" (reading {len(unread)} more…)" if reading else f" ({len(unread)} not read yet)"
+            )
+        series_ids = self._selected_series_ids()
+        if series_ids:
+            catalog = self.controller.workspace.datasets
+            labels = {
+                view.id: view.legend_label or catalog[view.dataset_id].label
+                for view in graph.series
+            }
+            if not unread and len(locations) != len(series_ids):
+                text += (
+                    f"\nReplace needs one data set per selected series: {len(series_ids)} "
+                    f"series, {len(locations)} data set(s)."
+                )
+            else:
+                pairs = [
+                    f"{location.display_name} → {labels[series_id]}"
+                    for location, series_id in zip(locations, series_ids, strict=False)
+                ]
+                more = len(series_ids) - len(pairs[:3])
+                text += (
+                    "\nReplace: " + "; ".join(pairs[:3]) + (f"; … {more} more" if more > 0 else "")
+                )
+        panel.intent.setText(text)
 
     def _selected_series_ids(self) -> tuple[str, ...]:
         """Series selected in the Data browser, in graph order."""
@@ -2124,7 +2031,9 @@ class MainWindow(QMainWindow):
                     index = watched.tabAt(event.position().toPoint())
                     if index >= 0:
                         self.tabs.setCurrentIndex(index)
-                    paths = [Path(url.toLocalFile()) for url in mime_data.urls() if url.isLocalFile()]
+                    paths = [
+                        Path(url.toLocalFile()) for url in mime_data.urls() if url.isLocalFile()
+                    ]
                     if mime_data.hasFormat(FILE_BROWSER_MIME_TYPE):
                         self._add_from_files_panel(paths)
                     else:
@@ -2133,245 +2042,15 @@ class MainWindow(QMainWindow):
                 return True
         return super().eventFilter(watched, event)
 
-    def _open_data_paths(self, paths: list[Path], *, use_preferred: bool) -> None:
-        graph = self._current_graph()
-        if graph is None:
-            return
-        q_unit = "1/A"
-        error_fraction = 0.05
-        text_paths = [path for path in paths if path.suffix.lower() in (".dat", ".txt", ".csv")]
-        if text_paths:
-            q_unit, ok = QInputDialog.getItem(
-                self, "Text data Q unit", "Q unit for selected text data:",
-                ["1/A", "1/nm", "1/pm", "1/um", "1/mm"], 0, False,
-            )
-            if not ok:
-                return
-            error_percent, ok = QInputDialog.getDouble(
-                self,
-                "Missing text uncertainty",
-                "Synthesized intensity uncertainty for selected text data (%):",
-                5.0,
-                0.0001,
-                100.0,
-                3,
-            )
-            if not ok:
-                return
-            error_fraction = error_percent / 100.0
-        locations_to_load = []
-        for path in paths:
-            try:
-                locations = self.controller.sources.discover_path(path)
-            except Exception as exc:
-                if path.suffix.lower() in (".h5", ".hdf5", ".hdf", ".nxs"):
-                    try:
-                        dialog = HDFMappingDialog(path, self)
-                    except OSError as error:
-                        # Truncated, or still being written: report it and
-                        # go on with the rest of the batch.
-                        QMessageBox.warning(self, "Data discovery", f"{path.name}: {error}")
-                        continue
-                    if dialog.exec() != dialog.DialogCode.Accepted:
-                        continue
-                    locations = [dialog.location()]
-                else:
-                    QMessageBox.warning(self, "Data discovery", str(exc))
-                    continue
-            if use_preferred:
-                locations = self.controller.sources.select_preferred_locations(locations)
-            elif len(locations) > 1:
-                dialog = LocationDialog(locations, self)
-                if dialog.exec() != dialog.DialogCode.Accepted:
-                    continue
-                locations = dialog.selected()
-            locations_to_load.extend(locations)
-        if paths:
-            self.user_state.set("last_data_folder", str(paths[0].parent))
-            self.user_state.save()
-        self._queue_locations(locations_to_load, graph.id, q_unit, error_fraction)
-
-    def _queue_locations(
-        self,
-        locations,
-        graph_id: str,
-        q_unit: str,
-        error_fraction: float,
-        *,
-        replace_series_ids: tuple[str, ...] | None = None,
-    ) -> None:
-        locations = list(locations)
-        if not locations:
-            return
-        self._next_load_batch_id += 1
-        batch_id = self._next_load_batch_id
-        batch = {
-            "workspace_id": self.controller.workspace.id,
-            "workspace_generation": self.controller.workspace_generation,
-            "graph_id": graph_id,
-            "workers": set(),
-            "finished": set(),
-            "records": {},
-            "failures": [],
-            "replace_series_ids": replace_series_ids,
-        }
-        self._load_batches[batch_id] = batch
-        for ordinal, location in enumerate(locations):
-            worker = SourceLoadWorker(
-                self.controller, location, graph_id, q_unit, error_fraction,
-                batch["workspace_id"], batch["workspace_generation"], batch_id, ordinal,
-            )
-            batch["workers"].add(worker)
-            worker.signals.loaded.connect(self._source_loaded)
-            worker.signals.failed.connect(
-                lambda message, source=worker: self._source_failed(message, source)
-            )
-            worker.signals.finished.connect(self._worker_finished)
-            self._workers.add(worker)
-            self.thread_pool.start(worker)
-        self.statusBar().showMessage("Loading data…")
-
-    def _source_loaded(self, record, worker: SourceLoadWorker) -> None:
-        batch = self._load_batches.get(worker.batch_id)
-        if batch is None or worker.cancelled:
-            return
-        # Defer mutations until every selected source completes.  This keeps
-        # selection order and makes the batch a single undoable operation.
-        batch["records"][worker.ordinal] = record
-
-    def _source_failed(self, message: str, worker: SourceLoadWorker) -> None:
-        """Record a failed file in its batch; reported once when the batch ends.
-
-        Failures after Cancel loading are dropped (review 2026-12, L3).
-        """
-        batch = self._load_batches.get(worker.batch_id)
-        if batch is None or worker.cancelled:
-            return
-        batch.setdefault("failures", []).append(message)
-
-    def _worker_finished(self, worker) -> None:
-        self._workers.discard(worker)
-        batch = self._load_batches.get(worker.batch_id)
-        message = None
-        if batch is not None:
-            batch["finished"].add(worker)
-            if batch["finished"] == batch["workers"]:
-                message = self._finish_batch(worker, batch)
-        self._finish_idle_loading(message)
-
-    def _finish_batch(self, worker: SourceLoadWorker, batch: dict) -> str | None:
-        """Import a completed batch as one undo step; return the status text."""
-        self._load_batches.pop(worker.batch_id, None)
-        failures: list[str] = batch.get("failures", [])
-        if failures:
-            shown = failures[:12] + (
-                [f"… and {len(failures) - 12} more"] if len(failures) > 12 else []
-            )
-            QMessageBox.warning(
-                self,
-                "Load error",
-                f"{len(failures)} file(s) could not be loaded:\n\n" + "\n".join(shown),
-            )
-        failed_note = f"; {len(failures)} file(s) failed" if failures else ""
-        if worker.cancelled:
-            return "Loading cancelled"
-        current = self.controller.workspace
-        graph_id = batch["graph_id"]
-        if not (
-            current.id == batch["workspace_id"]
-            and self.controller.workspace_generation == batch["workspace_generation"]
-            and any(graph.id == graph_id for graph in current.graphs)
-        ):
-            # Say so instead of dropping the data silently.
-            return "Loaded data discarded: its graph or workspace was closed during loading"
-        if not batch["records"]:
-            return f"Nothing loaded{failed_note}"
-        datasets = [batch["records"][ordinal].to_dataset() for ordinal in sorted(batch["records"])]
-        try:
-            accepted, parameters = self._ask_transform_parameters(datasets, graph_id)
-            if not accepted:
-                return "Data import cancelled"
-            replace_ids = batch["replace_series_ids"]
-            if replace_ids:
-                self.controller.validate_series_replacement(
-                    graph_id, replace_ids, datasets, transform_parameters=parameters
-                )
-                command = DatasetImportCommand(
-                    self, datasets, graph_id, parameters, replace_series_ids=replace_ids
-                )
-                done = f"Replaced {len(datasets)} series"
-            else:
-                self.controller.validate_add_datasets(
-                    datasets, graph_id=graph_id, transform_parameters=parameters
-                )
-                command = DatasetImportCommand(self, datasets, graph_id, parameters)
-                done = f"Loaded {len(datasets)} dataset(s)"
-            self.undo_stack.push(command)
-            self._pending_graph_renders.add(graph_id)
-            return done + failed_note
-        except Exception as exc:
-            QMessageBox.warning(self, "Load error", _edit_error_text(exc))
-            return None
-
-    def _finish_idle_loading(self, message: str | None = None) -> None:
-        """Once no load is running, render the graphs that batches changed.
-
-        The set is swapped out first, and graphs that no longer exist (closed,
-        undone, or replaced by another package during loading) are skipped, so
-        one stale id cannot make every later load fail (code review 2026-12,
-        M1).  Also reached when the parameter prompt is cancelled.
-        """
-        if self._workers:
-            return
-        pending, self._pending_graph_renders = self._pending_graph_renders, set()
-        existing = {graph.id for graph in self.controller.workspace.graphs}
-        for graph_id in pending & existing:
-            self._render_graph(graph_id)
-        self._refresh_dataset_list()
-        self._sync_inspector()
-        if message:
-            self.statusBar().showMessage(message, 5000)
-        else:
-            self.statusBar().showMessage("Ready", 2000)
-
-    def _ask_transform_parameters(self, datasets, graph_id: str) -> tuple[bool, list | None]:
-        """View parameters for incoming data: (accepted, per-dataset rows or None).
-
-        Values carried by the data are used as they are; the user is asked
-        only when the graph's view needs one that some dataset lacks.
-        """
-        transform = self.controller.transforms.get(
-            self.controller.workspace.graph(graph_id).view_transform_id
-        )
-        parameter_rows = []
-        needs_prompt = False
-        for dataset in datasets:
-            initial = {
-                parameter.id: value
-                for parameter in transform.parameters
-                if (value := metadata_parameter(dataset, parameter.id)) is not None
-            }
-            needs_prompt |= any(
-                parameter.required and parameter.id not in initial
-                for parameter in transform.parameters
-            )
-            parameter_rows.append((dataset.id, dataset.label, initial))
-        if not needs_prompt:
-            return True, None
-        dialog = SeriesTransformParameterDialog(transform, parameter_rows, self)
-        if dialog.exec() != dialog.DialogCode.Accepted:
-            return False, None
-        values = dialog.values()
-        return True, [values[dataset.id] for dataset in datasets]
-
-    def _cancel_loading(self) -> None:
-        for worker in self._workers:
-            worker.cancelled = True
-        self.statusBar().showMessage("Cancelling data loads…", 3000)
-
     def _refresh_dataset_list(self) -> None:
         graph = self._current_graph()
-        selected = {item.data(Qt.ItemDataRole.UserRole) for item in self.dataset_list.selectedItems()}
+        selected = {
+            item.data(Qt.ItemDataRole.UserRole) for item in self.dataset_list.selectedItems()
+        }
+        current_item = self.dataset_list.currentItem()
+        current = current_item.data(Qt.ItemDataRole.UserRole) if current_item else None
+        # Checking a curve near the bottom of a long list must not jump the view.
+        scroll = self.dataset_list.verticalScrollBar().value()
         filter_id = self.dataset_filter.currentData()
         self.dataset_list.setDragEnabled(filter_id == "all")
         self._refreshing_dataset_list = True
@@ -2383,8 +2062,17 @@ class MainWindow(QMainWindow):
                 dataset = self.controller.workspace.datasets[series.dataset_id]
                 if not matches_dataset_filter(dataset, filter_id):
                     continue
-                item = QListWidgetItem(f"{index}. {dataset.label}  ({dataset.point_count:,} points)")
+                label = series.legend_label or dataset.label
+                item = QListWidgetItem(
+                    f"{index}. {label}  — {dataset_category_label(dataset)}, "
+                    f"{dataset.point_count:,} points"
+                )
                 item.setData(Qt.ItemDataRole.UserRole, series.id)
+                # The check box shows or hides the curve (Space for the selection).
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(
+                    Qt.CheckState.Checked if series.visible else Qt.CheckState.Unchecked
+                )
                 item.setToolTip(
                     (
                         "Drag to change plot order. Select and remove to hide this data from the graph."
@@ -2395,14 +2083,29 @@ class MainWindow(QMainWindow):
                     + describe_uncertainty(dataset)
                 )
                 self.dataset_list.addItem(item)
+                if series.id == current:
+                    self.dataset_list.setCurrentItem(
+                        item, QItemSelectionModel.SelectionFlag.NoUpdate
+                    )
                 if series.id in selected:
                     item.setSelected(True)
+            if self.dataset_list.currentItem() is None and self.dataset_list.count():
+                # The inspector shows the first curve, as its own list did, but
+                # it is not selected: Replace acts only on a chosen selection.
+                self.dataset_list.setCurrentItem(
+                    self.dataset_list.item(0), QItemSelectionModel.SelectionFlag.NoUpdate
+                )
         finally:
             self._refreshing_dataset_list = False
+            self.dataset_list.doItemsLayout()
+            self.dataset_list.verticalScrollBar().setValue(scroll)
+        self._sync_series_selection()
 
     def _remove_datasets(self) -> None:
         graph = self._current_graph()
-        series_ids = {item.data(Qt.ItemDataRole.UserRole) for item in self.dataset_list.selectedItems()}
+        series_ids = {
+            item.data(Qt.ItemDataRole.UserRole) for item in self.dataset_list.selectedItems()
+        }
         if graph is None or not series_ids:
             return
         retained = tuple(series for series in graph.series if series.id not in series_ids)
@@ -2429,7 +2132,9 @@ class MainWindow(QMainWindow):
         if reordered == graph.series:
             return
         if not self._push_edit(
-            GraphEditCommand(self, graph, graph.replace_series(reordered), False, "Reorder datasets"),
+            GraphEditCommand(
+                self, graph, graph.replace_series(reordered), False, "Reorder datasets"
+            ),
             "Reorder datasets",
         ):
             self._refresh_dataset_list()
@@ -2460,14 +2165,17 @@ class MainWindow(QMainWindow):
             self.openWorkspaceRequested.emit(Path(path))
 
     def _import_graph(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Import graph", "", "Bernardyn (*.bernardyn.h5);;HDF5 (*.h5)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import graph", "", "Bernardyn (*.bernardyn.h5);;HDF5 (*.h5)"
+        )
         if not path:
             return
         try:
             package = load_package(path)
             if package.future_schema or not package.workspace.graphs:
                 raise ValueError(
-                    "; ".join(package.messages) if package.future_schema
+                    "; ".join(package.messages)
+                    if package.future_schema
                     else "the package contains no editable graphs"
                 )
             dialog = GraphSelectionDialog(
@@ -2479,17 +2187,23 @@ class MainWindow(QMainWindow):
             if not selected:
                 return
         except Exception as exc:
+            log_failure("Import graph", exc)
             QMessageBox.critical(self, "Import graph", str(exc))
             return
         # Catalog, snapshots, warnings and archival status are all part of
         # the controller state the command captures and restores.  The package
         # already read for the selection is reused, not read a second time.
-        if self._push_edit(
-            WorkspaceEditCommand(
-                self, "Import graph", lambda: self.controller.import_from_package(package, selected)
-            ),
-            "Import graph",
-        ) and package.messages:
+        if (
+            self._push_edit(
+                WorkspaceEditCommand(
+                    self,
+                    "Import graph",
+                    lambda: self.controller.import_from_package(package, selected),
+                ),
+                "Import graph",
+            )
+            and package.messages
+        ):
             QMessageBox.warning(self, "Package warnings", "\n".join(package.messages))
 
     def _collect_artifacts(self, *, update_workspace: bool = True):
@@ -2638,7 +2352,11 @@ class MainWindow(QMainWindow):
                 previous_path = self._locked_workspace_path
                 self._workspace_lock = lock
                 self._locked_workspace_path = saved
-                if previous_lock is not None and previous_lock is not lock and previous_path != saved:
+                if (
+                    previous_lock is not None
+                    and previous_lock is not lock
+                    and previous_path != saved
+                ):
                     previous_lock.unlock()
                 self._remember_workspace(saved)
                 self._update_workspace_indicator()
@@ -2658,9 +2376,15 @@ class MainWindow(QMainWindow):
             return
         graph = self._current_graph()
         is_3d = bool(graph and graph.renderer_id.startswith("opengl"))
-        filter_value = "Images (*.png *.jpg *.jpeg)" if is_3d else "Images (*.png *.jpg *.jpeg *.svg)"
+        filter_value = (
+            "Images (*.png *.jpg *.jpeg *.tif *.tiff)"
+            if is_3d
+            else "Images (*.png *.jpg *.jpeg *.tif *.tiff);;Vector (*.pdf *.svg)"
+        )
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export graph image", self._export_default(self._current_graph_title(), ".png"),
+            self,
+            "Export graph image",
+            self._export_default(self._current_graph_title(), ".png"),
             filter_value,
         )
         if path:
@@ -2671,6 +2395,7 @@ class MainWindow(QMainWindow):
             try:
                 page.save_image(path)
             except Exception as exc:
+                log_failure("Export image", exc)
                 QMessageBox.critical(self, "Export image", str(exc))
 
     def _copy_graph(self) -> None:
@@ -2687,14 +2412,15 @@ class MainWindow(QMainWindow):
         try:
             image = page.output_preview_image()
         except Exception as exc:
+            log_failure("Preview output", exc)
             QMessageBox.critical(self, "Preview output", str(exc))
             return
         dialog = OutputPreviewDialog(image, graph.title, self, dpi=graph.dpi)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.destroyed.connect(
-            lambda *_: self._output_previews.remove(dialog)
-            if dialog in self._output_previews
-            else None
+            lambda *_: (
+                self._output_previews.remove(dialog) if dialog in self._output_previews else None
+            )
         )
         self._output_previews.append(dialog)
         dialog.show()
@@ -2710,6 +2436,7 @@ class MainWindow(QMainWindow):
         try:
             page.print_to(printer)
         except Exception as exc:
+            log_failure("Print graph", exc)
             QMessageBox.critical(self, "Print graph", str(exc))
 
     def _reset_graph_defaults(self) -> None:
@@ -2759,16 +2486,20 @@ class MainWindow(QMainWindow):
         if not isinstance(page, GraphPage):
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export displayed data",
-            self._export_default(self._current_graph_title(), ".csv"), "CSV (*.csv)",
+            self,
+            "Export displayed data",
+            self._export_default(self._current_graph_title(), ".csv"),
+            "CSV (*.csv)",
         )
         if path:
             self._remember_export_folder(path)
             try:
                 page.export_csv(
-                    path, uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id)
+                    path,
+                    uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id),
                 )
             except Exception as exc:
+                log_failure("Export data", exc)
                 QMessageBox.critical(self, "Export data", str(exc))
 
     def _export_itx(self) -> None:
@@ -2776,21 +2507,26 @@ class MainWindow(QMainWindow):
         if not isinstance(page, GraphPage):
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export displayed data",
-            self._export_default(self._current_graph_title(), ".itx"), "Igor Text (*.itx)",
+            self,
+            "Export displayed data",
+            self._export_default(self._current_graph_title(), ".itx"),
+            "Igor Text (*.itx)",
         )
         if path:
             self._remember_export_folder(path)
             try:
                 page.export_itx(
-                    path, uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id)
+                    path,
+                    uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id),
                 )
             except Exception as exc:
+                log_failure("Export data", exc)
                 QMessageBox.critical(self, "Export data", str(exc))
 
     def _export_h5xp(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export canonical data to Igor",
+            self,
+            "Export canonical data to Igor",
             self._export_default(self.controller.workspace.title or "bernardyn_data", ".h5xp"),
             "Igor HDF5 experiment (*.h5xp)",
         )
@@ -2799,6 +2535,7 @@ class MainWindow(QMainWindow):
             try:
                 export_datasets_to_h5xp(path, self.controller.workspace)
             except Exception as exc:
+                log_failure("Igor export", exc)
                 QMessageBox.critical(self, "Igor export", str(exc))
 
     def _recompute_graph(self) -> None:
@@ -2820,17 +2557,19 @@ class MainWindow(QMainWindow):
             return
         # Continuous scales span first to last series, so they are sampled for
         # the current series count (re-apply the preset after adding data).
-        changed = apply_series_preset(graph.series, preset, PALETTE)
+        # One colour per sample: a file's data, fit and components alike.
+        groups = series_groups(graph.series, self.controller.workspace.datasets)
+        changed = apply_series_preset(graph.series, preset, PALETTE, groups)
         after = graph.replace_series(changed)
         self._push_edit(
             GraphEditCommand(self, graph, after, False, "Apply series preset"), "Series preset"
         )
 
     def _template_folder(self) -> Path:
-        root = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
-        folder = Path(root) / "templates"
-        folder.mkdir(parents=True, exist_ok=True)
-        return folder
+        # Templates moved from Qt's application-data folder to the user
+        # folder (next to state.json and logs) in 1.4; copy older ones once.
+        previous = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+        return template_folder(Path(previous) / "templates" if previous else None)
 
     def _save_template(self) -> None:
         graph = self._current_graph()
@@ -2841,11 +2580,15 @@ class MainWindow(QMainWindow):
             return
         destination = self._template_folder() / template_file_name(name)
         # Different names can map to one file name; never replace one silently.
-        if destination.exists() and QMessageBox.question(
-            self,
-            "Save template",
-            f"A template saved as {destination.name} already exists. Replace it?",
-        ) != QMessageBox.StandardButton.Yes:
+        if (
+            destination.exists()
+            and QMessageBox.question(
+                self,
+                "Save template",
+                f"A template saved as {destination.name} already exists. Replace it?",
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
         try:
             save_template(destination, graph, name.strip())
@@ -2863,6 +2606,7 @@ class MainWindow(QMainWindow):
                 document = load_template(path)
                 labels.append(f"{document.get('name') or path.name} — {template_summary(document)}")
             except Exception as exc:
+                log.debug("Could not read template %s", path, exc_info=True)
                 labels.append(f"{path.name} — unreadable ({exc})")
         selected, ok = QInputDialog.getItem(self, title, "Template:", labels, 0, False)
         if not ok:
@@ -2877,9 +2621,39 @@ class MainWindow(QMainWindow):
         try:
             after = apply_template(graph, load_template(path))
         except Exception as exc:
+            log_failure("Apply template", exc)
             QMessageBox.warning(self, "Apply template", f"{path.name}: {exc}")
             return
-        self._push_edit(GraphEditCommand(self, graph, after, True, "Apply graph template"), "Apply template")
+        self._push_edit(
+            GraphEditCommand(self, graph, after, True, "Apply graph template"), "Apply template"
+        )
+
+    def _apply_template_parts(self) -> None:
+        """Apply chosen parts of a template, by default its style (TODO N12)."""
+        graph = self._current_graph()
+        path = self._choose_template("Apply template, choose parts")
+        if graph is None or path is None:
+            return
+        dialog = ChecklistDialog(
+            "Apply template",
+            f"Parts of {path.name} to apply (the style parts are checked):",
+            list(TEMPLATE_PARTS.items()),
+            checked_ids=STYLE_PARTS,
+            parent=self,
+        )
+        if dialog.exec() != dialog.DialogCode.Accepted or not dialog.selected_ids():
+            return
+        parts = set(dialog.selected_ids())
+        try:
+            after = apply_template(graph, load_template(path), parts)
+        except Exception as exc:
+            log_failure("Apply template", exc)
+            QMessageBox.warning(self, "Apply template", f"{path.name}: {exc}")
+            return
+        self._push_edit(
+            GraphEditCommand(self, graph, after, "view" in parts, "Apply template parts"),
+            "Apply template",
+        )
 
     def _rename_template(self) -> None:
         path = self._choose_template("Rename template")
@@ -2888,6 +2662,7 @@ class MainWindow(QMainWindow):
         try:
             current = str(load_template(path).get("name") or path.name)
         except Exception as exc:
+            log_failure("Rename template", exc)
             QMessageBox.warning(self, "Rename template", f"{path.name}: {exc}")
             return
         name, ok = QInputDialog.getText(self, "Rename template", "New name:", text=current)
@@ -2896,11 +2671,16 @@ class MainWindow(QMainWindow):
         try:
             rename_template(path, name)
         except Exception as exc:
+            log_failure("Rename template", exc)
             QMessageBox.warning(self, "Rename template", str(exc))
 
     def _delete_template(self) -> None:
         path = self._choose_template("Delete template")
-        if path is not None and QMessageBox.question(self, "Delete template", f"Delete {path.name}?") == QMessageBox.StandardButton.Yes:
+        if (
+            path is not None
+            and QMessageBox.question(self, "Delete template", f"Delete {path.name}?")
+            == QMessageBox.StandardButton.Yes
+        ):
             try:
                 path.unlink()
             except OSError as exc:
@@ -2933,7 +2713,9 @@ class MainWindow(QMainWindow):
             self,
             "Unsaved changes",
             "Save the current workspace before continuing?",
-            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
         )
         if answer == QMessageBox.StandardButton.Cancel:
             return False
@@ -2949,7 +2731,13 @@ class MainWindow(QMainWindow):
             # silently drop a running load (review 2026-12, L2).
             for worker in self._workers:
                 worker.cancelled = True
+            for job in self._jobs:
+                job.cancelled = True
+            self.files_panel.selector.cancel_reads()
             self._release_workspace_lock()
+            # The window is done: its lists must not signal into it while
+            # Qt and Python tear it down.
+            self.dataset_list.blockSignals(True)
             event.accept()
         else:
             event.ignore()

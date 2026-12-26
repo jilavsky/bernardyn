@@ -32,7 +32,7 @@ Publish a `RendererRegistration` under `bernardyn.renderers`. Its factory
 creates a QWidget implementing:
 
 ```python
-apply_graph(graph_document, snapshots)   # or render(graph_document, snapshots)
+apply_graph(graph_document, snapshots)   # or render_graph(graph_document, snapshots)
 capture_snapshot(width=1200) -> bytes
 save_image(path, width=None) -> Path
 ```

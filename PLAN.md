@@ -2,7 +2,7 @@
 
 No design is in progress.
 
-The last plan here, one scaling system for screen and output (2-D
-renderer), shipped in 1.2.1. Its decisions are recorded in CHANGELOG.md
-(1.2.1) and in the comments at the top of `bernardyn/renderers/plot2d.py`;
-the full proposal is in git history (`git show 9d6a9bc:PLAN.md`).
+The last plan here (one curve list with a task-oriented inspector; residuals
+in a linked panel) shipped on branch `chore/todo-defects-housekeeping` and is
+recorded in CHANGELOG.md (Unreleased). The full plan is in git history
+(`git show d72653a:PLAN.md`).

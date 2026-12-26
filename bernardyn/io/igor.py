@@ -9,6 +9,10 @@ from pathlib import Path
 
 from bernardyn.core.models import Dataset, Workspace
 
+__all__ = [
+    "export_datasets_to_h5xp",
+]
+
 
 def export_datasets_to_h5xp(
     path: str | Path,

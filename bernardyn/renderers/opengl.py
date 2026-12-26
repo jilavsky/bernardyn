@@ -20,6 +20,7 @@ from bernardyn.gui._qt import (
     QByteArray,
     QColor,
     QImage,
+    QImageWriter,
     QIODevice,
     QLabel,
     QMatrix4x4,
@@ -27,6 +28,13 @@ from bernardyn.gui._qt import (
     QVBoxLayout,
     QWidget,
 )
+
+__all__ = [
+    "BOX_X",
+    "BOX_Z",
+    "OpenGLPlotWidget",
+    "opengl_available",
+]
 
 log = logging.getLogger(__name__)
 
@@ -149,7 +157,7 @@ class OpenGLPlotWidget(QWidget):
         self._renderer_data: dict[str, np.ndarray] = {}
         self.render_warnings: list[str] = []
 
-    def render(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
+    def render_graph(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
         self._graph = graph
         self._snapshots = dict(snapshots)
         # The 3D renderers draw no annotations.  Say so rather than dropping
@@ -209,7 +217,7 @@ class OpenGLPlotWidget(QWidget):
             self._add_axes(len(visible), graph.x_axis.color)
 
     # Deliberately not named ``update``: that is Qt's own repaint slot.
-    apply_graph = render
+    apply_graph = render_graph
 
     def _display_coordinates(
         self, graph: GraphDocument, snapshot: PlotSeries
@@ -256,7 +264,10 @@ class OpenGLPlotWidget(QWidget):
         spacing = float(graph.renderer_config.get("spacing", 1.0))
         configured = graph.renderer_config.get("series_positions", {})
         return np.asarray(
-            [float(configured.get(view.id, index)) * spacing for index, (view, _) in enumerate(visible)],
+            [
+                float(configured.get(view.id, index)) * spacing
+                for index, (view, _) in enumerate(visible)
+            ],
             dtype=float,
         )
 
@@ -409,8 +420,8 @@ class OpenGLPlotWidget(QWidget):
         image.setDotsPerMeterX(round(dpi / 0.0254))
         image.setDotsPerMeterY(round(dpi / 0.0254))
         image_format = destination.suffix.lstrip(".").upper() or "PNG"
-        if image_format == "SVG":
-            raise ValueError("3-D graphs are exported as PNG or JPEG, not SVG")
+        if image_format in {"SVG", "PDF"}:
+            raise ValueError("3-D graphs are exported as PNG, JPEG or TIFF, not SVG or PDF")
         handle = tempfile.NamedTemporaryFile(
             prefix=f".{destination.name}.", suffix=".tmp", dir=destination.parent, delete=False
         )
@@ -418,7 +429,14 @@ class OpenGLPlotWidget(QWidget):
         handle.close()
         try:
             quality = 95 if image_format in {"JPG", "JPEG"} else -1
-            if not image.save(str(temporary), image_format, quality):
+            if image_format in {"TIF", "TIFF"}:
+                writer = QImageWriter(str(temporary), b"tiff")
+                writer.setCompression(1)  # LZW, as the 2-D renderer
+                written = writer.write(image)
+                del writer
+            else:
+                written = image.save(str(temporary), image_format, quality)
+            if not written:
                 raise OSError(f"could not save OpenGL image to {destination}")
             os.replace(temporary, destination)
         except Exception:

@@ -46,9 +46,17 @@ The data selector from **Open folder…**: files (1), the checked I(Q) data (2) 
 ```
 
 The selector recognises HDF5/NXcanSAS (`.h5`, `.hdf5`, `.hdf`, `.nxs`) and
-two-to-four-column text data (`.dat`, `.txt`, `.csv`). For HDF5 files, choose
+two-to-four-column text data (`.dat`, `.txt`, `.csv`; columns separated by
+spaces, tabs or commas, or by semicolons with decimal commas as European
+spreadsheets write them). For HDF5 files, choose
 the desired 1-D datasets. Bernardyn remembers the chosen dataset layout and
 can reuse that choice for later files with the same structure.
+
+Files are read in the background, so a slow network drive does not freeze the
+window: the lists show **Reading …** until a file is read, and **Add** first
+reads every selected file. **Cancel loading** stops reading. When some files
+cannot be loaded, one summary lists them; **Retry** loads them again (for
+example after the drive reconnects).
 
 For a standard NXcanSAS path such as
 `/entry/PP15_25C_1min/sasdata`, the curve and default legend label is
@@ -107,6 +115,20 @@ Kratky view), the panel says so instead. Axes left on automatic range widen
 to show the preview and return afterwards; fixed ranges are kept. Preview
 works in 2D graphs.
 
+Above **Add to graph**, a line says what the buttons will do: how many
+files, how many I(Q) data sets and saved result kinds will be added, and to
+which graph; with series selected in the Data browser, which file replaces
+which series (or why Replace cannot pair them). Up to 50 selected files are
+read ahead in the background for this count.
+
+**Watch folder** (off by default) is for data being collected: every 5 s,
+while the File browser is visible, it looks for new, removed and changed
+files in the shown folder (and its listed subfolders), keeping the
+selection and scroll position. A changed file, for example one still being
+written, is read again when it is next shown or added. The panel says how
+many files arrived. The check runs in the background, so a slow network
+drive does not freeze the window.
+
 ```{figure} img/user-guide/user-guide-02-preview.png
 :alt: Main window: the graph holds the Al-Mg-Si curve in blue; Rh1_0085.h5 is selected in the File browser with Preview in graph checked, and its curve is drawn as a grey dashed line that is not in the legend or the Data browser.
 :width: 100%
@@ -133,14 +155,30 @@ described in {ref}`window-tour-panels`.
 (user-guide-display)=
 ## Choose what is displayed
 
-The left **Data browser — active graph** controls the order in which curves are
-drawn. Its **Show** selector can narrow the list to ordinary SAS data or the
-measured, fit, component, residual, and distribution roles of saved pyIrena
-results. Filtering only changes the list; it
-does not hide or remove a curve from the graph. Drag rows within the unfiltered
-list to change drawing order, or select rows and use **Remove selected from
-graph** to hide them from that graph. Removing a row does not delete the
-canonical dataset from the workspace.
+The **Data browser — active graph** is the list of the graph's curves. Each
+row shows its number, label, kind and point count, and a check box that shows
+or hides the curve. Select rows to edit them in the Graph inspector's
+**Series** tab. Its **Show** selector can narrow the list to ordinary SAS data
+or the measured, fit, component, residual, and distribution roles of saved
+pyIrena results. Filtering only changes the list; it does not hide or remove a
+curve from the graph.
+
+- **Space** shows or hides the selected curves; **Delete** removes them from
+  the graph (the dataset stays in the workspace); **Ctrl+↑/↓** (or **Up** and
+  **Down**, or dragging rows in the unfiltered list) changes the drawing and
+  legend order.
+- Right-click a selection for **Check selected**, **Uncheck selected**, **Move
+  up/down**, **Remove from graph**, **Copy selected to…** and **Move selected
+  to…**.
+- On a screen narrower than 1600 px the Data browser opens above the Graph
+  inspector, the list over its editor, so the graph keeps most of a laptop
+  window; **View → Reset panel layout** puts the panels back to this default.
+Curves on one graph must share what the X axis shows: Q curves (data, fits,
+residuals) go together, size distributions against radius go together. Add,
+Copy, Move and Add from workspace refuse a curve that does not fit and say
+why (use another graph or a new one); Add from workspace lists only curves
+that fit. Replace needs data of the same kind as the series it replaces.
+
 Use **Add from workspace…** to tick one or more loaded catalog datasets,
 including imported result curves, and place them in the active graph without
 reading their source files again. Each entry names its kind (for example
@@ -198,11 +236,11 @@ one Undo step.
 
 Use **Graph → New 2D graph** or Ctrl/Cmd+Shift+N to create a 2-D graph quickly.
 
-The inspector's **Datasets** tab lists the same curves with the per-series
-and legend controls ({ref}`window-tour-panels`; a recovered or misplaced panel
-is also covered there).
+The inspector's **Series** tab edits the curves selected in the Data browser
+({ref}`window-tour-panels`; a recovered or misplaced panel is also covered
+there). Opacity and the error-bar caps, width and colour are under **More**.
 
-- Click a row to edit its style, legend label, visible Q range, multiplier,
+- Select a row to edit its style, legend label, visible Q range, multiplier,
   and offset. As in Irena, the **multiplier scales the intensity** (and its
   uncertainty) before the view is computed, so in a Guinier view it shifts
   ln(I) without changing the slope (Rg). The **offset** is added to the plotted
@@ -210,11 +248,38 @@ is also covered there).
 - Use **Shift-click** to select a contiguous block of rows.
 - Use **Command-click** on macOS or **Ctrl-click** on Windows/Linux to add or
   remove individual rows from the selection.
-- Right-click a selected group and choose **Check selected** or **Uncheck
-  selected** to show or hide the whole selection.
-- Use the **Legend** group to show, position, frame, and arrange the legend.
-  Its text uses the Graph tab's font family, its color matches the axes, and
-  its marker size can be made independent of the plotted markers.
+- A view that needs parameters (the dimensionless Kratky view's I₀ and Rg)
+  shows them under **View parameters** for the current row: the value, its
+  unit (I₀ in the data's intensity unit, Rg in Å) and where it came from
+  (the file's pyIrena Simple Fits result, the data's metadata, or entered).
+  Edit a value to change it for that series only.
+- A curve from a saved pyIrena result shows **Result**: the analysis,
+  program and time, χ² and the values read first in Irena (Unified Fit
+  levels' Rg, G, B, P; Size Distribution volume fraction and Rg; Simple Fits
+  parameters …).
+- Symbols: circle, square, four triangles, diamond, pentagon, hexagon, star,
+  plus and cross; uncheck **Filled** for open symbols (a 1 pt outline).
+- **Graph → Series presets** recolours the whole graph: **Color** (eight
+  cycling colours), **Black and white** (line styles and symbols), or a
+  continuous scale (rainbow, turbo, spectral, viridis) from the first curve
+  to the last. The curves of one saved pyIrena result file (its data, fit
+  and components) get one colour, so each sample stays recognisable.
+- With several rows selected, a style, colour, multiplier, offset or Q-range
+  edit is applied to all of them as one Undo step. Only the value you change
+  is set: changing the line width keeps each series' symbol and colour. The
+  controls show the current row; a note below lists the values that differ
+  among the selected series. The legend label is edited for the current row
+  only.
+- The **Legend** group on the **Page** tab shows, positions, frames and
+  arranges the legend.
+  Drag the legend with the mouse to put it anywhere in the plot area; the
+  place is saved with the graph and used in exports (Undo puts it back).
+  Choosing a corner in **Position** returns it to that corner.
+  Its text uses the Page tab's font family, its color matches the axes, and
+  each legend marker has its curve's symbol size (**Symbol size: Same as
+  series**), never smaller than 4 pt so tiny data markers stay readable;
+  choose **Fixed** for one size for every entry. Graphs saved before 1.4 keep
+  their fixed legend markers.
 - In the per-dataset **Show errors** controls, choose intensity uncertainty
   (**Y**) and Q resolution (**X**) independently. Enable **Caps** to draw
   conventional end caps on the selected error bars; **Size** controls their
@@ -234,14 +299,18 @@ is also covered there).
 (user-guide-edit)=
 ## Edit a graph
 
-Use the **Graph** tab in the right-side inspector for graph-wide settings.
+Use the **Axes** tab (view, labels, log axes, ranges, grid; tick style, box
+axes, axis colour and the residual panel under **More**) and the **Page** tab (title, fonts,
+legend, output size; description, notes and background under **More**) in
+the right-side inspector for graph-wide settings.
 
 - Choose 2-D, 3-D waterfall, or 3-D surface rendering. Before Bernardyn
   opens a 3-D view, it checks whether Qt can create the necessary OpenGL/GLX
   context. On remote or headless X sessions where that is unavailable,
   Bernardyn remains open and shows a 2-D offset-waterfall fallback instead;
   the status bar explains why and the 3-D graph settings are retained.
-- Set axis labels, logarithmic axes, automatic or fixed ranges, grid lines,
+- Set axis labels, logarithmic axes, automatic or fixed ranges, grid lines
+  (major lines; check **Minor lines** for lines at the minor ticks too),
   axis colour, and width. Titles, axis labels and legend labels are shown as
   typed, except for the tags `<sup>`, `<sub>`, `<i>`, `<b>` (used in pairs)
   and `<br>`: `I·q<sup>4</sup>` gives a superscript 4. A fixed range may give only a minimum or only a
@@ -249,9 +318,23 @@ Use the **Graph** tab in the right-side inspector for graph-wide settings.
   positive; an edit that breaks this is refused with an explanation below
   the range fields. Numeric arrow controls redraw while they are used,
   at no more than five updates per second; pressing Enter applies immediately.
+  Repeated changes of one kind (holding an arrow, several quick edits) are
+  one Undo step; after a pause of 1.5 s the next change is a new step.
 - **Autoscale** enables both automatic axes and immediately fits the displayed
-  data. Presentation-only choices such as grid, legend, or tick-label settings
-  preserve an interactive zoom instead of refitting the graph.
+  data (also **Graph → Autoscale axes**, Ctrl+Shift+A). Presentation-only
+  choices such as grid, legend, or tick-label settings preserve an
+  interactive zoom instead of refitting the graph.
+- A mouse zoom is only a view: it is not saved and exports show the graph's
+  own range. **Use zoom** (or **Graph → Use current zoom as axis limits**,
+  Ctrl+Shift+L) keeps it, storing the visible range as fixed limits rounded
+  to four significant digits; Undo returns to the previous range.
+- **Tick style** per axis: **Auto** chooses the notation from the range
+  (`0.01`, `0.1` but `10³`, `10⁴` on log axes); **10ⁿ / ×10ⁿ** labels every
+  log tick as a power of ten and gives a linear axis a common `×10ⁿ` after
+  its label (`0, 1, 2 … (×10⁴)`); **Plain** writes decimal numbers.
+- While the mouse is over a 2-D plot, the right of the status bar shows the
+  cursor's X and Y and, near a data point, that point's series, source row,
+  values and uncertainty (`sampleA, row 10: q = 0.0123 Å⁻¹, Intensity = 456 ± 12 cm⁻¹`).
 - Right-click the plot and choose **View All** to see all data without
   changing the graph: it fits every visible curve on both axes, ignoring
   fixed axis limits. If limits are set, the status bar says so; they return
@@ -293,6 +376,30 @@ styles in order, colour included; when the graph has more series than the
 template has styles, the styles repeat. A template saved from a one-curve
 graph therefore gives every curve the same colour: save the template from a
 graph with as many curves as you plot, or apply a series preset afterwards.
+**Templates → Apply template, choose parts…** applies only what you check:
+series styles, axis appearance and page (checked by default: the template's
+look), view, title and label text, annotations. Without **View** each axis
+keeps its log/linear choice, range and label.
+Templates are files in `~/.bernardyn/templates` (on Windows
+`C:\Users\<you>\.bernardyn\templates`), next to Bernardyn's settings and log.
+Templates saved by versions before 1.4 are copied there once; the old folder
+is left as it was.
+
+### Residuals in a panel below the graph
+
+A graph that shows a fit and its residuals can draw the residuals in a panel
+under the main plot: **Axes → More → Residuals in a panel below**. Both share
+one X axis, zoom together and line up exactly; the X numbers and label sit
+under the panel, the residual axis is linear with a zero line, and **Height**
+sets the panel's share of the plot (10–70 %, default 30 %). The legend and
+annotations belong to the main plot. Screen, PNG/JPEG/TIFF, PDF/SVG,
+clipboard and print show the two panels as one figure at the page size.
+
+To get the residuals onto the data's graph, check **Data + fit** and
+**Residuals** for the file when adding it, then **Copy selected to…** the
+residual curve into the data graph (or use **Add from workspace…**). Headless
+recipes do this for you: `Presentation(residual_panel=True)` on a
+`*_data_fit` recipe, `--residual-panel`, or MCP `residual_panel: true`.
 
 (user-guide-annotations)=
 ## Add and refine annotations
@@ -350,6 +457,14 @@ window, or to bring its existing window to the front. **File → New window**
 opens a blank workspace, and **Open workspace in new window…** opens a chosen
 package alongside the current one.
 
+A package can also be opened by dropping it anywhere on the window, or from
+the command line (`bernardyn sample.bernardyn.h5`); on macOS also by
+double-click or **Open With** when Bernardyn is the chosen application. It
+opens in the current window when that window is new and empty, otherwise in
+its own window (or the window that already has it), so nothing unsaved is
+replaced. Dropped data files and folders are imported into the current graph
+as before. A package named at start-up opens instead of the last workspace.
+
 Several different workspace packages can be edited at once. Bernardyn locks a
 package for the lifetime of its editing window, including across separate app
 processes, so the same package cannot be silently edited and saved from two
@@ -368,7 +483,7 @@ graph…** opens the system print dialog and prints the same graph image while
 preserving its aspect ratio.
 
 **Output (in)**, **Output (px)** and **Output DPI** control the size and
-resolution of exported PNG/JPEG/SVG files, the clipboard image, printing and
+resolution of exported PNG/JPEG/TIFF files, the page size of SVG/PDF files, the clipboard image, printing and
 the stored package preview. Pixels are always inches × DPI. Editing inches or
 DPI recalculates the pixels; editing pixels keeps the DPI and recalculates
 the inches.
@@ -402,7 +517,8 @@ demand; the preview window can be closed independently and has its own
 - **Actual pixels** shows one image pixel per screen pixel, for checking
   pixel detail. At 300 dpi this is three to four times the physical size.
 
-Use the export actions for images (PNG/JPEG/SVG), displayed data (CSV/Igor
+Use the export actions for images (PNG, JPEG and TIFF raster; PDF and SVG vector, 2-D graphs only; the
+page of a PDF is exactly the figure's output size), displayed data (CSV/Igor
 ITX), or canonical datasets (Igor H5XP). These exports serve different
 purposes and do not replace a Bernardyn workspace package. CSV and ITX export
 the visible curves by default; hide a curve to omit it from a displayed-data

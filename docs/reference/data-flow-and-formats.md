@@ -26,7 +26,7 @@ exact plotted values in an archive.
 % CHECK(Jan): the table leaves out `.hdf`, which the data selector, the File browser and the
 % Add data… file filter accept (testData/LnG_0103.hdf loads); the user guide lists it.
 | `.h5`, `.hdf5`, `.nxs` | Source HDF5/NXcanSAS data. Bernardyn discovers selectable 1-D entries and does not modify the file. |
-| `.dat`, `.txt`, `.csv` | Source text data with two to four columns. Intensity is in arbitrary units (text states no unit). |
+| `.dat`, `.txt`, `.csv` | Source text data with two to four columns (space, tab, comma, or semicolon with decimal commas). Intensity is in arbitrary units (text states no unit). Zero or negative uncertainties are replaced by the missing-uncertainty fraction × I and the curve is marked partly estimated. |
 | `.bernardyn.h5` | Native portable graph or workspace package. Open with **File → Open package…**. |
 | `.h5xp` | Igor/PyIrena data export only; not a Bernardyn graph package. |
 | `.bernardyn-template.json` | Data-free formatting template. |

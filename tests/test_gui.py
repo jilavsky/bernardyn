@@ -89,6 +89,7 @@ def test_pyirena_distribution_import_creates_a_typed_linear_graph(qapp, monkeypa
         lambda *args: ([str(fixture)], ""),
     )
     window._import_result_selection([fixture], {"size_distribution": ("volume_distribution",)})
+    window.wait_for_jobs()
     assert len(window.controller.workspace.graphs) == 2
     graph = window.controller.workspace.graphs[-1]
     assert graph.x_axis.label == "Radius [Å]"
@@ -110,6 +111,7 @@ def test_pyirena_waxs_import_uses_linear_axes_and_includes_peaks(qapp, monkeypat
         lambda *args: ([str(fixture)], ""),
     )
     window._import_result_selection([fixture], {"waxs_peakfit": ("iq",)})
+    window.wait_for_jobs()
     graph = window.controller.workspace.graphs[0]
     assert not graph.x_axis.log and not graph.y_axis.log
     assert len(graph.series) == 10
@@ -131,10 +133,15 @@ def test_2d_canvas_previews_output_aspect_with_canvas_coloured_right_standoff(qa
     page = GraphPage(graph)
     page.resize(800, 400)
     page.show()
-    page.render(graph, {})
+    page.render_graph(graph, {})
     qapp.processEvents()
     assert page.renderer.geometry().right() < page.canvas.width() - 1
-    assert page.canvas.palette().color(page.canvas.backgroundRole()).getRgb() == (220, 230, 240, 255)
+    assert page.canvas.palette().color(page.canvas.backgroundRole()).getRgb() == (
+        220,
+        230,
+        240,
+        255,
+    )
     # The graph fills the requested 2:1 shape, while the canvas keeps a clear
     # right-side background margin for the boxed right axis.
     geometry = page.renderer.geometry()
@@ -186,7 +193,10 @@ def test_recent_workspaces_are_deduplicated_and_emit_the_selected_path(qapp, tmp
 
     window._populate_recent_workspaces_menu()
     actions = window.recent_workspaces_menu.actions()
-    assert window.user_state.get("recent_workspace_paths") == [str(first.resolve()), str(second.resolve())]
+    assert window.user_state.get("recent_workspace_paths") == [
+        str(first.resolve()),
+        str(second.resolve()),
+    ]
     actions[0].trigger()
     assert selected == [first.resolve()]
     window.close()
@@ -224,7 +234,9 @@ def test_lock_from_another_computer_is_only_broken_when_asked(qapp, tmp_path, mo
     window = MainWindow()
     window.user_state = UserState(tmp_path / "preferences.json")
     owners = []
-    monkeypatch.setattr(window, "_ask_break_lock", lambda target, owner: owners.append(owner) or False)
+    monkeypatch.setattr(
+        window, "_ask_break_lock", lambda target, owner: owners.append(owner) or False
+    )
     assert not window.open_workspace(package_path)
     assert owners == ["bernardyn (process 4242) on beamline-pc"]
     assert lock_path.read_text().startswith("4242")
@@ -298,11 +310,8 @@ def test_dataset_filters_apply_to_the_browser_and_inspector(qapp):
     assert window.dataset_list.count() == 1
     assert "model" in window.dataset_list.item(0).text()
     assert not window.dataset_list.dragEnabled()
-    window.inspector.series_filter.setCurrentIndex(
-        window.inspector.series_filter.findData("unified_fit_fit")
-    )
-    assert window.inspector.series_list.count() == 1
-    assert window.inspector.series_splitter.count() == 2
+    # The Data browser is the one list; its rows show and hide curves.
+    assert window.dataset_list.item(0).flags() & Qt.ItemFlag.ItemIsUserCheckable
     window.controller.workspace.dirty = False
     window.close()
 
@@ -373,14 +382,17 @@ def test_folder_selector_uses_pyirena_style_type_filter_and_sort(qapp, tmp_path)
     nested.mkdir()
     (nested / "curve.dat").touch()
     assert {path.name for path in files_in_folder(tmp_path, "hdf5")} == {
-        "sample_30C_02.h5", "sample_20C_01.h5"
+        "sample_30C_02.h5",
+        "sample_20C_01.h5",
     }
     assert [path.name for path in sort_paths(files_in_folder(tmp_path, "hdf5"), 2)] == [
-        "sample_20C_01.h5", "sample_30C_02.h5"
+        "sample_20C_01.h5",
+        "sample_30C_02.h5",
     ]
     assert make_file_matcher("20C|notes")("sample_20C_01.h5")
     assert make_file_matcher("20C|notes")("notes.txt")
     assert not make_file_matcher("20C|notes")("sample_30C_02.h5")
+
     def discover(path):
         return [
             ScatteringLocation(
@@ -400,14 +412,15 @@ def test_folder_selector_uses_pyirena_style_type_filter_and_sort(qapp, tmp_path)
     dialog = DataFileSelectorDialog(tmp_path, discover)
     dialog.filter.setText("20C")
     visible = [
-        dialog.list.item(index).text()
-        for index in range(dialog.list.count())
-        if not dialog.list.item(index).isHidden()
+        dialog.file_list.item(index).text()
+        for index in range(dialog.file_list.count())
+        if not dialog.file_list.item(index).isHidden()
     ]
     assert visible == ["sample_20C_01.h5"]
     dialog._select_all_visible()
     assert [path.name for path in dialog.selected_paths()] == ["sample_20C_01.h5"]
     dialog.file_list.setCurrentRow(0)
+    dialog.selector.wait_for_reads()
     assert dialog.data_list.count() == 2
     assert all(
         dialog.data_list.item(index).checkState() == Qt.CheckState.Unchecked
@@ -419,6 +432,7 @@ def test_folder_selector_uses_pyirena_style_type_filter_and_sort(qapp, tmp_path)
     ]
     dialog.filter.clear()
     dialog.file_list.setCurrentRow(1)
+    dialog.selector.wait_for_reads()
     assert dialog.data_list.item(1).checkState() == Qt.CheckState.Checked
     dialog.close()
     direct = DataFileSelectorDialog(tmp_path, discover, paths=[tmp_path / "sample_20C_01.h5"])
@@ -440,6 +454,7 @@ def test_folder_selector_records_the_visible_single_curve_default(qapp, tmp_path
     dialog = DataFileSelectorDialog(tmp_path, lambda _: locations, paths=[path])
     dialog.file_list.item(0).setSelected(True)
     dialog.file_list.setCurrentRow(0)
+    dialog.selector.wait_for_reads()
     assert dialog.data_list.item(0).checkState() == Qt.CheckState.Checked
     assert dialog.selected_locations() == locations
     dialog.close()
@@ -469,7 +484,9 @@ def test_active_graph_dataset_list_removes_series_and_preserves_catalog(qapp):
 
 def test_2d_page_renders_and_exports_png_and_svg(qapp, tmp_path):
     window = MainWindow()
-    dataset = Dataset(q=np.geomspace(0.001, 1, 100), intensity=np.geomspace(1000, 1, 100), label="sample")
+    dataset = Dataset(
+        q=np.geomspace(0.001, 1, 100), intensity=np.geomspace(1000, 1, 100), label="sample"
+    )
     window.controller.add_dataset(dataset)
     graph = window.controller.workspace.graphs[0]
     graph = replace(graph, width_px=640, height_px=480, width_in=6.4, height_in=4.8, dpi=100)
@@ -548,7 +565,7 @@ def test_initial_layout_refreshes_width_dependent_peak_downsampling(qapp):
     widget = Plot2DWidget()
     widget.resize(80, 400)
     widget.show()
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     qapp.processEvents()
 
     # A fresh GraphPage is initially this narrow until its tab has been laid
@@ -601,18 +618,14 @@ def test_log_axis_labels_do_not_keep_stale_si_scaling_after_rerender(qapp):
     widget = Plot2DWidget()
     # The second render previously reused the first view's SI scale, causing
     # x labels 1000x too large and y labels 1e-9 too small.
-    widget.render(graph, controller.snapshots[graph.id])
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     x_axis = widget.getPlotItem().getAxis("bottom")
     y_axis = widget.getPlotItem().getAxis("left")
     assert x_axis.autoSIPrefixScale == 1.0
     assert y_axis.autoSIPrefixScale == 1.0
-    assert x_axis.tickStrings([-4, -3, -2, -1], 1.0, 1.0) == [
-        "0.0001", "0.001", "0.01", "0.1"
-    ]
-    assert y_axis.tickStrings([0, 3, 6, 9], 1.0, 1.0) == [
-        "1", "10³", "10⁶", "10⁹"
-    ]
+    assert x_axis.tickStrings([-4, -3, -2, -1], 1.0, 1.0) == ["0.0001", "0.001", "0.01", "0.1"]
+    assert y_axis.tickStrings([0, 3, 6, 9], 1.0, 1.0) == ["1", "10³", "10⁶", "10⁹"]
     widget.close()
 
 
@@ -638,11 +651,11 @@ def test_legend_uses_graph_typography_axis_colour_and_own_symbol_size(qapp):
     graph = replace(
         original,
         x_axis=replace(original.x_axis, color=(15, 80, 150, 255)),
-        legend=LegendSpec(symbol_size=16),
+        legend=LegendSpec(symbol_size=16, symbol_size_mode="fixed"),
         typography=TypographySpec(family="Arial", legend_size=12),
     )
     widget = Plot2DWidget()
-    widget.render(graph, controller.snapshots[original.id])
+    widget.render_graph(graph, controller.snapshots[original.id])
     legend = widget._legend
     assert legend is not None
     sample, label = legend.items[0]
@@ -666,12 +679,14 @@ def test_restyling_a_curve_in_place_repaints_the_legend_swatch(qapp):
     graph = replace(original, legend=LegendSpec(visible=True))
     snapshots = controller.snapshots[original.id]
     widget = Plot2DWidget()
-    widget.render(graph, snapshots)
+    widget.render_graph(graph, snapshots)
     sample, _ = widget._legend.items[0]
     repaints = []
     sample.update = lambda *args: repaints.append(1)
     series = graph.series[0]
-    recolored = graph.replace_series([replace(series, style=replace(series.style, color=(1, 2, 3, 255)))])
+    recolored = graph.replace_series(
+        [replace(series, style=replace(series.style, color=(1, 2, 3, 255)))]
+    )
     widget.apply_graph(recolored, snapshots)
     assert widget._legend.items[0][0] is sample  # restyled in place, not rebuilt
     assert repaints
@@ -683,11 +698,11 @@ def test_presentation_change_does_not_reset_the_interactive_view_range(qapp):
     controller.add_dataset(Dataset(q=[1, 2, 3, 4], intensity=[1, 4, 9, 16]))
     graph = controller.workspace.graphs[0]
     widget = Plot2DWidget()
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     widget.getPlotItem().vb.setRange(xRange=(1.5, 2.5), yRange=(3, 6), padding=0)
     before = widget.getPlotItem().vb.viewRange()
     changed = replace(graph, x_axis=replace(graph.x_axis, minor_tick_labels=True))
-    widget.render(changed, controller.snapshots[graph.id])
+    widget.render_graph(changed, controller.snapshots[graph.id])
     after = widget.getPlotItem().vb.viewRange()
     assert after[0] == pytest.approx(before[0])
     assert after[1] == pytest.approx(before[1])
@@ -720,30 +735,34 @@ def test_error_bars_can_independently_show_x_y_and_caps(qapp):
     )
     original = controller.workspace.graphs[0]
     series = original.series[0]
-    graph = original.replace_series((
-        replace(
-            series,
-            style=replace(series.style, show_error_bars=True, error_caps=True),
-        ),
-    ))
+    graph = original.replace_series(
+        (
+            replace(
+                series,
+                style=replace(series.style, show_error_bars=True, error_caps=True),
+            ),
+        )
+    )
     widget = Plot2DWidget()
-    widget.render(graph, controller.snapshots[original.id])
+    widget.render_graph(graph, controller.snapshots[original.id])
     errors = widget._error_items[series.id]
     assert len(errors) == 2
     assert any(error.opts["top"] is not None and error.opts["beam"] > 0 for error in errors)
     assert any(error.opts["left"] is not None and error.opts["beam"] > 0 for error in errors)
-    y_only = graph.replace_series((
-        replace(
-            series,
-            style=replace(
-                series.style,
-                show_error_bars=True,
-                show_x_error_bars=False,
-                show_y_error_bars=True,
+    y_only = graph.replace_series(
+        (
+            replace(
+                series,
+                style=replace(
+                    series.style,
+                    show_error_bars=True,
+                    show_x_error_bars=False,
+                    show_y_error_bars=True,
+                ),
             ),
-        ),
-    ))
-    widget.render(y_only, controller.snapshots[original.id])
+        )
+    )
+    widget.render_graph(y_only, controller.snapshots[original.id])
     assert len(widget._error_items[series.id]) == 1
     assert widget._error_items[series.id][0].opts["top"] is not None
     widget.close()
@@ -769,7 +788,7 @@ def test_legend_controls_are_grouped_with_datasets_and_autoscale_is_available(qa
     inspector = window.inspector
     assert inspector.autoscale.text() == "Autoscale"
     assert inspector.legend.parent().title() == "Legend"
-    assert inspector.legend.parent().parent().title() == "Datasets in graph"
+    assert inspector.legend.parent().parent().title() == "Page"
     window.close()
 
 
@@ -824,12 +843,13 @@ def test_dataset_inspector_bulk_visibility_uses_extended_selection(qapp):
     window = MainWindow()
     for label in ("one", "two", "three"):
         window.controller.add_dataset(Dataset(q=[1, 2], intensity=[3, 4], label=label))
-    window._sync_inspector()
-    series_list = window.inspector.series_list
+    window._refresh_dataset_list()
+    series_list = window.dataset_list
     assert series_list.selectionMode() == QAbstractItemView.SelectionMode.ExtendedSelection
+    series_list.clearSelection()
     series_list.item(0).setSelected(True)
     series_list.item(2).setSelected(True)
-    window.inspector._set_selected_series_visibility(False)
+    window._set_selected_visibility(False)
     graph = window.controller.workspace.graphs[0]
     assert [series.visible for series in graph.series] == [False, True, False]
     assert [series_list.item(index).checkState() for index in range(3)] == [
@@ -847,10 +867,10 @@ def test_dataset_visibility_toggle_preserves_inspector_list_scroll_position(qapp
         window.controller.add_dataset(Dataset(q=[1, 2], intensity=[3, 4], label=f"curve {index}"))
     window.resize(1200, 800)
     window.show()
-    window._sync_inspector()
+    window._refresh_dataset_list()
     qapp.processEvents()
 
-    series_list = window.inspector.series_list
+    series_list = window.dataset_list
     item = series_list.item(32)
     series_list.scrollToItem(item, QAbstractItemView.ScrollHint.PositionAtCenter)
     qapp.processEvents()
@@ -884,7 +904,15 @@ def test_inspector_tabs_and_annotations_default_inside_data_and_render(qapp):
     window.controller.update_graph(graph, recompute=True)
     window._render_graph(graph.id)
     window._sync_inspector()
-    assert window.inspector.tabs.count() == 4
+    tabs = window.inspector.tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == [
+        "Series",
+        "Axes",
+        "Page",
+        "Annotations",
+        "3D",
+    ]
+    assert not tabs.isTabVisible(4)  # 3D only for 3-D graphs
     position, end = window.inspector._annotation_defaults()
     assert position == (15, 150)
     assert end == (17, 170)
@@ -893,7 +921,9 @@ def test_inspector_tabs_and_annotations_default_inside_data_and_render(qapp):
     window._render_graph(graph.id)
     page = window.tabs.currentWidget()
     assert isinstance(page, GraphPage)
-    text_items = [item for item in page.renderer.getPlotItem().items if isinstance(item, pg.TextItem)]
+    text_items = [
+        item for item in page.renderer.getPlotItem().items if isinstance(item, pg.TextItem)
+    ]
     assert len(text_items) == 1
     # Above every curve, and offset by the annotation's own z_order.
     assert text_items[0].zValue() == 100_010  # base overlay z + default z_order
@@ -933,7 +963,7 @@ def test_2d_update_replaces_recomputed_snapshot_data(qapp):
     graph = window.controller.workspace.graphs[0]
     snapshot = window.controller.snapshots[graph.id][graph.series[0].id]
     widget = Plot2DWidget()
-    widget.render(graph, {snapshot.series_id: snapshot})
+    widget.render_graph(graph, {snapshot.series_id: snapshot})
     replacement = replace(snapshot, y=np.array([30.0, 40.0]))
     widget.apply_graph(graph, {snapshot.series_id: replacement})
     np.testing.assert_allclose(widget._curve_items[snapshot.series_id].yData, [30, 40])
@@ -945,12 +975,10 @@ def test_2d_update_replaces_recomputed_snapshot_data(qapp):
 def test_opengl_page_falls_back_without_eager_failure(qapp):
     window = MainWindow()
     graph = window.controller.workspace.graphs[0]
-    graph = type(graph).from_dict(
-        {**graph.to_dict(), "renderer_id": "opengl_waterfall"}
-    )
+    graph = type(graph).from_dict({**graph.to_dict(), "renderer_id": "opengl_waterfall"})
     window.controller.update_graph(graph)
     page = GraphPage(graph, renderers=window.renderers)
-    page.render(graph, {})
+    page.render_graph(graph, {})
     assert page.renderer is not None
     page.close()
     window.controller.workspace.dirty = False
@@ -964,7 +992,7 @@ def test_opengl_context_failure_uses_safe_2d_fallback(qapp, monkeypatch):
     )
     graph = GraphDocument(renderer_id="opengl_waterfall")
     page = GraphPage(graph)
-    page.render(graph, {})
+    page.render_graph(graph, {})
     assert isinstance(page.renderer, Plot2DWidget)
     assert page.fallback_reason == "Qt could not create a usable OpenGL/GLX context"
     page.close()
@@ -996,7 +1024,7 @@ def test_opengl_surface_uses_common_non_extrapolated_grid(qapp):
     )
     window.controller.update_graph(graph, recompute=True)
     renderer = OpenGLPlotWidget()
-    renderer.render(graph, window.controller.snapshots[graph.id])
+    renderer.render_graph(graph, window.controller.snapshots[graph.id])
     data = renderer.renderer_data()
     assert data["surface_z"].shape == (32, 2)
     assert data["surface_colors"].shape == (32, 2, 4)
@@ -1022,7 +1050,7 @@ def test_opengl_framebuffer_capture_when_context_is_available(qapp, tmp_path):
         renderer_id="opengl_waterfall",
         renderer_config={"mode": "waterfall", "show_grid": True, "camera": {}},
     )
-    renderer.render(graph, {})
+    renderer.render_graph(graph, {})
     qapp.processEvents()
     preview = renderer.capture_preview(640)
     assert preview.startswith(b"\x89PNG")
@@ -1081,9 +1109,7 @@ def test_every_annotation_kind_reaches_the_canvas(qapp):
             graph,
             x_axis=replace(graph.x_axis, log=False),
             y_axis=replace(graph.y_axis, log=False),
-            annotations=(
-                Annotation(str(kind.value), (2.0, 20.0), end=(2.5, 25.0), text="sample"),
-            ),
+            annotations=(Annotation(str(kind.value), (2.0, 20.0), end=(2.5, 25.0), text="sample"),),
         )
         window.controller.update_graph(graph, recompute=True)
         window._render_graph(graph.id)
@@ -1104,7 +1130,7 @@ def test_every_annotation_kind_reaches_the_canvas(qapp):
 def test_power_law_annotation_is_a_one_decade_draggable_reference_guide(qapp):
     annotation = Annotation(AnnotationKind.POWER_LAW, (0.1, 100), slope=4)
     widget = Plot2DWidget()
-    widget.render(GraphDocument(annotations=(annotation,)), {})
+    widget.render_graph(GraphDocument(annotations=(annotation,)), {})
     guide = next(
         item for item in widget.getPlotItem().items if isinstance(item, DraggablePowerLawGuide)
     )
@@ -1114,7 +1140,9 @@ def test_power_law_annotation_is_a_one_decade_draggable_reference_guide(qapp):
     np.testing.assert_allclose(x, [-1.5, -0.5])
     np.testing.assert_allclose(y, [4, 0], atol=1e-12)
     moved = []
-    widget.powerLawMoved.connect(lambda annotation_id, position: moved.append((annotation_id, position)))
+    widget.powerLawMoved.connect(
+        lambda annotation_id, position: moved.append((annotation_id, position))
+    )
     guide._moved(1, 1)
     assert moved == [(annotation.id, pytest.approx((1.0, 1000.0)))]
     widget.close()
@@ -1131,9 +1159,16 @@ def test_power_law_dialog_uses_a_readable_label_font_default(qapp):
 
 def _residual_curve():
     return GenericCurve(
-        x=[0.01, 0.02, 0.03], y=[-1.0, 0.5, 2.0], label="res", role="residual",
-        x_semantic="scattering_q", y_semantic="normalised_residual", x_label="q",
-        y_label="Normalised residual", x_unit="1/angstrom", y_unit="dimensionless",
+        x=[0.01, 0.02, 0.03],
+        y=[-1.0, 0.5, 2.0],
+        label="res",
+        role="residual",
+        x_semantic="scattering_q",
+        y_semantic="normalised_residual",
+        x_label="q",
+        y_label="Normalised residual",
+        x_unit="1/angstrom",
+        y_unit="dimensionless",
     )
 
 
@@ -1187,7 +1222,9 @@ def test_reset_graph_defaults_keeps_the_scientific_view(qapp, monkeypatch):
     )
     window.controller.set_transform(graph_id, "kratky")
     monkeypatch.setattr(
-        main_window.QMessageBox, "question", lambda *args: main_window.QMessageBox.StandardButton.Yes
+        main_window.QMessageBox,
+        "question",
+        lambda *args: main_window.QMessageBox.StandardButton.Yes,
     )
     window._reset_graph_defaults()
     graph = window.controller.workspace.graph(graph_id)
@@ -1207,10 +1244,13 @@ def test_batch_result_import_groups_each_kind_into_one_graph(qapp, monkeypatch, 
     ]
     window = MainWindow()
     skipped = []
-    monkeypatch.setattr(main_window.QMessageBox, "information", lambda *args: skipped.append(args[2]))
+    monkeypatch.setattr(
+        main_window.QMessageBox, "information", lambda *args: skipped.append(args[2])
+    )
     count = window.undo_stack.count()
 
     window._import_result_selection(files, {"unified_fit": ("iq", "residuals")})
+    window.wait_for_jobs()
 
     iq_graph, residual_graph = window.controller.workspace.graphs
     assert len(iq_graph.series) == 4  # data + fit for each of two files
@@ -1237,9 +1277,12 @@ def test_several_analyses_arrive_in_one_undo_step(qapp, monkeypatch):
         [fixture],
         {"unified_fit": ("residuals",), "size_distribution": ("residuals", "volume_distribution")},
     )
+    window.wait_for_jobs()
     titles = [graph.title for graph in window.controller.workspace.graphs[1:]]
     assert titles == [
-        "Unified Fit residuals", "Size Distribution residuals", "Size Distribution volume distribution"
+        "Unified Fit residuals",
+        "Size Distribution residuals",
+        "Size Distribution volume distribution",
     ]
     # No data + fit: the first new graph is shown.
     assert window._current_graph().title == "Unified Fit residuals"
@@ -1253,8 +1296,10 @@ def test_duplicate_graph_and_remove_unused_data_are_undoable(qapp, monkeypatch):
     window = MainWindow()
     graph_id = window.controller.workspace.active_graph_id
     window.controller.add_datasets(
-        (Dataset(q=[0.01, 0.02], intensity=[2.0, 1.0], label="kept"),
-         Dataset(q=[0.01, 0.02], intensity=[3.0, 1.0], label="dropped")),
+        (
+            Dataset(q=[0.01, 0.02], intensity=[2.0, 1.0], label="kept"),
+            Dataset(q=[0.01, 0.02], intensity=[3.0, 1.0], label="dropped"),
+        ),
         graph_id=graph_id,
     )
     window._rebuild_tabs()
@@ -1266,7 +1311,9 @@ def test_duplicate_graph_and_remove_unused_data_are_undoable(qapp, monkeypatch):
     graph = window.controller.workspace.graph(graph_id)
     window.controller.remove_series(graph_id, graph.series[1].id)
     monkeypatch.setattr(
-        main_window.QMessageBox, "question", lambda *args: main_window.QMessageBox.StandardButton.Yes
+        main_window.QMessageBox,
+        "question",
+        lambda *args: main_window.QMessageBox.StandardButton.Yes,
     )
     window._remove_unused_data()
     assert [item.label for item in window.controller.workspace.datasets.values()] == ["kept"]
@@ -1295,12 +1342,17 @@ def test_data_selector_lists_iq_data_and_results_side_by_side(qapp, tmp_path):
     )
     first = dialog.file_list.findItems("a_sample.h5", Qt.MatchFlag.MatchExactly)[0]
     dialog.file_list.setCurrentItem(first)
+    dialog.selector.wait_for_reads()
     labels = [dialog.results_list.item(i).text() for i in range(dialog.results_list.count())]
     assert "Unified Fit · Residuals" in labels
     assert "Size Distribution · Volume distribution" in labels
-    data_fit = dialog.results_list.findItems("Unified Fit · Data + fit I(Q)", Qt.MatchFlag.MatchExactly)[0]
+    data_fit = dialog.results_list.findItems(
+        "Unified Fit · Data + fit I(Q)", Qt.MatchFlag.MatchExactly
+    )[0]
     assert not data_fit.flags() & Qt.ItemFlag.ItemIsEnabled  # graph is not in the I(Q) view
-    residuals = dialog.results_list.findItems("Unified Fit · Residuals", Qt.MatchFlag.MatchExactly)[0]
+    residuals = dialog.results_list.findItems("Unified Fit · Residuals", Qt.MatchFlag.MatchExactly)[
+        0
+    ]
     residuals.setCheckState(Qt.CheckState.Checked)
     # The checked kind applies to every selected file; files without it add nothing.
     dialog._select_all_visible()
@@ -1308,10 +1360,12 @@ def test_data_selector_lists_iq_data_and_results_side_by_side(qapp, tmp_path):
     # Results alone are enough to accept, although these files hold two I(Q)
     # curves each and none is checked.
     dialog._accept_selection()
+    dialog.selector.wait_for_reads()  # Add reads the selected files first
     assert dialog.result() == dialog.DialogCode.Accepted
     assert dialog.preferences()["result_kinds"] == ["unified_fit/residuals"]
     plain = dialog.file_list.findItems("c_plain.h5", Qt.MatchFlag.MatchExactly)[0]
     dialog.file_list.setCurrentItem(plain)
+    dialog.selector.wait_for_reads()
     assert dialog.results_list.count() == 0
     assert dialog.results_status.text() == "No saved pyIrena results in this file."
     dialog.close()
@@ -1347,8 +1401,12 @@ def test_data_selector_hands_iq_and_results_to_their_loaders(qapp, monkeypatch, 
     window.user_state = UserState(tmp_path / "preferences.json")
     queued, imported = [], []
     monkeypatch.setattr(main_window, "DataFileSelectorDialog", Choice)
-    monkeypatch.setattr(window, "_queue_locations", lambda locations, *args: queued.append(locations))
-    monkeypatch.setattr(window, "_import_result_selection", lambda paths, results: imported.append((paths, results)))
+    monkeypatch.setattr(
+        window, "_queue_locations", lambda locations, *args: queued.append(locations)
+    )
+    monkeypatch.setattr(
+        window, "_import_result_selection", lambda paths, results: imported.append((paths, results))
+    )
     window._open_file_selector(tmp_path)
     assert queued == [["location"]]
     assert imported == [(selected, {"unified_fit": ("residuals",)})]
@@ -1359,6 +1417,7 @@ def test_add_from_workspace_offers_loaded_results_that_fit_the_view(qapp, monkey
     fixture = Path(__file__).parents[1] / "testData" / "Al_Mg_Si__40C_0min_0498.h5"
     window = MainWindow()
     window._import_result_selection([fixture], {"unified_fit": ("iq", "residuals")})
+    window.wait_for_jobs()
     # A new, empty I(Q) graph can take every loaded result curve.
     window._new_graph("plot2d")
     offered = []

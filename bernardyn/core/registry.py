@@ -7,6 +7,12 @@ from collections.abc import Iterable
 from importlib.metadata import entry_points
 from typing import Generic, Protocol, TypeVar
 
+__all__ = [
+    "Identified",
+    "Registry",
+    "T",
+]
+
 
 class Identified(Protocol):
     id: str

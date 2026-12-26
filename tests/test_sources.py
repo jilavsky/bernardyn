@@ -67,8 +67,12 @@ def test_hdf5_source_prefers_sasdata_over_auxiliary_curves(tmp_path):
     path = tmp_path / "auxiliary_and_sasdata.h5"
     with h5py.File(path, "w") as handle:
         for name in (
-            "entry/Blank_data", "entry/QRS_data", "entry/metadata_saxs",
-            "entry/instrument_waxs", "entry/sample/sasdata", "entry/sample_SMR/sasdata",
+            "entry/Blank_data",
+            "entry/QRS_data",
+            "entry/metadata_saxs",
+            "entry/instrument_waxs",
+            "entry/sample/sasdata",
+            "entry/sample_SMR/sasdata",
         ):
             group = handle.create_group(name)
             group.create_dataset("Q", data=[0.1, 0.2])

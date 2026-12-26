@@ -20,7 +20,9 @@ TEST_DATA = Path(__file__).parents[1] / "testData"
 
 
 def _dataset(label: str, scale: float = 1.0) -> Dataset:
-    return Dataset(q=[0.01, 0.02, 0.03], intensity=[3.0 * scale, 2.0 * scale, 1.0 * scale], label=label)
+    return Dataset(
+        q=[0.01, 0.02, 0.03], intensity=[3.0 * scale, 2.0 * scale, 1.0 * scale], label=label
+    )
 
 
 # ---------------------------------------------------------------- controller
@@ -90,9 +92,9 @@ def test_panel_navigates_with_history_favorites_and_recent(qapp, tmp_path):
 
     assert panel.navigate(tmp_path / "run1")
     assert panel.navigate(tmp_path / "run2")
-    assert [panel.selector.file_list.item(i).text() for i in range(panel.selector.file_list.count())] == [
-        "S1_0001.h5"
-    ]
+    assert [
+        panel.selector.file_list.item(i).text() for i in range(panel.selector.file_list.count())
+    ] == ["S1_0001.h5"]
     assert panel.path_edit.text() == str((tmp_path / "run2").resolve())
     panel.go_back()
     assert panel.folder == (tmp_path / "run1").resolve()
@@ -199,6 +201,12 @@ def window(qapp, tmp_path, monkeypatch):
 
 
 def _finish_loads(qapp, window) -> None:
+    # File contents are read in the background before Add/Replace go on.
+    window.files_panel.selector.wait_for_reads()
+    window.thread_pool.waitForDone(20000)
+    for _ in range(10):
+        qapp.processEvents()
+    window.files_panel.selector.wait_for_reads()
     window.thread_pool.waitForDone(20000)
     for _ in range(10):
         qapp.processEvents()
@@ -207,6 +215,8 @@ def _finish_loads(qapp, window) -> None:
 def _select_file(panel, name: str) -> None:
     files = panel.selector.file_list
     files.setCurrentItem(files.findItems(name, Qt.MatchFlag.MatchExactly)[0])
+    # The I(Q) and results lists fill once the file is read in the background.
+    panel.selector.wait_for_reads()
 
 
 def test_file_browser_is_a_dock_next_to_the_data_browser(window, qapp):
@@ -295,7 +305,7 @@ def test_replace_explains_what_is_missing(window, qapp, tmp_path):
 
     window._select_series([window._current_graph().series[1].id])
     panel.request_replace()
-    (_, kwargs), = queued
+    ((_, kwargs),) = queued
     assert kwargs["replace_series_ids"] == (window._current_graph().series[1].id,)
 
 
@@ -316,7 +326,10 @@ def test_drop_on_a_graph_tab_targets_that_graph(window, qapp, tmp_path):
         if browser:
             data.setData(FILE_BROWSER_MIME_TYPE, b"1")
         event = QDropEvent(
-            position, Qt.DropAction.CopyAction, data, Qt.MouseButton.LeftButton,
+            position,
+            Qt.DropAction.CopyAction,
+            data,
+            Qt.MouseButton.LeftButton,
             Qt.KeyboardModifier.NoModifier,
         )
         assert window.eventFilter(bar, event)
@@ -341,7 +354,11 @@ def test_data_plus_fit_follows_the_active_graph_view(window):
 def test_dialog_choices_reach_the_file_browser(window):
     selector = window.files_panel.selector
     selector.adopt_shared_preferences(
-        {"dataset_profiles": {"layout": [1]}, "result_kinds": ["unified_fit/residuals"], "q_unit": "1/nm"}
+        {
+            "dataset_profiles": {"layout": [1]},
+            "result_kinds": ["unified_fit/residuals"],
+            "q_unit": "1/nm",
+        }
     )
     preferences = selector.preferences()
     assert preferences["dataset_profiles"] == {"layout": [1]}
@@ -372,7 +389,9 @@ def test_subfolder_helpers_list_one_level_and_group(tmp_path):
 
     sample = _sample_tree(tmp_path)
     assert [folder.name for folder in child_folders(sample)] == [
-        "Sample_saxs", "Sample_usaxs", "Sample_waxs",
+        "Sample_saxs",
+        "Sample_usaxs",
+        "Sample_waxs",
     ]
     assert display_name(sample / "Sample_saxs" / "CC1_0002.h5", sample) == "Sample_saxs/CC1_0002.h5"
     assert display_name(sample / "notes_0000.h5", sample) == "notes_0000.h5"
@@ -384,11 +403,16 @@ def test_subfolder_helpers_list_one_level_and_group(tmp_path):
     ]
     order_ascending = 6
     assert [p.name for p in sort_paths(paths, order_ascending)] == [
-        "notes_0000.h5", "CC1_0001.h5", "CC1_0003.h5", "CC2_0011.h5",
+        "notes_0000.h5",
+        "CC1_0001.h5",
+        "CC1_0003.h5",
+        "CC2_0011.h5",
     ]
     grouped = sort_paths(paths, order_ascending, group_by_folder=True)
     assert [display_name(p, sample) for p in grouped] == [
-        "notes_0000.h5", "Sample_usaxs/CC1_0001.h5", "Sample_usaxs/CC2_0011.h5",
+        "notes_0000.h5",
+        "Sample_usaxs/CC1_0001.h5",
+        "Sample_usaxs/CC2_0011.h5",
         "Sample_waxs/CC1_0003.h5",
     ]
 
@@ -419,7 +443,9 @@ def test_selector_lists_subfolders_in_the_background(qapp, tmp_path):
 
     selector.filter.setText("CC1")
     assert sorted(_listed(selector, qapp)) == [
-        "Sample_saxs/CC1_0002.h5", "Sample_usaxs/CC1_0001.h5", "Sample_waxs/CC1_0003.h5",
+        "Sample_saxs/CC1_0002.h5",
+        "Sample_usaxs/CC1_0001.h5",
+        "Sample_waxs/CC1_0003.h5",
     ]
     selector._select_all_visible()
     assert len(selector.selected_paths()) == 3
@@ -433,9 +459,12 @@ def test_selector_lists_subfolders_in_the_background(qapp, tmp_path):
     selector.group_by_folder.setChecked(True)
     assert _listed(selector, qapp) == [
         "notes_0000.h5",
-        "Sample_saxs/CC1_0002.h5", "Sample_saxs/CC2_0012.h5",
-        "Sample_usaxs/CC1_0001.h5", "Sample_usaxs/CC2_0011.h5",
-        "Sample_waxs/CC1_0003.h5", "Sample_waxs/CC2_0013.h5",
+        "Sample_saxs/CC1_0002.h5",
+        "Sample_saxs/CC2_0012.h5",
+        "Sample_usaxs/CC1_0001.h5",
+        "Sample_usaxs/CC2_0011.h5",
+        "Sample_waxs/CC1_0003.h5",
+        "Sample_waxs/CC2_0013.h5",
     ]
     state = panel.state()
     assert state["include_subfolders"] and state["group_by_folder"]
@@ -507,11 +536,19 @@ def test_preview_series_resolves_without_changing_the_workspace():
     controller = ApplicationController()
     graph_id = controller.workspace.graphs[0].id
     dataset = _dataset("candidate")
-    before = (controller.workspace.graphs[0], dict(controller.workspace.datasets), controller.workspace.dirty)
+    before = (
+        controller.workspace.graphs[0],
+        dict(controller.workspace.datasets),
+        controller.workspace.dirty,
+    )
     (snapshot,) = controller.preview_series(graph_id, [dataset])
     assert snapshot.label == "candidate"
     assert len(snapshot.x) == 3
-    assert (controller.workspace.graphs[0], dict(controller.workspace.datasets), controller.workspace.dirty) == before
+    assert (
+        controller.workspace.graphs[0],
+        dict(controller.workspace.datasets),
+        controller.workspace.dirty,
+    ) == before
     controller.set_transform(graph_id, "dimensionless_kratky", {"I0": 1.0, "Rg": 10.0})
     with pytest.raises(ValueError, match="requires"):
         controller.preview_series(graph_id, [dataset])
@@ -524,7 +561,7 @@ def test_renderer_preview_is_temporary_and_never_exported(qapp):
     controller.add_datasets([_dataset("real")])
     graph = controller.workspace.graphs[0]
     widget = Plot2DWidget()
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     preview = controller.preview_series(graph.id, [_dataset("candidate", 2.0)])
     widget.set_preview(preview)
     assert widget.preview_labels == ["candidate"]
@@ -532,7 +569,7 @@ def test_renderer_preview_is_temporary_and_never_exported(qapp):
     # Never in the legend.
     assert [label.text for _, label in widget._legend.items] == ["real"]
     # A full re-render (any graph edit) keeps the preview.
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     assert len(widget._preview_items) == 1
     assert widget._preview_items[0] in widget.getPlotItem().items
     with widget._preview_hidden():
@@ -630,7 +667,7 @@ def test_preview_widens_automatic_axes_and_restores_them(qapp):
     controller.add_datasets([_dataset("real")])
     graph = controller.workspace.graphs[0]
     widget = Plot2DWidget()
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     view_box = widget.getPlotItem().getViewBox()
     original = view_box.viewRange()
     wide = Dataset(q=[0.001, 0.5, 2.0], intensity=[1e6, 1.0, 1e-3], label="WAXS-like")
@@ -643,9 +680,11 @@ def test_preview_widens_automatic_axes_and_restores_them(qapp):
         assert restored == pytest.approx(expected)
 
     # A fixed range is the user's choice and is kept.
-    fixed = replace(graph, x_axis=replace(graph.x_axis, auto_range=False, minimum=0.01, maximum=0.03))
+    fixed = replace(
+        graph, x_axis=replace(graph.x_axis, auto_range=False, minimum=0.01, maximum=0.03)
+    )
     controller.update_graph(fixed)
-    widget.render(fixed, controller.snapshots[graph.id])
+    widget.render_graph(fixed, controller.snapshots[graph.id])
     before = view_box.viewRange()[0]
     widget.set_preview(controller.preview_series(graph.id, [wide]))
     assert view_box.viewRange()[0] == pytest.approx(before)
@@ -687,6 +726,7 @@ def test_graph_categories_tell_iq_graphs_from_distribution_graphs(window):
     window._import_result_selection(
         [TEST_DATA / RESULTS_FILE], {"size_distribution": ("volume_distribution",)}
     )
+    window.wait_for_jobs()
     catalog = window.controller.workspace.datasets
     iq_graph, distribution_graph = window.controller.workspace.graphs
     assert graph_takes_iq(iq_graph, catalog)
@@ -722,6 +762,7 @@ def test_distribution_preview_needs_a_matching_graph_and_add_joins_it(window, qa
     window._import_result_selection(
         [folder / "a_first.h5"], {"size_distribution": ("volume_distribution",)}
     )
+    window.wait_for_jobs()
     distribution_graph = window._current_graph()
     assert len(distribution_graph.series) == 1
     graph_count = len(window.controller.workspace.graphs)
@@ -746,6 +787,7 @@ def test_iq_data_do_not_preview_into_a_distribution_graph(window, qapp, tmp_path
     window._import_result_selection(
         [TEST_DATA / RESULTS_FILE], {"size_distribution": ("volume_distribution",)}
     )
+    window.wait_for_jobs()
     panel = window.files_panel
     panel.navigate(tmp_path)
     _check_results(panel)
@@ -760,10 +802,15 @@ def test_status_text_never_resizes_the_panel(qapp, tmp_path):
     panel.show()
     qapp.processEvents()
     width = panel.minimumSizeHint().width()
-    heights = {label: label.height() for label in (
-        panel.message, panel.selector.data_status, panel.selector.results_status,
-        panel.selector.count,
-    )}
+    heights = {
+        label: label.height()
+        for label in (
+            panel.message,
+            panel.selector.data_status,
+            panel.selector.results_status,
+            panel.selector.count,
+        )
+    }
     long_name = "Sample_" + "x" * 300 + "/entry/" + "y" * 200 + "/sasdata.h5"
     for label in heights:
         label.setText(f"Preview: {long_name}")

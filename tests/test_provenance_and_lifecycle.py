@@ -18,7 +18,9 @@ def _load_text(tmp_path, name, text):
     path = tmp_path / name
     path.write_text(text)
     controller = ApplicationController()
-    (location,) = controller.sources.select_preferred_locations(controller.sources.discover_path(path))
+    (location,) = controller.sources.select_preferred_locations(
+        controller.sources.discover_path(path)
+    )
     return controller.sources.load_location(location).to_dataset()
 
 
@@ -47,7 +49,9 @@ def test_uncertainty_kind_survives_a_package_round_trip(tmp_path):
 def test_visible_estimated_error_bars_are_reported_and_noted_in_itx(tmp_path):
     controller = ApplicationController()
     graph_id = controller.workspace.active_graph_id
-    view = controller.add_dataset(_load_text(tmp_path, "two.dat", "0.01 10\n0.02 5\n"), graph_id=graph_id)
+    view = controller.add_dataset(
+        _load_text(tmp_path, "two.dat", "0.01 10\n0.02 5\n"), graph_id=graph_id
+    )
     assert not controller.estimated_uncertainty_notes(graph_id)  # error bars are off by default
     graph = controller.workspace.graph(graph_id)
     shown = replace(view, style=replace(view.style, show_error_bars=True))
@@ -67,7 +71,9 @@ def test_visible_estimated_error_bars_are_reported_and_noted_in_itx(tmp_path):
 def test_text_exports_leave_no_temporary_files(tmp_path):
     controller = ApplicationController()
     graph_id = controller.workspace.active_graph_id
-    controller.add_dataset(Dataset(q=[0.01, 0.02], intensity=[2.0, 1.0], label="s"), graph_id=graph_id)
+    controller.add_dataset(
+        Dataset(q=[0.01, 0.02], intensity=[2.0, 1.0], label="s"), graph_id=graph_id
+    )
     graph = controller.workspace.graph(graph_id)
     export_displayed_csv(tmp_path / "a.csv", graph, controller.snapshots[graph_id])
     export_displayed_itx(tmp_path / "a.itx", graph, controller.snapshots[graph_id])
@@ -86,7 +92,9 @@ def test_parameters_taken_from_metadata_are_reported():
     graph_id = controller.workspace.active_graph_id
     controller.set_transform(graph_id, "dimensionless_kratky")
     dataset = Dataset(
-        q=[0.01, 0.02], intensity=[2.0, 1.0], label="guinier sample",
+        q=[0.01, 0.02],
+        intensity=[2.0, 1.0],
+        label="guinier sample",
         metadata={"I0": 2.0, "Rg": 10.0, "pyirena_simple_fit": {"model": "Guinier"}},
     )
     controller.add_dataset(dataset, graph_id=graph_id)

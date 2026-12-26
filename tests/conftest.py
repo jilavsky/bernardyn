@@ -23,12 +23,25 @@ def _hang_watchdog():
     faulthandler.cancel_dump_traceback_later()
 
 
+@pytest.fixture(autouse=True)
+def _private_user_folder(tmp_path_factory, monkeypatch):
+    """Point state.json, logs and templates at a temporary folder.
+
+    Without this, windows created by the tests would read and write the
+    developer's real ``~/.bernardyn`` (recent workspaces, templates).
+    """
+    monkeypatch.setenv("BERNARDYN_HOME", str(tmp_path_factory.mktemp("bernardyn-home")))
+
+
 @pytest.fixture(scope="session")
 def qapp():
     try:
-        from bernardyn.gui._qt import QApplication
+        from bernardyn.gui._qt import QApplication, Qt
     except ImportError:
         pytest.skip("PySide6 is not installed")
+    if QApplication.instance() is None:
+        # As bernardyn.app.main: several 3-D views share PyQtGraph's shaders.
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
     app = QApplication.instance() or QApplication([])
     yield app
     app.processEvents()

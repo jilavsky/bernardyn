@@ -9,7 +9,7 @@ import platform
 import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -30,6 +30,29 @@ from bernardyn.core.models import (
     json_value,
     new_id,
 )
+from bernardyn.io.access import SOURCE_ACCESS_LOCK
+
+__all__ = [
+    "DEFAULT_SUFFIX",
+    "FORMAT_MAGIC",
+    "GENERIC_METADATA_KEYS",
+    "LoadedPackage",
+    "MIN_READER_VERSION",
+    "PNG_SIGNATURE",
+    "PackageError",
+    "PackageValidationError",
+    "SCATTERING_METADATA_KEYS",
+    "SCHEMA_VERSION",
+    "UTF8",
+    "array_checksum",
+    "dataset_checksum",
+    "ensure_package_suffix",
+    "is_package",
+    "environment_manifest",
+    "import_graphs",
+    "load_package",
+    "save_package",
+]
 
 FORMAT_MAGIC = "BERNARDYN_GRAPH_PACKAGE"
 SCHEMA_VERSION = 3
@@ -70,7 +93,7 @@ class LoadedPackage:
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _package_version(name: str) -> str | None:
@@ -173,7 +196,9 @@ def _create_numeric(parent: h5py.Group, name: str, array: np.ndarray) -> h5py.Da
     return result
 
 
-def _read_numeric(parent: h5py.Group, name: str, *, required: bool = True) -> tuple[np.ndarray | None, bool]:
+def _read_numeric(
+    parent: h5py.Group, name: str, *, required: bool = True
+) -> tuple[np.ndarray | None, bool]:
     if name not in parent:
         if required:
             raise PackageValidationError(f"missing numeric dataset {parent.name}/{name}")
@@ -232,6 +257,7 @@ def _write_snapshot(parent: h5py.Group, snapshot: PlotSeries) -> None:
             "y_unit": snapshot.y_unit,
             "warnings": snapshot.warnings,
             "archived": True,
+            "y_semantic": snapshot.y_semantic,
         },
     )
 
@@ -257,6 +283,25 @@ def _check_no_external_links(handle: h5py.File) -> None:
         raise PackageValidationError(
             "external HDF5 links are not permitted: " + ", ".join(external)
         )
+
+
+def is_package(path: str | Path) -> bool:
+    """Whether *path* is a Bernardyn graph package, by its format attribute.
+
+    Cheap enough for drops and file-open events: reads one root attribute.
+    Any read failure means "not a package" (the caller treats the file as data).
+    """
+    candidate = Path(path)
+    if not candidate.is_file() or candidate.suffix.lower() not in (".h5", ".hdf5"):
+        return False
+    try:
+        with SOURCE_ACCESS_LOCK, h5py.File(candidate, "r") as handle:
+            magic = handle.attrs.get("bernardyn_format", "")
+    except (OSError, KeyError, ValueError):
+        return False
+    if isinstance(magic, bytes):
+        magic = magic.decode("utf-8", errors="replace")
+    return magic == FORMAT_MAGIC
 
 
 def _validate_structure(handle: h5py.File) -> None:
@@ -286,19 +331,21 @@ def save_package(
     workspace.validate()
     destination = ensure_package_suffix(path).resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
-    chosen_ids = list(graph_ids) if graph_ids is not None else [graph.id for graph in workspace.graphs]
+    chosen_ids = (
+        list(graph_ids) if graph_ids is not None else [graph.id for graph in workspace.graphs]
+    )
     if not chosen_ids:
         raise ValueError("at least one graph must be saved")
     chosen_graphs = [workspace.graph(graph_id) for graph_id in chosen_ids]
-    referenced_ids = {
-        series.dataset_id for graph in chosen_graphs for series in graph.series
-    }
+    referenced_ids = {series.dataset_id for graph in chosen_graphs for series in graph.series}
     # A workspace is also a reusable canonical-data catalog. A single-graph
     # export remains self-contained and includes only its referenced curves.
     if graph_ids is None:
         referenced_ids = set(workspace.datasets)
     for graph in chosen_graphs:
-        missing = [series.id for series in graph.series if series.id not in snapshots.get(graph.id, {})]
+        missing = [
+            series.id for series in graph.series if series.id not in snapshots.get(graph.id, {})
+        ]
         if missing:
             raise ValueError(f"graph {graph.title!r} has unresolved series: {', '.join(missing)}")
 
@@ -405,15 +452,38 @@ def save_package(
     return destination
 
 
-SCATTERING_METADATA_KEYS = frozenset({
-    "canonical_type", "id", "kind", "label", "q_unit", "intensity_unit",
-    "uncertainty_kind", "metadata", "provenance", "source_fingerprint",
-})
-GENERIC_METADATA_KEYS = frozenset({
-    "canonical_type", "id", "label", "role", "x_semantic", "y_semantic", "x_label",
-    "y_label", "x_unit", "y_unit", "uncertainty_kind", "metadata", "provenance",
-    "source_fingerprint",
-})
+SCATTERING_METADATA_KEYS = frozenset(
+    {
+        "canonical_type",
+        "id",
+        "kind",
+        "label",
+        "q_unit",
+        "intensity_unit",
+        "uncertainty_kind",
+        "metadata",
+        "provenance",
+        "source_fingerprint",
+    }
+)
+GENERIC_METADATA_KEYS = frozenset(
+    {
+        "canonical_type",
+        "id",
+        "label",
+        "role",
+        "x_semantic",
+        "y_semantic",
+        "x_label",
+        "y_label",
+        "x_unit",
+        "y_unit",
+        "uncertainty_kind",
+        "metadata",
+        "provenance",
+        "source_fingerprint",
+    }
+)
 
 
 def _metadata_extras(metadata: Mapping[str, Any], known: frozenset[str]) -> dict[str, Any]:
@@ -535,6 +605,7 @@ def _snapshot_from(group: h5py.Group, x, y, dx, dy, indices) -> PlotSeries:
         transform_version=str(group.attrs.get("transform_version", "1.0")),
         warnings=tuple(metadata.get("warnings", [])),
         archived=True,
+        y_semantic=str(metadata.get("y_semantic", "")),
     )
 
 
@@ -645,9 +716,7 @@ def load_package(path: str | Path) -> LoadedPackage:
                 renderer_data[graph.id] = {}
                 for name, value in renderer_group.items():
                     if not isinstance(value, h5py.Dataset):
-                        raise PackageValidationError(
-                            f"renderer data {value.name} must be numeric"
-                        )
+                        raise PackageValidationError(f"renderer data {value.name} must be numeric")
                     array, valid = _read_numeric(renderer_group, name)
                     if not valid:
                         warnings.append(f"renderer-data checksum failed for {value.name}")
@@ -728,12 +797,9 @@ def import_graphs(
         # 3-D graphs key series positions by series id; follow the new ids,
         # as duplicate_graph does.
         if isinstance(config.get("series_positions"), Mapping):
-            series_ids = {
-                old.id: new.id for old, new in zip(graph.series, new_series, strict=True)
-            }
+            series_ids = {old.id: new.id for old, new in zip(graph.series, new_series, strict=True)}
             config["series_positions"] = {
-                series_ids.get(key, key): value
-                for key, value in config["series_positions"].items()
+                series_ids.get(key, key): value for key, value in config["series_positions"].items()
             }
         target.add_graph(
             replace(

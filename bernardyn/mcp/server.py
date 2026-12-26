@@ -10,11 +10,20 @@ try:
     from mcp.server.fastmcp import FastMCP
 except ImportError as exc:  # pragma: no cover - exercised in minimal installs
     raise ImportError(
-        "Bernardyn MCP support requires the mcp 1.x SDK. Install with: "
-        "pip install 'bernardyn[mcp]'"
+        "Bernardyn MCP support requires the mcp 1.x SDK. Install with: pip install 'bernardyn[mcp]'"
     ) from exc
 
 from bernardyn.mcp import tools
+
+__all__ = [
+    "bernardyn_create_plot",
+    "bernardyn_describe_package",
+    "bernardyn_export_plot",
+    "bernardyn_inspect_data",
+    "bernardyn_list_plot_recipes",
+    "main",
+    "mcp",
+]
 
 mcp = FastMCP(
     "bernardyn",
@@ -33,13 +42,13 @@ mcp = FastMCP(
 @mcp.tool()
 def bernardyn_inspect_data(path: str) -> dict[str, Any]:
     """Discovery: list one data file's scattering/result capabilities and warnings."""
-    return tools.inspect_data(path)
+    return tools.run_tool(tools.inspect_data, path)
 
 
 @mcp.tool()
 def bernardyn_list_plot_recipes() -> dict[str, Any]:
     """Discovery: list recipe IDs, tool groups, and concise guidance."""
-    return tools.list_plot_recipes()
+    return tools.run_tool(tools.list_plot_recipes)
 
 
 @mcp.tool()
@@ -62,6 +71,10 @@ def bernardyn_create_plot(
     show_legend: bool | None = None,
     x_range: list[float] | None = None,
     y_range: list[float] | None = None,
+    q_units: list[str] | None = None,
+    error_fractions: list[float] | None = None,
+    csv_output: bool = False,
+    residual_panel: bool | None = None,
 ) -> dict[str, Any]:
     """Create: write one portable package and matching 2-D preview image.
 
@@ -72,8 +85,14 @@ def bernardyn_create_plot(
     'rainbow', 'turbo', 'spectral', 'viridis' spanning first to last curve.
     show_legend: false hides the legend (useful for many curves).
     x_range/y_range: [min, max] in plotted units (Q in 1/angstrom); fixes the axis.
+    q_units/error_fractions: for text data without a Q unit or uncertainty
+    ('1/A', '1/nm'; 0.05 = 5 %), one value for all inputs or one per input.
+    csv_output: also write the displayed data as CSV (csv_path in the reply).
+    residual_panel: true draws residuals in a panel under the graph sharing its
+    X axis; *_data_fit recipes then also add the file's residuals.
     """
-    return tools.create_plot_artifact(
+    return tools.run_tool(
+        tools.create_plot_artifact,
         recipe_id,
         input_paths=input_paths,
         result_path=result_path,
@@ -92,13 +111,17 @@ def bernardyn_create_plot(
         show_legend=show_legend,
         x_range=x_range,
         y_range=y_range,
+        q_units=q_units,
+        error_fractions=error_fractions,
+        csv_output=csv_output,
+        residual_panel=residual_panel,
     )
 
 
 @mcp.tool()
 def bernardyn_describe_package(path: str) -> dict[str, Any]:
     """Package: inspect graphs, curve semantics and styles, recipes, and warnings without arrays."""
-    return tools.describe_package(path)
+    return tools.run_tool(tools.describe_package, path)
 
 
 @mcp.tool()
@@ -112,12 +135,13 @@ def bernardyn_export_plot(
     dpi: int | None = None,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Package: render one stored 2-D graph to PNG, JPEG, or SVG.
+    """Package: render one stored 2-D graph to PNG, JPEG, TIFF, SVG or PDF.
 
     dpi alone keeps the stored page size and changes the pixel count (a
     sharper image of the same figure); width_px/height_px set the pixels.
     """
-    return tools.export_plot(
+    return tools.run_tool(
+        tools.export_plot,
         package_path,
         graph_id,
         output_name=output_name,
@@ -131,7 +155,9 @@ def bernardyn_export_plot(
 
 def main() -> None:
     """Run over stdio; logging is deliberately routed only to stderr."""
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
+    logging.basicConfig(
+        level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr
+    )
     mcp.run()
 
 

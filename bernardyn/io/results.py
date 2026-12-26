@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -16,6 +17,23 @@ from bernardyn.core.models import CurveRole, GenericCurve, SeriesStyle
 from bernardyn.core.units import parse_unit
 from bernardyn.io.access import SOURCE_ACCESS_LOCK, serialized
 from bernardyn.io.sources import ScatteringRecord
+
+__all__ = [
+    "KEY_VALUES_LIMIT",
+    "result_key_values",
+    "result_summary",
+    "CUMUL_NUMBER_DIST_UNITS",
+    "NUMBER_DIST_UNITS",
+    "ResultBundle",
+    "ResultCurveBundle",
+    "ResultDescriptor",
+    "available_curve_kinds",
+    "clear_result_cache",
+    "discover_results",
+    "load_result_bundle",
+    "load_result_curve",
+    "load_result_curves",
+]
 
 
 @dataclass(frozen=True)
@@ -109,7 +127,9 @@ _CACHE: OrderedDict[tuple[str, str, str, int, int], Any] = OrderedDict()
 _CACHE_SIZE = 256
 
 
-def _cached(kind: str, descriptor: ResultDescriptor, load: Callable[[ResultDescriptor], Any]) -> Any:
+def _cached(
+    kind: str, descriptor: ResultDescriptor, load: Callable[[ResultDescriptor], Any]
+) -> Any:
     """Return ``load(descriptor)``, reusing it while the file is unchanged."""
     with SOURCE_ACCESS_LOCK:
         return _cached_locked(kind, descriptor, load)
@@ -173,7 +193,9 @@ def _read_number_dist(group: h5py.Group, name: str) -> np.ndarray | None:
     return data
 
 
-def _with_number_distributions(descriptor: ResultDescriptor, result: dict[str, Any]) -> dict[str, Any]:
+def _with_number_distributions(
+    descriptor: ResultDescriptor, result: dict[str, Any]
+) -> dict[str, Any]:
     """Replace loader number distributions with version-independent ones."""
     from pyirena.io.schema import TOOL_REGISTRY
 
@@ -216,7 +238,9 @@ def _stored_modeling_residuals(descriptor: ResultDescriptor) -> np.ndarray | Non
     with h5py.File(descriptor.path, "r") as handle:
         group = handle.get(TOOL_REGISTRY["modeling"]["group"])
         dataset = group.get("residuals") if isinstance(group, h5py.Group) else None
-        return np.asarray(dataset[()], dtype=np.float64) if isinstance(dataset, h5py.Dataset) else None
+        return (
+            np.asarray(dataset[()], dtype=np.float64) if isinstance(dataset, h5py.Dataset) else None
+        )
 
 
 def _read_result_raw(descriptor: ResultDescriptor) -> Mapping[str, Any]:
@@ -235,11 +259,13 @@ def _read_result_raw(descriptor: ResultDescriptor) -> Mapping[str, Any]:
             if result.get("residuals") is None:
                 result["residuals"] = _stored_modeling_residuals(descriptor)
         else:
-            result["intensity_model"] = result.get({
-                "simple_fits": "I_model",
-                "waxs_peakfit": "I_fit",
-                "carbon_fit": "I_model",
-            }[descriptor.analysis])
+            result["intensity_model"] = result.get(
+                {
+                    "simple_fits": "I_model",
+                    "waxs_peakfit": "I_fit",
+                    "carbon_fit": "I_model",
+                }[descriptor.analysis]
+            )
         return result
     result = dict(_reader()(descriptor.path, descriptor.analysis))
     if descriptor.analysis != "size_distribution":
@@ -251,7 +277,11 @@ def _read_result_raw(descriptor: ResultDescriptor) -> Mapping[str, Any]:
     except (ImportError, KeyError, OSError, ValueError):
         return result
     for key in (
-        "number_dist", "surface_dist", "cumul_vol_dist", "cumul_num_dist", "cumul_surf_dist"
+        "number_dist",
+        "surface_dist",
+        "cumul_vol_dist",
+        "cumul_num_dist",
+        "cumul_surf_dist",
     ):
         if result.get(key) is None:
             result[key] = sizes.get(key)
@@ -373,20 +403,29 @@ def load_result_bundle(descriptor: ResultDescriptor) -> ResultBundle:
     }.get(descriptor.analysis, "intensity_model")
 
     if primary is not None:
-        records.append(replace(
-            primary,
-            label=f"{stem} — {descriptor.title} data",
-            metadata={**primary.metadata, "bernardyn_result": {
-                **result_metadata,
-                "role": "measured",
-                "measured_source": "primary_scattering_data",
-                "intensity_unit_source": "file",
-            }},
-            provenance={**primary.provenance, "result": result_metadata},
-        ))
-        styles.append(SeriesStyle(
-            line_style="none", symbol="o", show_error_bars=primary.uncertainty is not None,
-        ))
+        records.append(
+            replace(
+                primary,
+                label=f"{stem} — {descriptor.title} data",
+                metadata={
+                    **primary.metadata,
+                    "bernardyn_result": {
+                        **result_metadata,
+                        "role": "measured",
+                        "measured_source": "primary_scattering_data",
+                        "intensity_unit_source": "file",
+                    },
+                },
+                provenance={**primary.provenance, "result": result_metadata},
+            )
+        )
+        styles.append(
+            SeriesStyle(
+                line_style="none",
+                symbol="o",
+                show_error_bars=primary.uncertainty is not None,
+            )
+        )
 
     def intensity_unit(file_key: str, role: str) -> tuple[str, str]:
         """Choose a curve's intensity unit and record where it came from.
@@ -409,7 +448,11 @@ def load_result_bundle(descriptor: ResultDescriptor) -> ResultBundle:
         return (registry, "registry") if registry else ("1/cm", "default")
 
     def add(
-        key: str, role: str, label: str, *, x: np.ndarray = q,
+        key: str,
+        role: str,
+        label: str,
+        *,
+        x: np.ndarray = q,
         source: Mapping[str, Any] | None = None,
     ) -> None:
         values = result if source is None else source
@@ -421,26 +464,34 @@ def load_result_bundle(descriptor: ResultDescriptor) -> ResultBundle:
         # without top-level units; they are components of that total fit.
         file_key = model_key if source is not None or key == "intensity_model" else key
         unit, unit_source = intensity_unit(file_key, role)
-        records.append(ScatteringRecord(
-            q=x,
-            intensity=y,
-            uncertainty=uncertainty if role == "measured" else None,
-            # pyIrena stores the measured data's own uncertainty with a fit.
-            uncertainty_kind="measured" if role == "measured" else None,
-            q_unit=q_unit,
-            intensity_unit=unit,
-            label=f"{stem} — {descriptor.title} {label}",
-            metadata={"bernardyn_result": {
-                **result_metadata, "role": role, "intensity_unit_source": unit_source,
-            }},
-            provenance=provenance,
-            source_fingerprint=fingerprint,
-        ))
-        styles.append(SeriesStyle(
-            line_style="none" if role == "measured" else "solid",
-            symbol="o" if role == "measured" else None,
-            show_error_bars=role == "measured" and uncertainty is not None,
-        ))
+        records.append(
+            ScatteringRecord(
+                q=x,
+                intensity=y,
+                uncertainty=uncertainty if role == "measured" else None,
+                # pyIrena stores the measured data's own uncertainty with a fit.
+                uncertainty_kind="measured" if role == "measured" else None,
+                q_unit=q_unit,
+                intensity_unit=unit,
+                label=f"{stem} — {descriptor.title} {label}",
+                metadata={
+                    "bernardyn_result": {
+                        **result_metadata,
+                        "role": role,
+                        "intensity_unit_source": unit_source,
+                    }
+                },
+                provenance=provenance,
+                source_fingerprint=fingerprint,
+            )
+        )
+        styles.append(
+            SeriesStyle(
+                line_style="none" if role == "measured" else "solid",
+                symbol="o" if role == "measured" else None,
+                show_error_bars=role == "measured" and uncertainty is not None,
+            )
+        )
 
     add("intensity_data", "measured", "data")
     add("intensity_model", "fit", "fit")
@@ -487,7 +538,9 @@ def _primary_measured(descriptor: ResultDescriptor) -> ScatteringRecord | None:
         return None
 
 
-def _result_context(descriptor: ResultDescriptor, result: Mapping[str, Any]) -> tuple[str, dict[str, Any], dict[str, Any]]:
+def _result_context(
+    descriptor: ResultDescriptor, result: Mapping[str, Any]
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
     fingerprint = _fingerprint(descriptor.path)
     result_metadata = {
         "analysis": descriptor.analysis,
@@ -496,6 +549,9 @@ def _result_context(descriptor: ResultDescriptor, result: Mapping[str, Any]) -> 
         "program": result.get("program"),
         "chi_squared": result.get("chi_squared"),
         "fit_quality": result.get("fit_quality"),
+        # The few values users read first (TODO N14); kept with the curves
+        # in saved packages (free-form metadata, so older versions keep it).
+        "key_values": result_key_values(descriptor.analysis, result),
     }
     provenance = {
         "source_name": descriptor.path.name,
@@ -505,6 +561,83 @@ def _result_context(descriptor: ResultDescriptor, result: Mapping[str, Any]) -> 
         "result": result_metadata,
     }
     return fingerprint, result_metadata, provenance
+
+
+#: Most key values listed per result.
+KEY_VALUES_LIMIT = 16
+
+
+def _scalar(value):
+    """A finite float, a short string, or None."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, str):
+        return value if len(value) <= 40 else None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def result_key_values(analysis: str, result: Mapping[str, Any]) -> dict[str, float | str]:
+    """The values a user reads first in a saved result, by Irena's names (TODO N14)."""
+    values: dict[str, Any] = {}
+
+    def take(name: str, value) -> None:
+        if (scalar := _scalar(value)) is not None and len(values) < KEY_VALUES_LIMIT:
+            values[name] = scalar
+
+    take("reduced χ²", result.get("reduced_chi_squared"))
+    if analysis == "unified_fit":
+        take("background", result.get("background"))
+        for level in result.get("levels") or []:
+            if isinstance(level, Mapping):
+                number = _scalar(level.get("level_number"))
+                label = f"L{int(number)}" if isinstance(number, float) else "L"
+                for key in ("Rg", "G", "B", "P"):
+                    take(f"{label} {key}", level.get(key))
+    elif analysis == "size_distribution":
+        for key in ("volume_fraction", "rg", "r_rms_volume", "shape", "method", "background"):
+            take(key, result.get(key))
+    elif analysis == "modeling":
+        take("background", result.get("background"))
+        for population in result.get("populations") or []:
+            if isinstance(population, Mapping) and population.get("enabled", True):
+                index = population.get("population_index", "")
+                derived = population.get("derived") or {}
+                take(f"P{index} volume_fraction", derived.get("volume_fraction"))
+                take(f"P{index} Rg", derived.get("Rg"))
+    elif analysis == "simple_fits":
+        take("model", result.get("model"))
+        for key, value in (result.get("params") or {}).items():
+            take(str(key), value)
+    elif analysis == "carbon_fit":
+        derived = result.get("derived") or {}
+        for key in ("L_a", "L_c", "N_layers", "S_mp_m2_g"):
+            take(key, derived.get(key))
+    elif analysis == "waxs_peakfit":
+        take("peaks", result.get("n_peaks"))
+        take("background", result.get("bg_shape"))
+    return values
+
+
+def result_summary(metadata: Mapping[str, Any]) -> str | None:
+    """One paragraph about the saved result a curve came from, or None."""
+    result = metadata.get("bernardyn_result") if isinstance(metadata, Mapping) else None
+    if not isinstance(result, Mapping) or not result.get("analysis"):
+        return None
+    head = [str(result.get("title") or result["analysis"])]
+    if result.get("program"):
+        head.append(str(result["program"]))
+    if stamp := str(result.get("timestamp") or "").strip():
+        head.append(stamp.replace("T", " ")[:16])
+    parts = [", ".join(head)]
+    if (chi := _scalar(result.get("chi_squared"))) is not None and not isinstance(chi, str):
+        parts.append(f"χ² = {chi:.4g}")
+    for name, value in (result.get("key_values") or {}).items():
+        parts.append(f"{name} = {value:.4g}" if isinstance(value, float) else f"{name} = {value}")
+    return " · ".join(parts)
 
 
 @serialized
@@ -517,7 +650,10 @@ def available_curve_kinds(descriptor: ResultDescriptor) -> tuple[str, ...]:
     if result.get("Q") is not None and result.get("residuals") is not None:
         available.append("residuals")
     if descriptor.analysis == "modeling":
-        for kind, key in (("volume_distribution", "volume_dist"), ("number_distribution", "number_dist")):
+        for kind, key in (
+            ("volume_distribution", "volume_dist"),
+            ("number_distribution", "number_dist"),
+        ):
             if _modeling_populations(result, key):
                 available.append(kind)
     if (
@@ -572,12 +708,20 @@ _MODELING_DISTRIBUTIONS = {
     # population so that the integral over radius equals its volume fraction
     # (pyirena.core.modeling.build_distributions), as for Size Distribution.
     "volume_distribution": (
-        "volume_dist", "volume distribution", "volume_fraction_density_per_radius",
-        "Volume fraction density", "volume_fraction/angstrom", "pyirena_modeling_normalisation",
+        "volume_dist",
+        "volume distribution",
+        "volume_fraction_density_per_radius",
+        "Volume fraction density",
+        "volume_fraction/angstrom",
+        "pyirena_modeling_normalisation",
     ),
     "number_distribution": (
-        "number_dist", "number distribution", "number_density_per_radius",
-        "Number distribution", NUMBER_DIST_UNITS, "pyirena_number_density_convention",
+        "number_dist",
+        "number distribution",
+        "number_density_per_radius",
+        "Number distribution",
+        NUMBER_DIST_UNITS,
+        "pyirena_number_density_convention",
     ),
 }
 
@@ -606,12 +750,14 @@ def _modeling_population_distribution(
         y_label=y_label,
         x_unit="angstrom",
         y_unit=y_unit,
-        metadata={"bernardyn_result": {
-            **result_metadata,
-            "role": kind,
-            "population": index,
-            "unit_source": unit_source,
-        }},
+        metadata={
+            "bernardyn_result": {
+                **result_metadata,
+                "role": kind,
+                "population": index,
+                "unit_source": unit_source,
+            }
+        },
         provenance=provenance,
         source_fingerprint=fingerprint,
     )
@@ -649,7 +795,9 @@ def load_result_curve(descriptor: ResultDescriptor, kind: str) -> ResultCurveBun
             y_semantic="normalised_residual",
             x_label="q",
             y_label="Normalised residual",
-            x_unit=stored.get("model_q" if descriptor.analysis == "modeling" else "Q", "1/angstrom"),
+            x_unit=stored.get(
+                "model_q" if descriptor.analysis == "modeling" else "Q", "1/angstrom"
+            ),
             y_unit=stored.get("residuals", "dimensionless"),
             metadata={"bernardyn_result": {**result_metadata, "role": "residual"}},
             provenance=provenance,
@@ -687,16 +835,18 @@ def load_result_curve(descriptor: ResultDescriptor, kind: str) -> ResultCurveBun
         return ResultCurveBundle(
             descriptor=descriptor,
             curve=curve,
-            style=SeriesStyle(
-                line_style="solid", symbol="o", show_error_bars=error is not None
-            ),
+            style=SeriesStyle(line_style="solid", symbol="o", show_error_bars=error is not None),
             graph_title=f"{descriptor.title} volume distribution",
             x_log=False,
             y_log=False,
         )
     distributions = {
         "number_distribution": ("number_dist", "Number distribution", "number_density_per_radius"),
-        "surface_distribution": ("surface_dist", "Surface distribution", "surface_density_per_radius"),
+        "surface_distribution": (
+            "surface_dist",
+            "Surface distribution",
+            "surface_density_per_radius",
+        ),
     }
     if kind in distributions and descriptor.analysis == "size_distribution":
         key, title, semantic = distributions[kind]

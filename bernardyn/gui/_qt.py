@@ -37,6 +37,7 @@ from PySide6.QtCore import (
     QIODevice,
     QItemSelectionModel,
     QLockFile,
+    QMarginsF,
     QMimeData,
     QObject,
     QPointF,
@@ -45,6 +46,7 @@ from PySide6.QtCore import (
     QRunnable,
     QSignalBlocker,
     QSize,
+    QSizeF,
     QStandardPaths,
     Qt,
     QThreadPool,
@@ -61,10 +63,15 @@ from PySide6.QtGui import (
     QFont,
     QIcon,
     QImage,
+    QImageWriter,
+    QKeyEvent,
     QKeySequence,
     QMatrix4x4,
+    QPageSize,
     QPainter,
     QPalette,
+    QPdfWriter,
+    QPen,
     QPicture,
     QPixmap,
     QShortcut,
@@ -119,6 +126,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid as qt_alive  # C++ object not yet deleted
 
 QT_BINDING = "PySide6"
 
@@ -130,6 +138,13 @@ QT_BINDING = "PySide6"
 os.environ.setdefault("PYQTGRAPH_QT_LIB", QT_BINDING)
 
 __all__ = [
+    "qt_alive",
+    "QImageWriter",
+    "QKeyEvent",
+    "QMarginsF",
+    "QPageSize",
+    "QPdfWriter",
+    "QSizeF",
     "QT_BINDING",
     # submodules
     "QtCore",
@@ -171,6 +186,7 @@ __all__ = [
     "QKeySequence",
     "QMatrix4x4",
     "QPainter",
+    "QPen",
     "QPalette",
     "QPicture",
     "QPixmap",

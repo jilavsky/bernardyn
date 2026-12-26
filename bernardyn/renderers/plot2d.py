@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import html
 import logging
 import math
@@ -13,13 +12,23 @@ from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from xml.dom import minidom
 
 import numpy as np
 import pyqtgraph as pg
 import pyqtgraph.exporters
 from pyqtgraph.graphicsItems.LegendItem import ItemSample
 
-from bernardyn.core.models import Annotation, AnnotationKind, GraphDocument, PlotSeries, SeriesStyle
+from bernardyn.core.compatibility import RESIDUAL_SEMANTIC
+from bernardyn.core.models import (
+    LEGEND_MIN_SYMBOL_PT,
+    Annotation,
+    AnnotationKind,
+    GraphDocument,
+    PlotSeries,
+    SeriesStyle,
+)
+from bernardyn.core.units import axis_label, format_unit
 from bernardyn.gui._qt import (
     QApplication,
     QBuffer,
@@ -29,18 +38,46 @@ from bernardyn.gui._qt import (
     QGraphicsItem,
     QGraphicsItemGroup,
     QGraphicsRectItem,
+    QImageWriter,
     QIODevice,
+    QMarginsF,
+    QPageSize,
     QPainter,
+    QPdfWriter,
+    QPen,
     QPicture,
+    QPointF,
     QRect,
     QRectF,
     QSize,
+    QSizeF,
     QSvgGenerator,
     Qt,
     QTimer,
     QTransform,
     Signal,
+    qt_alive,
 )
+
+__all__ = [
+    "ANNOTATION_BASE_Z",
+    "ARROW_HEAD_LENGTH_PT",
+    "BOX_ANNOTATION_BASE_Z",
+    "DEVICE_SCALE_DELAY_MS",
+    "DraggablePowerLawGuide",
+    "JPEG_QUALITY",
+    "LINE_STYLES",
+    "LOG_BAR_FLOOR_DECADES",
+    "LOG_LABEL_SPACING_PX",
+    "LegendSymbolSample",
+    "OUTPUT_LAYOUT_DPI",
+    "OUTPUT_RENDERER_VERSION",
+    "Plot2DWidget",
+    "PublicationAxisItem",
+    "RICH_TEXT_TAGS",
+    "bake_cosmetic_strokes",
+    "rich_text",
+]
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +131,116 @@ class PublicationAxisItem(pg.AxisItem):
         super().__init__(orientation, **kwargs)
         self.disable_auto_si_prefix()
         self.show_minor_tick_labels = False
+        # AxisSpec.tick_labels (TODO N05) and, for "power" on a linear axis,
+        # the common exponent shown after the axis label.
+        self.tick_style = "auto"
+        self._common_exponent = 0
+        # AxisSpec.grid_minor: with the grid on, PyQtGraph stretches the ticks
+        # of every level across the plot.  Unless this is set, ticks below the
+        # major level stay ordinary tick marks (see generateDrawSpecs).
+        self.grid_minor = False
+        self._last_tick_levels = None
+
+    def tickValues(self, minVal, maxVal, size):  # noqa: N802 - Qt/PyQtGraph API
+        levels = super().tickValues(minVal, maxVal, size)
+        self._last_tick_levels = levels
+        return levels
+
+    def generateDrawSpecs(self, p):  # noqa: N802 - Qt/PyQtGraph API
+        self._last_tick_levels = None
+        specs = super().generateDrawSpecs(p)
+        if specs is None or self.grid is False or self.grid_minor:
+            return specs
+        levels = self._last_tick_levels
+        if not levels or len(levels) < 2 or self._tickLevels is not None:
+            return specs
+        return self._without_minor_grid(specs, levels)
+
+    def _without_minor_grid(self, specs, levels):
+        """Turn grid lines of tick levels below the first back into tick marks.
+
+        Replays PyQtGraph 0.14's ``generateDrawSpecs`` bookkeeping: tick specs
+        are appended level by level, skipping ticks outside the axis range, so
+        the position of each spec gives its level.
+        """
+        axis_spec, tick_specs, text_specs = specs
+        bounds = self.mapRectFromParent(self.geometry())
+        across = 0 if self.orientation in ("left", "right") else 1
+        difference = self.range[1] - self.range[0]
+        if difference == 0:
+            scale, offset = 1.0, 0.0
+        elif across == 0:
+            scale = -bounds.height() / difference
+            offset = self.range[0] * scale - bounds.height()
+        else:
+            scale = bounds.width() / difference
+            offset = self.range[0] * scale
+        span = sorted(value * scale - offset for value in self.range)
+        stop = {
+            "left": bounds.right(),
+            "right": bounds.left(),
+            "top": bounds.bottom(),
+            "bottom": bounds.top(),
+        }[self.orientation]
+        direction = -1 if self.orientation in ("left", "top") else 1
+        levels_of_specs = [
+            index
+            for index, (_spacing, values) in enumerate(levels)
+            for value in values
+            if span[0] <= value * scale - offset <= span[1]
+        ]
+        if len(levels_of_specs) != len(tick_specs):
+            return specs  # PyQtGraph changed its bookkeeping; keep its drawing.
+        changed = []
+        for level, (pen, start, end) in zip(levels_of_specs, tick_specs, strict=True):
+            if level == 0:
+                changed.append((pen, start, end))
+                continue
+            length = self.style["tickLength"] / (level * 0.5 + 1.0)
+            tick_pen = QPen(pen)
+            color = QColor(tick_pen.color())
+            color.setAlpha(int(255 / (level + 1)))
+            tick_pen.setColor(color)
+            first = QPointF(start)
+            second = QPointF(end)
+            if across == 0:
+                first.setX(stop)
+                second.setX(stop + length * direction)
+            else:
+                first.setY(stop)
+                second.setY(stop + length * direction)
+            changed.append((tick_pen, first, second))
+        return axis_spec, changed, text_specs
+
+    def _natural_width(self) -> float:
+        """PyQtGraph 0.14's own width for this axis (see ``_updateWidth``)."""
+        if not self.isVisible():
+            return 0.0
+        if self.fixedWidth is not None:
+            return float(self.fixedWidth)
+        if not self.style["showValues"]:
+            width = 0.0
+        elif self.style["autoExpandTextSpace"]:
+            width = float(self.textWidth)
+        else:
+            width = float(self.style["tickTextWidth"])
+        width += self.style["tickTextOffset"][0] if self.style["showValues"] else 0
+        width += max(0, self.style["tickLength"])
+        if self.label.isVisible():
+            width += self.label.boundingRect().height() * 0.8
+        return width
+
+    def _updateWidth(self):  # noqa: N802 - PyQtGraph API
+        """Left axes of stacked panels share the larger width, so plots align."""
+        peers = [axis for axis in getattr(self, "width_peers", ()) if qt_alive(axis)]
+        if not peers:
+            super()._updateWidth()
+            return
+        width = max(axis._natural_width() for axis in (self, *peers))
+        for axis in (self, *peers):
+            axis.setMaximumWidth(width)
+            axis.setMinimumWidth(width)
+            axis.picture = None
 
     def disable_auto_si_prefix(self) -> None:
         """Disable and fully clear PyQtGraph's persisted SI tick scaling.
@@ -108,31 +255,60 @@ class PublicationAxisItem(pg.AxisItem):
         self.autoSIPrefixScale = 1.0
         self.labelUnitPrefix = ""
 
+    def set_tick_style(self, style: str) -> None:
+        """Apply ``AxisSpec.tick_labels``; unknown styles draw as "auto"."""
+        self.tick_style = style if style in ("power", "plain") else "auto"
+        self._update_common_exponent()
+        self.picture = None
+        self.update()
+
+    def setRange(self, mn, mx):  # noqa: N802 - PyQtGraph API
+        super().setRange(mn, mx)
+        # Also called from PyQtGraph's constructor, before our attributes exist.
+        if hasattr(self, "tick_style"):
+            self._update_common_exponent()
+
+    def _update_common_exponent(self) -> None:
+        """The ×10ⁿ of a "power" linear axis, from the larger end of its range.
+
+        Ranges between 0.01 and 1000 need none.  The axis label is redrawn
+        when the exponent changes (zoom).
+        """
+        exponent = 0
+        if self.tick_style == "power" and not self.logMode:
+            largest = max(abs(self.range[0]), abs(self.range[1])) * self.scale
+            if largest and math.isfinite(largest) and not 1e-2 <= largest < 1e3:
+                exponent = math.floor(math.log10(largest))
+        if exponent != self._common_exponent:
+            self._common_exponent = exponent
+            self._updateLabel()
+
+    def labelString(self):  # noqa: N802 - PyQtGraph API
+        text = super().labelString()
+        if not getattr(self, "_common_exponent", 0):
+            return text
+        head, closing, tail = text.rpartition("</span>")
+        exponent = str(self._common_exponent).translate(_SUPERSCRIPT)
+        return f"{head} (×10{exponent}){closing}{tail}" if closing else text
+
     def tickStrings(self, values, scale, spacing):  # noqa: N802 - Qt/PyQtGraph API
         """Linear tick labels in one notation per axis (review 2026-12, M8).
 
         The notation is chosen from the largest tick, not per tick, so an
-        axis is never labelled ``1000`` next to ``2.000e+03``.
+        axis is never labelled ``1000`` next to ``2.000e+03``.  "plain" always
+        writes decimals; "power" divides by the common 10ⁿ shown after the
+        axis label (TODO N05).
         """
         if self.logMode:
             return super().tickStrings(values, scale, spacing)
         displayed = [value * scale for value in values]
+        scaled_spacing = abs(spacing * scale) if spacing else 0.0
+        if self.tick_style == "power" and self._common_exponent:
+            factor = 10.0**self._common_exponent
+            return _decimal_labels([value / factor for value in displayed], scaled_spacing / factor)
         largest = max((abs(value) for value in displayed), default=0.0)
-        if largest == 0 or 1e-4 <= largest < 1e4:
-            scaled_spacing = abs(spacing * scale) if spacing else 0.0
-            places = (
-                max(0, min(12, math.ceil(-math.log10(scaled_spacing)))) if scaled_spacing else 6
-            )
-            labels = []
-            for value in displayed:
-                if value == 0:
-                    labels.append("0")
-                    continue
-                text = f"{value:.{places}f}"
-                # Do not remove significant zeroes from integer ticks:
-                # 100 must not become 1.
-                labels.append(text.rstrip("0").rstrip(".") if "." in text else text)
-            return labels
+        if self.tick_style in ("plain", "power") or largest == 0 or 1e-4 <= largest < 1e4:
+            return _decimal_labels(displayed, scaled_spacing)
         return _compact_exponent_labels(displayed)
 
     def logTickStrings(self, values, scale, spacing):  # noqa: N802 - PyQtGraph API
@@ -143,6 +319,10 @@ class PublicationAxisItem(pg.AxisItem):
         ranges get the extra digits they need (``99.5``).
         """
         numbers = [float(10**value * scale) for value in values]
+        if self.tick_style == "power":
+            return _power_labels(numbers)
+        if self.tick_style == "plain":
+            return _plain_labels(numbers)
         for digits in range(1, 13):
             texts = [f"{number:.{digits}g}" for number in numbers]
             exact = all(
@@ -196,6 +376,9 @@ class PublicationAxisItem(pg.AxisItem):
         return [(None, labelled), (None, [v for v in minor if round(v, 9) not in taken])]
 
 
+#: Outline width of open symbols, in points.
+OPEN_SYMBOL_WIDTH_PT = 1.0
+
 #: Quality of exported JPEG images (Qt's default is about 75).
 JPEG_QUALITY = 95
 
@@ -214,6 +397,51 @@ def _superscript_exponent(text: str) -> str:
     power = int(exponent)
     prefix = "" if mantissa == "1" else f"{mantissa}·"
     return f"{prefix}10{str(power).translate(_SUPERSCRIPT)}"
+
+
+def _decimal_labels(values, spacing: float) -> list[str]:
+    """Decimal labels with as many places as the tick spacing needs."""
+    places = max(0, min(12, math.ceil(-math.log10(spacing)))) if spacing else 6
+    labels = []
+    for value in values:
+        if value == 0:
+            labels.append("0")
+            continue
+        text = f"{value:.{places}f}"
+        # Do not remove significant zeroes from integer ticks: 100 must not become 1.
+        labels.append(text.rstrip("0").rstrip(".") if "." in text else text)
+    return labels
+
+
+def _distinct_digits(numbers, render) -> list[str]:
+    """Fewest significant digits (1-12) that keep every label exact and distinct."""
+    for digits in range(1, 13):
+        texts = [render(number, digits) for number in numbers]
+        if len(set(texts)) == len(texts):
+            break
+    return texts
+
+
+def _power_labels(numbers) -> list[str]:
+    """Log labels all as powers of ten: ``10⁻²``, ``5·10⁻²``, ``10³``."""
+
+    def render(number: float, digits: int) -> str:
+        mantissa, exponent = f"{number:.{digits - 1}e}".split("e")
+        if "." in mantissa:
+            mantissa = mantissa.rstrip("0").rstrip(".")
+        return _superscript_exponent(f"{mantissa}e{int(exponent)}")
+
+    return _distinct_digits(numbers, render)
+
+
+def _plain_labels(numbers) -> list[str]:
+    """Log labels all as decimals: ``0.001``, ``0.05``, ``1000``, ``20000``."""
+    return _distinct_digits(
+        numbers,
+        lambda number, digits: np.format_float_positional(
+            number, precision=digits, unique=False, fractional=False, trim="-"
+        ),
+    )
 
 
 def _compact_exponent_labels(values) -> list[str]:
@@ -269,9 +497,7 @@ def _linear_log_ticks(minimum: float, maximum: float, most: int) -> list[float]:
     if not raw > 0:
         return []
     magnitude = 10.0 ** math.floor(math.log10(raw))
-    step = next(
-        factor * magnitude for factor in (1.0, 2.0, 5.0, 10.0) if factor * magnitude >= raw
-    )
+    step = next(factor * magnitude for factor in (1.0, 2.0, 5.0, 10.0) if factor * magnitude >= raw)
     values = np.arange(math.ceil(low / step) * step, high + 0.5 * step, step)
     values = values[(values >= low * (1 - 1e-12)) & (values <= high * (1 + 1e-12))]
     return [float(value) for value in np.log10(values[values > 0])]
@@ -307,6 +533,121 @@ def rich_text(text: str | None) -> str:
     return _ESCAPED_TAG.sub(restore, escaped)
 
 
+_SVG_MATRIX = re.compile(r"matrix\(([^)]*)\)")
+_SVG_PAIR = re.compile(r"^([A-Za-z]?)([-+.\deE]+),([-+.\deE]+)$")
+_NON_SCALING = "non-scaling-stroke"
+
+
+def bake_cosmetic_strokes(svg: bytes) -> bytes:
+    """Make line widths in a Qt-written SVG physical, not viewer pixels.
+
+    Qt writes PyQtGraph's cosmetic pens as ``vector-effect=
+    "non-scaling-stroke"`` inside groups carrying the item transform, so
+    every viewer draws those widths in its own screen pixels.  The widths
+    Qt writes are already in the SVG's root units (points on the page here);
+    applying each group's matrix to the coordinates of such lines, paths and
+    rectangles and dropping the effect keeps them so.  Text and other
+    elements keep their group's transform.  The same approach as
+    PyQtGraph's ``SVGExporter`` with *scaling stroke*.
+    """
+    document = minidom.parseString(svg)
+    for group in list(document.getElementsByTagName("g")):
+        children = [child for child in group.childNodes if child.nodeType == child.ELEMENT_NODE]
+        if not any(child.getAttribute("vector-effect") == _NON_SCALING for child in children):
+            continue
+        matrix = _svg_matrix(group.getAttribute("transform"))
+        if matrix is None:
+            continue
+        runs: list[tuple[bool, list]] = []
+        for child in list(group.childNodes):
+            baked = None
+            if child.nodeType == child.ELEMENT_NODE:
+                baked = _baked_element(document, child, matrix)
+            if baked is None:
+                if runs and not runs[-1][0]:
+                    runs[-1][1].append(child)
+                else:
+                    runs.append((False, [child]))
+            elif runs and runs[-1][0]:
+                runs[-1][1].append(baked)
+            else:
+                runs.append((True, [baked]))
+        parent = group.parentNode
+        for baked_run, nodes in runs:
+            replacement = group.cloneNode(deep=False)
+            if baked_run:
+                replacement.removeAttribute("transform")
+            for node in nodes:
+                replacement.appendChild(node)
+            parent.insertBefore(replacement, group)
+        parent.removeChild(group)
+    return document.toxml(encoding="UTF-8")
+
+
+def _svg_matrix(transform: str) -> tuple[float, ...] | None:
+    if not transform.strip():
+        return (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    match = _SVG_MATRIX.fullmatch(transform.strip())
+    if match is None:
+        return None
+    try:
+        values = tuple(float(value) for value in match.group(1).split(","))
+    except ValueError:
+        return None
+    return values if len(values) == 6 else None
+
+
+def _svg_point(matrix, x: float, y: float) -> str:
+    a, b, c, d, e, f = matrix
+    return f"{a * x + c * y + e:.6g},{b * x + d * y + f:.6g}"
+
+
+def _baked_element(document, element, matrix):
+    """A copy of *element* in root coordinates, or None to leave it as it is."""
+    if element.getAttribute("vector-effect") != _NON_SCALING:
+        return None
+    try:
+        if element.tagName == "polyline":
+            points = []
+            for pair in element.getAttribute("points").split():
+                x, y = pair.split(",")
+                points.append(_svg_point(matrix, float(x), float(y)))
+            baked = element.cloneNode(deep=False)
+            baked.setAttribute("points", " ".join(points))
+        elif element.tagName == "path":
+            tokens = []
+            for token in element.getAttribute("d").split():
+                match = _SVG_PAIR.match(token)
+                if match is None:
+                    if not token.isalpha():
+                        return None
+                    tokens.append(token)
+                    continue
+                command, x, y = match.groups()
+                tokens.append(command + _svg_point(matrix, float(x), float(y)))
+            baked = element.cloneNode(deep=False)
+            baked.setAttribute("d", " ".join(tokens))
+        elif element.tagName == "rect":
+            x, y = float(element.getAttribute("x") or 0), float(element.getAttribute("y") or 0)
+            width, height = (
+                float(element.getAttribute("width")),
+                float(element.getAttribute("height")),
+            )
+            corners = ((x, y), (x + width, y), (x + width, y + height), (x, y + height))
+            baked = document.createElement("path")
+            for name, value in element.attributes.items():
+                if name not in {"x", "y", "width", "height", "rx", "ry"}:
+                    baked.setAttribute(name, value)
+            first, *rest = (_svg_point(matrix, *corner) for corner in corners)
+            baked.setAttribute("d", " ".join([f"M{first}", *(f"L{point}" for point in rest), "Z"]))
+        else:
+            return None
+    except ValueError:
+        return None
+    baked.removeAttribute("vector-effect")
+    return baked
+
+
 def _ascending(x) -> bool:
     """Whether the finite X values never decrease.
 
@@ -326,6 +667,14 @@ def _clip_to_view_if_ascending(item: pg.PlotDataItem, x) -> None:
 def _color(value: tuple[int, int, int, int], opacity: float = 1.0) -> QColor:
     red, green, blue, alpha = value
     return QColor(red, green, blue, round(alpha * opacity))
+
+
+def _legend_symbol_size(graph: GraphDocument, style: SeriesStyle) -> float:
+    """Legend marker size in points: the series' size (at least a readable
+    minimum), or the legend's fixed size."""
+    if graph.legend.symbol_size_mode == "fixed":
+        return graph.legend.symbol_size
+    return max(style.symbol_size, LEGEND_MIN_SYMBOL_PT)
 
 
 def _has_line(style: SeriesStyle) -> bool:
@@ -394,8 +743,12 @@ class DraggablePowerLawGuide(QGraphicsItemGroup):
 class Plot2DWidget(pg.PlotWidget):
     renderer_id = "plot2d"
     powerLawMoved = Signal(str, object)
+    #: The legend was dragged: new LegendSpec.offset, points from a corner (TODO N08).
+    legendMoved = Signal(object)
     # One-line notice for the status bar, e.g. after "View All" ignored fixed limits.
     statusMessage = Signal(str)
+    #: Cursor read-out text for the status bar, or None off the plot (TODO N04).
+    cursorMoved = Signal(object)
 
     def __init__(self, parent=None, *, output_layout: bool = False) -> None:
         super().__init__(
@@ -409,6 +762,16 @@ class Plot2DWidget(pg.PlotWidget):
             },
         )
         self.setAntialiasing(True)
+        # The page: the main plot, and under it a residual panel when the
+        # graph asks for one (PLAN step 2).  A layout without margins or
+        # spacing, so with one plot the page is exactly the main plot.
+        self._panels = pg.GraphicsLayout()
+        self._panels.layout.setContentsMargins(0, 0, 0, 0)
+        self._panels.layout.setSpacing(0)
+        self.setCentralItem(self._panels)
+        self._panels.addItem(self.plotItem, row=0, col=0)
+        self._residual_plot: pg.PlotItem | None = None
+        self._panel_ids: set = set()
         self._restrict_context_menu()
         # True for the offscreen widget that lays out exported images: it is
         # sized to the page in points (zoom 1) and never downsampled.  False
@@ -432,6 +795,15 @@ class Plot2DWidget(pg.PlotWidget):
         # the view's aspect; recomputed whenever the view transform changes.
         self._arrow_heads: list[tuple[pg.ArrowItem, tuple[float, float], tuple[float, float]]] = []
         self.getPlotItem().getViewBox().sigTransformChanged.connect(self._update_arrow_heads)
+        # Cursor read-out, at most 30 updates per second.  A timer owned by
+        # the widget, not a parentless pg.SignalProxy: freed later by the
+        # garbage collector, such a proxy crashed the process.
+        self._cursor_position = None
+        self._cursor_timer = QTimer(self)
+        self._cursor_timer.setSingleShot(True)
+        self._cursor_timer.setInterval(33)
+        self._cursor_timer.timeout.connect(self._emit_cursor)
+        self.scene().sigMouseMoved.connect(self._mouse_moved)
         self._graph: GraphDocument | None = None
         self._snapshots: dict[str, PlotSeries] = {}
         self._legend = None
@@ -536,9 +908,7 @@ class Plot2DWidget(pg.PlotWidget):
             return
         self.setSceneRect(self.range)
         viewport = self.viewport()
-        zoom = min(
-            viewport.width() / self.range.width(), viewport.height() / self.range.height()
-        )
+        zoom = min(viewport.width() / self.range.width(), viewport.height() / self.range.height())
         if zoom > 0:
             self.setTransform(QTransform.fromScale(zoom, zoom))
             self._set_device_scale(zoom)
@@ -639,7 +1009,7 @@ class Plot2DWidget(pg.PlotWidget):
                 item.setExportMode(False)
             self._apply_device_scale(self._device_scale)
 
-    def render(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
+    def render_graph(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
         page = self.output_layout_size(graph)
         self._device_sizes = {}
         if self._output_layout:
@@ -652,12 +1022,12 @@ class Plot2DWidget(pg.PlotWidget):
         previous_snapshots = self._snapshots
         plot = self.getPlotItem()
         previous_range = plot.getViewBox().viewRange() if previous_graph is not None else None
-        reset_ranges = self._ranges_need_reset(
-            previous_graph, graph, previous_snapshots, snapshots
-        )
+        reset_ranges = self._ranges_need_reset(previous_graph, graph, previous_snapshots, snapshots)
         self._graph = graph
         self._snapshots = dict(snapshots)
         self.render_warnings = []
+        # Residual curves go to the panel under the main plot (PLAN step 2).
+        self._panel_ids = self._residual_panel_ids(graph, snapshots)
         # PlotDataItem clipping/downsampling is view-dependent. Leaving
         # PyQtGraph's persistent auto-range enabled makes the view rescale
         # against its newly clipped bounds, which can visibly oscillate.
@@ -717,7 +1087,11 @@ class Plot2DWidget(pg.PlotWidget):
             axis = plot.getAxis(axis_name)
             axis.disable_auto_si_prefix()
             axis.setTickFont(tick_font)
+            axis.setStyle(showValues=True)
+            axis.showLabel(True)
             axis.show_minor_tick_labels = spec.minor_tick_labels
+            axis.set_tick_style(spec.tick_labels)
+            axis.grid_minor = spec.grid_minor
             self._scaled_pen(("axis", axis_name), axis.setPen, _color(spec.color), spec.thickness)
             axis.setTextPen(pg.mkPen(_color(spec.color)))
             # AxisItem uses rendered font metrics and available axis length
@@ -738,6 +1112,7 @@ class Plot2DWidget(pg.PlotWidget):
             self._scaled_pen(("axis", axis_name), axis.setPen, _color(spec.color), spec.thickness)
             axis.setTextPen(pg.mkPen(_color(spec.color)))
             axis.setStyle(showValues=False)
+            axis.grid_minor = spec.grid_minor
             plot.showAxis(axis_name, graph.box_axes)
         plot.showGrid(
             x=graph.x_axis.grid_major,
@@ -752,8 +1127,9 @@ class Plot2DWidget(pg.PlotWidget):
                 "bottom-right": (-12, -12),
                 "bottom-left": (12, -12),
             }
+            offset = graph.legend.offset or offsets.get(graph.legend.position, (-12, 12))
             self._legend = plot.addLegend(
-                offset=offsets.get(graph.legend.position, (-12, 12)),
+                offset=offset,
                 colCount=graph.legend.columns,
                 frame=graph.legend.framed,
                 labelTextColor=_color(graph.x_axis.color),
@@ -764,18 +1140,31 @@ class Plot2DWidget(pg.PlotWidget):
             # follow the page zoom on screen nor the export scale.  Anchored
             # to the ViewBox, they need no transformation of their own.
             self._legend.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, False)
+            # Report where a drag leaves it, so the place is saved (TODO N08).
+            legend = self._legend
+            drag = legend.mouseDragEvent
+
+            def legend_drag(event, legend=legend, drag=drag) -> None:
+                drag(event)
+                if event.isFinish():
+                    self.legendMoved.emit(self._legend_offset(legend))
+
+            legend.mouseDragEvent = legend_drag
             if graph.legend.framed:
                 self._legend.setBrush(pg.mkBrush(255, 255, 255, 220))
-                self._scaled_pen(
-                    ("legend",), self._legend.setPen, QColor(90, 90, 90), 1.0
-                )
+                self._scaled_pen(("legend",), self._legend.setPen, QColor(90, 90, 90), 1.0)
 
+        residual_plot = self._configure_residual_panel(graph, snapshots, tick_font)
+        panel_graph = self._panel_graph(graph)
         for view in graph.series:
             if not view.visible or view.id not in snapshots:
                 continue
             snapshot = snapshots[view.id]
             try:
-                self._add_series(plot, graph, view.id, snapshot, view.style)
+                if view.id in self._panel_ids:
+                    self._add_series(residual_plot, panel_graph, view.id, snapshot, view.style)
+                else:
+                    self._add_series(plot, graph, view.id, snapshot, view.style)
             except Exception as exc:  # pragma: no cover - depends on Qt/PyQtGraph
                 # A curve that cannot be drawn must not take the annotations
                 # and the axis ranges down with it: those are drawn after this
@@ -795,6 +1184,7 @@ class Plot2DWidget(pg.PlotWidget):
                 plot.getViewBox().setRange(
                     xRange=previous_range[0], yRange=previous_range[1], padding=0
                 )
+            self._apply_panel_range(graph)
         except Exception as exc:  # pragma: no cover - depends on Qt/PyQtGraph
             log.exception("Could not apply axis ranges")
             self.render_warnings.append(f"Could not apply axis ranges: {exc}")
@@ -807,6 +1197,149 @@ class Plot2DWidget(pg.PlotWidget):
         self._preview_items = []
         self._draw_preview(fit_ranges=reset_ranges)
         self._schedule_view_dependent_refresh()
+
+    # -- residual panel (PLAN step 2) ----------------------------------------
+
+    @staticmethod
+    def _residual_panel_ids(graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> set:
+        """Series drawn in the residual panel: the shown residual curves.
+
+        The same rule as ``core.compatibility.in_residual_panel``, which the
+        controller uses to resolve them on a linear Y; from the snapshots
+        here, as the renderer has no datasets.
+        """
+        if not graph.residual_panel.visible:
+            return set()
+        return {
+            view.id
+            for view in graph.series
+            if view.visible
+            and view.id in snapshots
+            and snapshots[view.id].y_semantic == RESIDUAL_SEMANTIC
+        }
+
+    @staticmethod
+    def _panel_graph(graph: GraphDocument) -> GraphDocument:
+        """The graph as the residual panel uses it: linear, automatic Y."""
+        return replace(
+            graph,
+            y_axis=replace(graph.y_axis, log=False, minimum=None, maximum=None, auto_range=True),
+        )
+
+    def _configure_residual_panel(
+        self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries], tick_font: QFont
+    ) -> pg.PlotItem | None:
+        """Add, style or remove the panel under the main plot; return it or None."""
+        main = self.getPlotItem()
+        if not self._panel_ids:
+            if self._residual_plot is not None:
+                main.getAxis("left").width_peers = []
+                self._panels.removeItem(self._residual_plot)
+                self._residual_plot = None
+                main.getAxis("left")._updateWidth()
+            return None
+        if self._residual_plot is None:
+            panel = pg.PlotItem(
+                axisItems={
+                    name: PublicationAxisItem(name) for name in ("bottom", "left", "top", "right")
+                }
+            )
+            panel.setMenuEnabled(enableMenu=False, enableViewBoxMenu=False)
+            panel.hideButtons()
+            panel.setXLink(main)
+            self._panels.addItem(panel, row=1, col=0)
+            self._residual_plot = panel
+        panel = self._residual_plot
+        fraction = graph.residual_panel.height_fraction
+        self._panels.layout.setRowStretchFactor(0, round((1 - fraction) * 100))
+        self._panels.layout.setRowStretchFactor(1, round(fraction * 100))
+        panel.clear()
+        panel.setTitle(None)
+        panel.layout.setContentsMargins(0, 0, 4 if graph.box_axes else 0, 0)
+        panel.vb.setBackgroundColor(
+            _color(graph.background) if graph.background_scope == "plot" else QColor(0, 0, 0, 0)
+        )
+        # Main plot: no X numbers or label; they sit under the panel.
+        main_bottom = main.getAxis("bottom")
+        main_bottom.setStyle(showValues=False)
+        main_bottom.showLabel(False)
+        residuals = [snapshots[view.id] for view in graph.series if view.id in self._panel_ids]
+        first = residuals[0]
+        label_style = {
+            "font-size": self._css_size(graph.typography.axis_label_size),
+            "font-family": graph.typography.family,
+        }
+        panel.setLabel(
+            "bottom",
+            rich_text(graph.x_axis.label),
+            color=_color(graph.x_axis.color).name(),
+            **label_style,
+        )
+        panel.setLabel(
+            "left",
+            rich_text(axis_label(first.y_label or "Residual", first.y_unit)),
+            color=_color(graph.y_axis.color).name(),
+            **label_style,
+        )
+        for axis_name, spec in (
+            ("bottom", graph.x_axis),
+            ("left", graph.y_axis),
+            ("top", graph.x_axis),
+            ("right", graph.y_axis),
+        ):
+            axis = panel.getAxis(axis_name)
+            axis.disable_auto_si_prefix()
+            axis.setTickFont(tick_font)
+            self._scaled_pen(
+                ("panel_axis", axis_name), axis.setPen, _color(spec.color), spec.thickness
+            )
+            axis.setTextPen(pg.mkPen(_color(spec.color)))
+            if axis_name in ("top", "right"):
+                axis.setStyle(showValues=False)
+                panel.showAxis(axis_name, graph.box_axes)
+            else:
+                axis.set_tick_style(spec.tick_labels if axis_name == "bottom" else "auto")
+                axis.grid_minor = spec.grid_minor
+                axis.setStyle(
+                    hideOverlappingLabels=True,
+                    textFillLimits=[(0, 0.55), (2, 0.45), (4, 0.35), (6, 0.25)],
+                )
+        panel.showGrid(x=graph.x_axis.grid_major, y=graph.y_axis.grid_major, alpha=0.25)
+        panel.setLogMode(x=graph.x_axis.log, y=False)
+        zero = pg.InfiniteLine(pos=0, angle=0, movable=False)
+        self._scaled_pen(
+            ("panel_zero",),
+            zero.setPen,
+            _color(graph.y_axis.color, 0.6),
+            1.0,
+            Qt.PenStyle.DashLine,
+        )
+        panel.addItem(zero, ignoreBounds=True)
+        # Both left axes take the wider one's width, so the plots line up.
+        main_left, panel_left = main.getAxis("left"), panel.getAxis("left")
+        main_left.width_peers = [panel_left]
+        panel_left.width_peers = [main_left]
+        main_left._updateWidth()
+        return panel
+
+    def _apply_panel_range(self, graph: GraphDocument) -> None:
+        """Fit the residual panel's Y to its curves (X follows the main plot)."""
+        panel = self._residual_plot
+        if panel is None or not self._panel_ids:
+            return
+        values = [
+            snapshot.y[np.isfinite(snapshot.y)]
+            for series_id in self._panel_ids
+            if (snapshot := self._snapshots.get(series_id)) is not None
+        ]
+        values = [value for value in values if value.size]
+        if not values:
+            return
+        low = min(float(np.min(value)) for value in values)
+        high = max(float(np.max(value)) for value in values)
+        # Symmetric about zero reads naturally for normalised residuals.
+        bound = max(abs(low), abs(high)) or 1.0
+        panel.getViewBox().setYRange(-bound, bound, padding=0.05)
 
     def set_preview(self, snapshots, solid=()) -> None:
         """Show temporary grey preview curves; an empty sequence removes them.
@@ -882,9 +1415,7 @@ class Plot2DWidget(pg.PlotWidget):
             yield
         finally:
             if restore_range is not None:
-                view_box.setRange(
-                    xRange=restore_range[0], yRange=restore_range[1], padding=0
-                )
+                view_box.setRange(xRange=restore_range[0], yRange=restore_range[1], padding=0)
             for item in shown:
                 item.setVisible(True)
 
@@ -939,9 +1470,8 @@ class Plot2DWidget(pg.PlotWidget):
         """Return whether a change genuinely changes the fitted data extent."""
         if previous is None or self._range_signature(previous) != self._range_signature(graph):
             return True
-        return (
-            set(previous_snapshots) != set(snapshots)
-            or any(previous_snapshots[key] is not snapshots[key] for key in snapshots)
+        return set(previous_snapshots) != set(snapshots) or any(
+            previous_snapshots[key] is not snapshots[key] for key in snapshots
         )
 
     def _apply_legend_typography(self, graph: GraphDocument) -> None:
@@ -956,6 +1486,23 @@ class Plot2DWidget(pg.PlotWidget):
                 size=self._css_size(graph.typography.legend_size),
             )
         self._legend.updateSize()
+
+    @staticmethod
+    def _legend_offset(legend) -> tuple[float, float]:
+        """The legend's place as an offset from the nearest plot-area corner.
+
+        In the ViewBox's coordinates, which are points on the page, so the
+        same offset holds on screen and in every export.
+        """
+        parent = legend.parentItem().boundingRect()
+        box = legend.mapRectToParent(legend.boundingRect())
+        left, top = box.left() - parent.left(), box.top() - parent.top()
+        right, bottom = parent.right() - box.right(), parent.bottom() - box.bottom()
+        # PyQtGraph anchors an offset <= 0 to the right/bottom edge, so a
+        # legend flush with the left/top edge needs a (tiny) positive value.
+        x = max(round(left, 1), 0.1) if left <= right else -max(round(right, 1), 0.0)
+        y = max(round(top, 1), 0.1) if top <= bottom else -max(round(bottom, 1), 0.0)
+        return (x, y)
 
     def _remove_legend(self, plot) -> None:
         """Fully dispose of PyQtGraph's out-of-band legend item."""
@@ -986,11 +1533,10 @@ class Plot2DWidget(pg.PlotWidget):
             pen=None,
             symbol=symbol,
             symbolSize=style.symbol_size,
-            symbolPen=pg.mkPen(_color(style.color, style.opacity)),
-            symbolBrush=pg.mkBrush(_color(style.color, style.opacity)),
             connect="finite",
         )
-        item.opts["legend_symbol_size"] = graph.legend.symbol_size
+        item.opts["legend_symbol_size"] = _legend_symbol_size(graph, style)
+        self._style_symbol(series_id, item, style)
         self._style_series_sizes(series_id, item, style)
         plot.addItem(item)
         self._curve_items[series_id] = item
@@ -1003,11 +1549,13 @@ class Plot2DWidget(pg.PlotWidget):
             item.setDownsampling(auto=True, method="peak")
         _clip_to_view_if_ascending(item, snapshot.x)
         if style.show_error_bars and (snapshot.dx is not None or snapshot.dy is not None):
-            errors = self._add_error_bars(graph, series_id, snapshot, style)
+            errors = self._add_error_bars(graph, series_id, snapshot, style, plot)
             if errors:
                 self._error_items[series_id] = errors
 
-    def _style_series_sizes(self, series_id: str, item: pg.PlotDataItem, style: SeriesStyle) -> None:
+    def _style_series_sizes(
+        self, series_id: str, item: pg.PlotDataItem, style: SeriesStyle
+    ) -> None:
         """Line pen and symbol size of a series, both in points."""
         if _has_line(style):
             self._scaled_pen(
@@ -1024,6 +1572,18 @@ class Plot2DWidget(pg.PlotWidget):
             ("symbol", series_id), item.setSymbolSize, style.symbol_size, on_export=False
         )
 
+    def _style_symbol(self, series_id: str, item: pg.PlotDataItem, style: SeriesStyle) -> None:
+        """Filled symbols as before; open ones as a 1 pt outline (TODO N09)."""
+        color = _color(style.color, style.opacity)
+        key = ("symbol_pen", series_id)
+        if style.symbol_filled:
+            self._device_sizes.pop(key, None)
+            item.setSymbolPen(pg.mkPen(color))
+            item.setSymbolBrush(pg.mkBrush(color))
+        else:
+            item.setSymbolBrush(pg.mkBrush(None))
+            self._scaled_pen(key, item.setSymbolPen, color, OPEN_SYMBOL_WIDTH_PT)
+
     def apply_graph(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
         """Refresh the plot for ``graph``, restyling in place where possible.
 
@@ -1032,7 +1592,7 @@ class Plot2DWidget(pg.PlotWidget):
         caller that schedules a repaint the normal way.
         """
         if not self._can_update_style_only(graph, snapshots):
-            self.render(graph, snapshots)
+            self.render_graph(graph, snapshots)
             return
         self._graph = graph
         self._snapshots = dict(snapshots)
@@ -1041,9 +1601,9 @@ class Plot2DWidget(pg.PlotWidget):
             style = view.style
             symbol = None if style.symbol in (None, "none") else style.symbol
             item.setSymbol(symbol)
+            item.opts["legend_symbol_size"] = _legend_symbol_size(graph, style)
+            self._style_symbol(view.id, item, style)
             self._style_series_sizes(view.id, item, style)
-            item.setSymbolPen(pg.mkPen(_color(style.color, style.opacity)))
-            item.setSymbolBrush(pg.mkBrush(_color(style.color, style.opacity)))
             for index, error in enumerate(self._error_items.get(view.id, [])):
                 self._scaled_error_pen(view.id, index, error, style)
         # Legend swatches read the curve's pen/symbol when painted, but nothing
@@ -1090,7 +1650,12 @@ class Plot2DWidget(pg.PlotWidget):
         )
 
     def _add_error_bars(
-        self, graph: GraphDocument, series_id: str, snapshot: PlotSeries, style: SeriesStyle
+        self,
+        graph: GraphDocument,
+        series_id: str,
+        snapshot: PlotSeries,
+        style: SeriesStyle,
+        plot: pg.PlotItem | None = None,
     ) -> list[pg.ErrorBarItem]:
         x = _coordinate(snapshot.x, graph.x_axis.log)
         y = _coordinate(snapshot.y, graph.y_axis.log)
@@ -1158,7 +1723,7 @@ class Plot2DWidget(pg.PlotWidget):
             self._scaled_error_pen(series_id, index, error, style)
             # Error bars never widen the view (see ``_resolved_bounds``); a bar
             # running to the bottom of a log axis must not stretch it.
-            self.getPlotItem().addItem(error, ignoreBounds=True)
+            (plot or self.getPlotItem()).addItem(error, ignoreBounds=True)
         return errors
 
     def _add_annotations(self, graph: GraphDocument) -> None:
@@ -1297,8 +1862,7 @@ class Plot2DWidget(pg.PlotWidget):
             # quietly: an annotation that is in the document but not on the
             # canvas looks identical to a rendering bug from every side.
             message = (
-                f"Annotation kind {annotation.kind!r} was not drawn "
-                f"(no renderer branch matched)"
+                f"Annotation kind {annotation.kind!r} was not drawn (no renderer branch matched)"
             )
             log.warning(message)
             self.render_warnings.append(message)
@@ -1351,9 +1915,7 @@ class Plot2DWidget(pg.PlotWidget):
         return None
 
     @staticmethod
-    def _plot_position(
-        graph: GraphDocument, position: tuple[float, float]
-    ) -> tuple[float, float]:
+    def _plot_position(graph: GraphDocument, position: tuple[float, float]) -> tuple[float, float]:
         """Data coordinates in the plot's own units (log10 on log axes).
 
         Non-positive values on a log axis become NaN rather than being passed
@@ -1445,9 +2007,7 @@ class Plot2DWidget(pg.PlotWidget):
                 self._fit_text_inside(item, label, x_high, y_high)
             log.debug("annotation %r drawn at (%.6g, %.6g)", label, x, y)
 
-    def _fit_text_inside(
-        self, item: pg.TextItem, label: str, x_high: float, y_high: float
-    ) -> None:
+    def _fit_text_inside(self, item: pg.TextItem, label: str, x_high: float, y_high: float) -> None:
         """Flip a label's anchor so the ViewBox does not clip it away.
 
         The default anchor draws text up and to the right of its point, so a
@@ -1508,16 +2068,104 @@ class Plot2DWidget(pg.PlotWidget):
         if None in limits:
             if data_range is None:
                 return None
-            limits = [data if limit is None else limit for limit, data in zip(limits, data_range, strict=True)]
+            limits = [
+                data if limit is None else limit
+                for limit, data in zip(limits, data_range, strict=True)
+            ]
         low, high = limits
         if low >= high:
             return None
         return low, high
 
+    def _mouse_moved(self, position) -> None:
+        self._cursor_position = position
+        if not self._cursor_timer.isActive():
+            self._cursor_timer.start()
+
+    def _emit_cursor(self) -> None:
+        if self._cursor_position is not None:
+            self.cursorMoved.emit(self.cursor_readout(self._cursor_position))
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self.cursorMoved.emit(None)
+        super().leaveEvent(event)
+
+    def cursor_readout(self, scene_position) -> str | None:
+        """Status-bar text for the cursor at *scene_position* (TODO N04).
+
+        The cursor's X and Y in data units and, within 12 screen pixels, the
+        nearest plotted point: its series, source row, values and
+        uncertainty.  None when the cursor is outside the plot area.
+        """
+        graph = self._graph
+        if graph is None:
+            return None
+        # The main plot, or the residual panel (linear Y, its own curves).
+        view_box = self.getPlotItem().getViewBox()
+        in_panel = False
+        if not view_box.sceneBoundingRect().contains(scene_position):
+            panel = self._residual_plot
+            if panel is None or not panel.getViewBox().sceneBoundingRect().contains(scene_position):
+                return None
+            view_box, in_panel = panel.getViewBox(), True
+        point = view_box.mapSceneToView(scene_position)
+        vx, vy = point.x(), point.y()
+        x_log, y_log = graph.x_axis.log, graph.y_axis.log and not in_panel
+        x_value = 10.0**vx if x_log else vx
+        y_value = 10.0**vy if y_log else vy
+        text = f"X = {x_value:.4g}   Y = {y_value:.4g}"
+        pixel_width, pixel_height = view_box.viewPixelSize()
+        if not pixel_width or not pixel_height:
+            return text
+        visible = {
+            view.id
+            for view in graph.series
+            if view.visible and (view.id in self._panel_ids) == in_panel
+        }
+        best = None
+        with np.errstate(invalid="ignore", divide="ignore"):
+            for series_id, snapshot in self._snapshots.items():
+                if series_id not in visible or not len(snapshot.x):
+                    continue
+                xs = np.log10(snapshot.x) if x_log else snapshot.x
+                ys = np.log10(snapshot.y) if y_log else snapshot.y
+                distance = np.hypot((xs - vx) / pixel_width, (ys - vy) / pixel_height)
+                if not np.isfinite(distance).any():
+                    continue
+                index = int(np.nanargmin(distance))
+                if best is None or distance[index] < best[0]:
+                    best = (float(distance[index]), snapshot, index)
+        if best is None or best[0] > 12:
+            return text
+        _distance, snapshot, index = best
+        x_unit = format_unit(snapshot.x_unit)
+        y_unit = format_unit(snapshot.y_unit)
+        value = f"{snapshot.y_label or 'y'} = {snapshot.y[index]:.4g}"
+        if snapshot.dy is not None and np.isfinite(snapshot.dy[index]):
+            value += f" ± {snapshot.dy[index]:.2g}"
+        if y_unit:
+            value += f" {y_unit}"
+        position = f"{snapshot.x_label or 'x'} = {snapshot.x[index]:.4g}"
+        if x_unit:
+            position += f" {x_unit}"
+        row = int(snapshot.source_indices[index])
+        return f"{text}   |   {snapshot.label or 'series'}, row {row}: {position}, {value}"
+
+    def current_view_limits(self) -> tuple[tuple[float, float], tuple[float, float]]:
+        """The visible X and Y ranges in data units (log axes: not log10)."""
+        (x_low, x_high), (y_low, y_high) = self.getPlotItem().getViewBox().viewRange()
+        graph = self._graph
+        x_log = bool(graph and graph.x_axis.log)
+        y_log = bool(graph and graph.y_axis.log)
+        x = (10.0**x_low, 10.0**x_high) if x_log else (x_low, x_high)
+        y = (10.0**y_low, 10.0**y_high) if y_log else (y_low, y_high)
+        return (float(x[0]), float(x[1])), (float(y[0]), float(y[1]))
+
     def autoscale(self) -> None:
         """Fit the current data without requiring a document rerender."""
         if self._graph is not None:
             self._apply_ranges(self._graph, include_preview=bool(self._preview_snapshots))
+            self._apply_panel_range(self._graph)
 
     def view_all(self) -> None:
         """Right-click "View All": fit all data on both axes, fixed or not.
@@ -1564,7 +2212,9 @@ class Plot2DWidget(pg.PlotWidget):
         shown: list[PlotSeries] = [
             snapshot
             for view in graph.series
-            if view.visible and (snapshot := self._snapshots.get(view.id)) is not None
+            if view.visible
+            and view.id not in self._panel_ids  # the residual panel fits its own Y
+            and (snapshot := self._snapshots.get(view.id)) is not None
         ]
         if include_preview:
             shown.extend(self._preview_snapshots)
@@ -1633,7 +2283,7 @@ class Plot2DWidget(pg.PlotWidget):
             view_range = self.getPlotItem().getViewBox().viewRange()
         output = Plot2DWidget(output_layout=True)
         try:
-            output.render(self._graph, self._snapshots)
+            output.render_graph(self._graph, self._snapshots)
             output.settle_layout(passes=1)
             output.getPlotItem().getViewBox().setRange(
                 xRange=view_range[0], yRange=view_range[1], padding=0
@@ -1656,9 +2306,9 @@ class Plot2DWidget(pg.PlotWidget):
 
     def _export_raster(self, image_width: int, image_height: int):
         """Scale this (output-layout) scene to an exact raster size."""
-        layout_width = self.getPlotItem().sceneBoundingRect().width() or image_width
+        layout_width = self._panels.sceneBoundingRect().width() or image_width
         with self._export_scale(image_width / layout_width):
-            exporter = pyqtgraph.exporters.ImageExporter(self.getPlotItem())
+            exporter = pyqtgraph.exporters.ImageExporter(self._panels)
             exporter.parameters()["width"] = image_width
             # ImageExporter normally derives height from the widget's aspect;
             # a graph's output size is an explicit export size instead.
@@ -1703,55 +2353,25 @@ class Plot2DWidget(pg.PlotWidget):
             except OSError:
                 pass
 
-        if destination.suffix.lower() == ".svg":
+        suffix = destination.suffix.lower()
+        if suffix in {".svg", ".pdf"}:
             # PyQtGraph caches each axis in a QPicture recorded at Qt's default
-            # logical DPI; a generator at any other resolution (the output DPI)
-            # replays it scaled, with giant, misplaced tick labels.  Write the
-            # SVG at that DPI instead.  It is a vector file, so its physical
-            # size (``width_in``, written in mm) is all that matters.
+            # logical DPI; a device at any other resolution (the output DPI)
+            # replays it scaled, with giant, misplaced tick labels.  Vector
+            # output is therefore written at that DPI.  Its physical size
+            # (``width_in``) is all that matters.
             resolution = QPicture().logicalDpiX() or OUTPUT_LAYOUT_DPI
             if self._graph is not None:
-                width = round(self._graph.width_in * resolution)
-                size = QSize(width, round(width * self._graph.height_px / self._graph.width_px))
+                width_in = self._graph.width_in
+                height_in = width_in * self._graph.height_px / self._graph.width_px
             else:
-                size = QSize(1600, 1000)
-            data = QByteArray()
-            buffer = QBuffer(data)
-            if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
-                discard_temporary()
-                raise OSError(f"could not create SVG output: {destination}")
-            generator = QSvgGenerator()
-            generator.setOutputDevice(buffer)
-            generator.setSize(size)
-            generator.setViewBox(QRect(0, 0, size.width(), size.height()))
-            generator.setResolution(resolution)
-            generator.setTitle(self._graph.title if self._graph else "Bernardyn graph")
-            painter = QPainter(generator)
-            try:
-                with self._output_widget() as output:
-                    source = output.getPlotItem().sceneBoundingRect()
-                    scale = size.width() / (source.width() or size.width())
-                    # QGraphicsScene.render does not paint the view's
-                    # background brush: without this a dark canvas is lost
-                    # and a white one is transparent (review 2026-12, M6).
-                    painter.fillRect(
-                        QRectF(0, 0, size.width(), size.height()), output.backgroundBrush()
-                    )
-                    with output._export_scale(scale, painter):
-                        output.scene().render(
-                            painter, QRectF(0, 0, size.width(), size.height()), source
-                        )
-            finally:
-                painter.end()
-                # Rendering to memory avoids an SVG-generator file handle
-                # locking the temporary file before its atomic replacement.
-                del painter
-                del generator
-                buffer.close()
-            if not data:
-                discard_temporary()
-                raise OSError(f"could not write image: {destination}")
-            temporary.write_bytes(bytes(data))
+                width_in, height_in = 1600 / resolution, 1000 / resolution
+            size = QSize(round(width_in * resolution), round(height_in * resolution))
+            title = self._graph.title if self._graph else "Bernardyn graph"
+            if suffix == ".svg":
+                self._write_svg(temporary, size, resolution, title, discard_temporary)
+            else:
+                self._write_pdf(temporary, size, resolution, (width_in, height_in), title)
         else:
             image = self.capture_output_image(width)
             if self._graph is None:
@@ -1765,9 +2385,18 @@ class Plot2DWidget(pg.PlotWidget):
             image.setDotsPerMeterX(round(dpi / 0.0254))
             image.setDotsPerMeterY(round(dpi / 0.0254))
             image_format = destination.suffix.lstrip(".").upper()
-            # Qt's default JPEG quality (about 75) shows artefacts around text.
-            quality = JPEG_QUALITY if image_format in {"JPG", "JPEG"} else -1
-            if not image.save(str(temporary), image_format, quality):
+            if image_format in {"TIF", "TIFF"}:
+                # LZW: lossless and accepted by journals; uncompressed TIFF of
+                # a 300 dpi figure is ~10 MB.
+                writer = QImageWriter(str(temporary), b"tiff")
+                writer.setCompression(1)
+                written = writer.write(image)
+                del writer
+            else:
+                # Qt's default JPEG quality (about 75) shows artefacts around text.
+                quality = JPEG_QUALITY if image_format in {"JPG", "JPEG"} else -1
+                written = image.save(str(temporary), image_format, quality)
+            if not written:
                 discard_temporary()
                 raise OSError(f"could not write image: {destination}")
         try:
@@ -1779,23 +2408,72 @@ class Plot2DWidget(pg.PlotWidget):
             raise
         return destination
 
+    def _paint_vector(self, painter: QPainter, size: QSize) -> None:
+        """Paint the output page onto a vector device of *size* device units."""
+        with self._output_widget() as output:
+            source = output._panels.sceneBoundingRect()
+            scale = size.width() / (source.width() or size.width())
+            # QGraphicsScene.render does not paint the view's background
+            # brush: without this a dark canvas is lost and a white one is
+            # transparent (review 2026-12, M6).
+            painter.fillRect(QRectF(0, 0, size.width(), size.height()), output.backgroundBrush())
+            with output._export_scale(scale, painter):
+                output.scene().render(painter, QRectF(0, 0, size.width(), size.height()), source)
+
+    def _write_svg(self, temporary: Path, size: QSize, resolution: int, title: str, discard):
+        data = QByteArray()
+        buffer = QBuffer(data)
+        if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
+            discard()
+            raise OSError(f"could not create SVG output: {temporary}")
+        generator = QSvgGenerator()
+        generator.setOutputDevice(buffer)
+        generator.setSize(size)
+        generator.setViewBox(QRect(0, 0, size.width(), size.height()))
+        generator.setResolution(resolution)
+        generator.setTitle(title)
+        painter = QPainter(generator)
+        try:
+            self._paint_vector(painter, size)
+        finally:
+            painter.end()
+            # Rendering to memory avoids an SVG-generator file handle
+            # locking the temporary file before its atomic replacement.
+            del painter
+            del generator
+            buffer.close()
+        if not data:
+            discard()
+            raise OSError(f"could not write image: {temporary}")
+        temporary.write_bytes(bake_cosmetic_strokes(bytes(data)))
+
+    def _write_pdf(
+        self, temporary: Path, size: QSize, resolution: int, page_in: tuple, title: str
+    ) -> None:
+        """Vector PDF on a page of exactly the figure's size (TODO N01)."""
+        writer = QPdfWriter(str(temporary))
+        writer.setResolution(resolution)
+        writer.setPageSize(
+            QPageSize(
+                QSizeF(*page_in),
+                QPageSize.Unit.Inch,
+                "Bernardyn figure",
+                QPageSize.SizeMatchPolicy.ExactMatch,
+            )
+        )
+        writer.setPageMargins(QMarginsF(0, 0, 0, 0))
+        writer.setTitle(title)
+        writer.setCreator("Bernardyn")
+        painter = QPainter(writer)
+        try:
+            if not painter.isActive():
+                raise OSError(f"could not create PDF output: {temporary}")
+            self._paint_vector(painter, size)
+        finally:
+            painter.end()
+            # Release the file before the atomic replacement (Windows).
+            del painter
+            del writer
+
     def copy_to_clipboard(self) -> None:
         QApplication.clipboard().setImage(self.capture_output_image())
-
-    def export_csv(self, path: str | Path) -> Path:
-        destination = Path(path)
-        with destination.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle)
-            writer.writerow(["series", "x", "y", "dx", "dy"])
-            for snapshot in self._snapshots.values():
-                for index, (x, y) in enumerate(zip(snapshot.x, snapshot.y, strict=True)):
-                    writer.writerow(
-                        [
-                            snapshot.label,
-                            f"{x:.17g}",
-                            f"{y:.17g}",
-                            "" if snapshot.dx is None else f"{snapshot.dx[index]:.17g}",
-                            "" if snapshot.dy is None else f"{snapshot.dy[index]:.17g}",
-                        ]
-                    )
-        return destination

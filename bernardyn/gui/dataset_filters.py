@@ -6,6 +6,16 @@ from collections.abc import Mapping
 
 from bernardyn.core.models import Dataset, GenericCurve, GraphDocument
 
+__all__ = [
+    "DATASET_FILTERS",
+    "dataset_category_label",
+    "graph_curve_categories",
+    "graph_takes_iq",
+    "matches_dataset_filter",
+    "result_category",
+    "result_curve_category",
+]
+
 # The stable ids, rather than visible labels, are kept in Qt item data.  This
 # makes a saved result's scientific role available in both places that list
 # graph data without making either widget own result-import knowledge.
@@ -56,8 +66,12 @@ def result_category(dataset: Dataset | GenericCurve) -> str | None:
     analysis = result.get("analysis")
     role = result.get("role")
     if analysis not in {
-        "unified_fit", "size_distribution", "modeling", "simple_fits",
-        "waxs_peakfit", "carbon_fit",
+        "unified_fit",
+        "size_distribution",
+        "modeling",
+        "simple_fits",
+        "waxs_peakfit",
+        "carbon_fit",
     } or not isinstance(role, str):
         return None
     if analysis == "modeling" and role.startswith("population_"):

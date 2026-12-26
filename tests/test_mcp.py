@@ -94,5 +94,43 @@ def test_mcp_create_accepts_series_preset_labels_and_reports_styles(qapp, tmp_pa
     assert graph["y_axis"]["range"] == [-5.0, 5.0]
     with pytest.raises(ValueError, match="not both"):
         tools.create_plot_artifact(
-            "unified_fit_residuals", result_path=source.name, result_paths=[source.name], output_name="x"
+            "unified_fit_residuals",
+            result_path=source.name,
+            result_paths=[source.name],
+            output_name="x",
+        )
+
+
+def test_mcp_exports_pdf_and_tiff(qapp, tmp_path, monkeypatch):
+    source = tmp_path / FIXTURE.name
+    copy2(FIXTURE, source)
+    monkeypatch.setenv("BERNARDYN_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("BERNARDYN_OUTPUT_ROOT", str(tmp_path / "artifacts"))
+    created = tools.create_plot_artifact(
+        "unified_fit_residuals", result_path=source.name, output_name="r", image_format="pdf"
+    )
+    assert Path(created["preview_path"]).read_bytes().startswith(b"%PDF")
+    graph_id = tools.describe_package(created["package_path"])["graphs"][0]["id"]
+    exported = tools.export_plot(
+        created["package_path"], graph_id, output_name="r2", image_format="tif"
+    )
+    assert Path(exported["path"]).suffix == ".tif" and Path(exported["path"]).stat().st_size > 1000
+
+
+def test_mcp_create_takes_q_units_and_writes_csv(qapp, tmp_path, monkeypatch):
+    (tmp_path / "nm.dat").write_text("0.1 10\n0.2 5\n", encoding="utf-8")
+    monkeypatch.setenv("BERNARDYN_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("BERNARDYN_OUTPUT_ROOT", str(tmp_path / "artifacts"))
+    created = tools.create_plot_artifact(
+        "raw_iq",
+        input_paths=["nm.dat"],
+        output_name="text",
+        q_units=["1/nm"],
+        error_fractions=[0.1],
+        csv_output=True,
+    )
+    assert Path(created["csv_path"]).read_text(encoding="utf-8").startswith("#")
+    with pytest.raises(ValueError, match="one per input"):
+        tools.create_plot_artifact(
+            "raw_iq", input_paths=["nm.dat"], output_name="t2", q_units=["1/nm", "1/A"]
         )

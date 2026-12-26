@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import fields, replace
 
-from bernardyn.core.models import Dataset, GraphDocument, PlotSeries, SeriesView
+from bernardyn.core.models import (
+    LEGEND_MIN_SYMBOL_PT,
+    Dataset,
+    GraphDocument,
+    PlotSeries,
+    SeriesView,
+)
 from bernardyn.core.transforms import TransformRegistry
+from bernardyn.core.units import format_unit
 from bernardyn.gui import raised_buttons
 from bernardyn.gui._qt import (
-    QAbstractItemView,
     QCheckBox,
     QColor,
     QColorDialog,
@@ -24,21 +30,19 @@ from bernardyn.gui._qt import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSignalBlocker,
     QSpinBox,
-    QSplitter,
     Qt,
     QTabWidget,
     QTimer,
+    QToolButton,
     QVBoxLayout,
     QWidget,
     Signal,
 )
-from bernardyn.gui.dataset_filters import DATASET_FILTERS, matches_dataset_filter
 from bernardyn.gui.dialogs import AnnotationDialog
 from bernardyn.gui.widgets import (
     ScientificSpinBox,
@@ -47,22 +51,30 @@ from bernardyn.gui.widgets import (
     guard_wheel,
     parse_number,
 )
+from bernardyn.io.results import result_summary
+
+__all__ = [
+    "InspectorWidget",
+]
 
 
 class InspectorWidget(QScrollArea):
     graphChanged = Signal(object, bool, str)
     #: Like graphChanged, for deliberate changes to which series the graph
     #: holds (Remove).  The window then accepts an emptied series list.
-    seriesListChanged = Signal(object, bool, str)
     transformRequested = Signal(str)
     resetRequested = Signal()
     outputPreviewRequested = Signal()
     autoscaleRequested = Signal()
+    zoomLimitsRequested = Signal()
 
     def __init__(self, transforms: TransformRegistry, parent=None) -> None:
         super().__init__(parent)
         self.transforms = transforms
         self._graph: GraphDocument | None = None
+        # The Data browser's current and selected series (set_series_selection).
+        self._series_current: str | None = None
+        self._series_chosen: tuple[str, ...] = ()
         self._datasets: Mapping[str, Dataset] = {}
         # These are the exact, resolved arrays passed to the renderer.  They
         # are deliberately kept separate from the canonical Dataset catalog.
@@ -78,10 +90,17 @@ class InspectorWidget(QScrollArea):
         self.setWidget(content)
         layout = QVBoxLayout(content)
         self.tabs = QTabWidget(content)
-        self.tabs.addTab(self._build_graph_group(), "Graph")
-        self._three_d_tab_index = self.tabs.addTab(self._build_3d_group(), "3D")
-        self.tabs.addTab(self._build_series_group(), "Datasets")
+        # Task-oriented tabs (PLAN step 1): the selected series first, then
+        # axes and the page; rarely used controls sit in a collapsed "More".
+        self._more_sections: list[QToolButton] = []
+        axes_page, page_page = self._build_graph_group()
+        self.tabs.addTab(self._build_series_group(), "Series")
+        self._page_form.addRow(self._legend_group)
+        self._page_form.addRow(self._page_more)
+        self.tabs.addTab(axes_page, "Axes")
+        self.tabs.addTab(page_page, "Page")
         self.tabs.addTab(self._build_annotation_group(), "Annotations")
+        self._three_d_tab_index = self.tabs.addTab(self._build_3d_group(), "3D")
         layout.addWidget(self.tabs, 1)
         self.warning = QLabel(self)
         self.warning.setWordWrap(True)
@@ -90,8 +109,35 @@ class InspectorWidget(QScrollArea):
         layout.addStretch(1)
         self._wheel_guard = guard_wheel(self, content)
 
-    def _build_graph_group(self) -> QGroupBox:
-        group = QGroupBox("Graph", self)
+    def _more_section(self, parent: QWidget, title: str = "More") -> tuple[QWidget, QFormLayout]:
+        """A collapsed section for rarely used controls: (section, its form)."""
+        section = QWidget(parent)
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(0, 4, 0, 0)
+        toggle = QToolButton(section)
+        toggle.setText(title)
+        toggle.setCheckable(True)
+        toggle.setArrowType(Qt.ArrowType.RightArrow)
+        toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toggle.setAutoRaise(True)
+        content = QWidget(section)
+        form = QFormLayout(content)
+        form.setContentsMargins(0, 0, 0, 0)
+        content.setVisible(False)
+
+        def show(shown: bool) -> None:
+            content.setVisible(shown)
+            toggle.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow)
+
+        toggle.toggled.connect(show)
+        layout.addWidget(toggle)
+        layout.addWidget(content)
+        self._more_sections.append(toggle)
+        return section, form
+
+    def _build_graph_group(self) -> tuple[QWidget, QWidget]:
+        """The Axes and Page tabs: (axes page, page page)."""
+        group = QGroupBox("Axes", self)
         form = QFormLayout(group)
         self.title = QLineEdit(group)
         self.title.editingFinished.connect(self._edit_graph_text)
@@ -135,6 +181,13 @@ class InspectorWidget(QScrollArea):
         self.autoscale.setToolTip("Enable Auto X and Auto Y, then fit the displayed data")
         self.autoscale.clicked.connect(self._autoscale_axes)
         auto_layout.addWidget(self.autoscale)
+        self.use_zoom = QPushButton("Use zoom", group)
+        self.use_zoom.setToolTip(
+            "Keep the range you zoomed to: store it as fixed X and Y limits "
+            "(saved with the graph and used in every export)."
+        )
+        self.use_zoom.clicked.connect(self.zoomLimitsRequested.emit)
+        auto_layout.addWidget(self.use_zoom)
         self.axis_x_min = QLineEdit(group)
         self.axis_x_max = QLineEdit(group)
         self.axis_y_min = QLineEdit(group)
@@ -151,22 +204,36 @@ class InspectorWidget(QScrollArea):
         self.y_grid = QCheckBox("Y grid", group)
         self.x_grid.toggled.connect(self._edit_axes)
         self.y_grid.toggled.connect(self._edit_axes)
+        self.minor_grid = QCheckBox("Minor lines", group)
+        self.minor_grid.setToolTip("Also draw grid lines at the minor ticks.")
+        self.minor_grid.toggled.connect(self._edit_axes)
         grid_row = QWidget(group)
         grid_layout = QHBoxLayout(grid_row)
         grid_layout.setContentsMargins(0, 0, 0, 0)
         grid_layout.addWidget(self.x_grid)
         grid_layout.addWidget(self.y_grid)
+        grid_layout.addWidget(self.minor_grid)
         self.box_axes = QCheckBox("Show top and right axes", group)
         self.box_axes.toggled.connect(self._edit_axes)
         self.minor_tick_labels = QCheckBox("Show minor tick labels", group)
         self.minor_tick_labels.toggled.connect(self._edit_axes)
+        # AxisSpec.tick_labels per axis (TODO N05).
+        self.x_tick_style = QComboBox(group)
+        self.y_tick_style = QComboBox(group)
+        for combo in (self.x_tick_style, self.y_tick_style):
+            combo.addItem("Auto", "auto")
+            combo.addItem("10ⁿ / ×10ⁿ", "power")
+            combo.addItem("Plain", "plain")
+            combo.setToolTip(
+                "Auto: notation chosen from the range. 10ⁿ: powers of ten on a log axis, "
+                "a common ×10ⁿ after the label on a linear axis. Plain: decimal numbers."
+            )
+            combo.currentIndexChanged.connect(lambda _index: self._edit_axes())
         self.axis_thickness = self._double(0.1, 10, 1)
         self.axis_thickness.valueChanged.connect(
             lambda _: self._schedule_live_edit(self._edit_axes)
         )
-        self.axis_thickness.editingFinished.connect(
-            lambda: self._finish_live_edit(self._edit_axes)
-        )
+        self.axis_thickness.editingFinished.connect(lambda: self._finish_live_edit(self._edit_axes))
         self.axis_color = QPushButton("Choose…", group)
         self.axis_color.clicked.connect(self._choose_axis_color)
         self.font_family = QFontComboBox(group)
@@ -181,12 +248,8 @@ class InspectorWidget(QScrollArea):
         ):
             control.setRange(6, 144)
             control.setMinimumWidth(88)
-            control.valueChanged.connect(
-                lambda _: self._schedule_live_edit(self._edit_typography)
-            )
-            control.editingFinished.connect(
-                lambda: self._finish_live_edit(self._edit_typography)
-            )
+            control.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_typography))
+            control.editingFinished.connect(lambda: self._finish_live_edit(self._edit_typography))
         # Output size in pixels.  Editing it keeps the DPI and changes the
         # physical size, so typed journal pixel sizes are exact; text and line
         # sizes stay in points and scale with the new page.
@@ -228,17 +291,19 @@ class InspectorWidget(QScrollArea):
         output_actions_layout.setContentsMargins(0, 0, 0, 0)
         output_actions_layout.addWidget(self.output_preview, 1)
         output_actions_layout.addWidget(self.reset_graph, 1)
-        form.addRow("Title:", self.title)
-        form.addRow("Description:", self.description)
-        form.addRow("Notes:", self.notes)
+        # Axes tab: what is plotted and how the axes run.
         form.addRow("Renderer:", self.renderer)
         form.addRow("Plot view:", self.transform)
         form.addRow("X label:", self.x_label)
         form.addRow("Y label:", self.y_label)
         form.addRow("Axes:", log_row)
         form.addRow("Ranges:", auto_row)
-        form.addRow("X range:", self._paired_row("Min", self.axis_x_min, "Max", self.axis_x_max, group))
-        form.addRow("Y range:", self._paired_row("Min", self.axis_y_min, "Max", self.axis_y_max, group))
+        form.addRow(
+            "X range:", self._paired_row("Min", self.axis_x_min, "Max", self.axis_x_max, group)
+        )
+        form.addRow(
+            "Y range:", self._paired_row("Min", self.axis_y_min, "Max", self.axis_y_max, group)
+        )
         # Why the last axis edit was refused; the typed values stay for correction.
         self.axis_message = QLabel(group)
         self.axis_message.setWordWrap(True)
@@ -246,18 +311,68 @@ class InspectorWidget(QScrollArea):
         self.axis_message.setVisible(False)
         form.addRow("", self.axis_message)
         form.addRow("Grid:", grid_row)
-        form.addRow("Box axes:", self.box_axes)
-        form.addRow("Tick labels:", self.minor_tick_labels)
-        form.addRow("Axes:", self._paired_row("Width", self.axis_thickness, "Color", self.axis_color, group))
-        form.addRow("Font family:", self.font_family)
-        form.addRow("Font sizes:", self._paired_row("Title", self.title_font_size, "Axis", self.font_size, group))
-        form.addRow("", self._paired_row("Ticks", self.tick_font_size, "", None, group))
-        form.addRow("Output (in):", self._paired_row("Width", self.width_in, "Height", self.height_in, group))
-        form.addRow("Output (px):", self._paired_row("Width", self.width_px, "Height", self.height_px, group))
-        form.addRow("Output DPI:", self.dpi)
-        form.addRow("Background:", background_row)
-        form.addRow("", output_actions)
-        return group
+        axes_more, more = self._more_section(group)
+        more.addRow("Box axes:", self.box_axes)
+        more.addRow("Tick labels:", self.minor_tick_labels)
+        more.addRow(
+            "Tick style:",
+            self._paired_row("X", self.x_tick_style, "Y", self.y_tick_style, group),
+        )
+        more.addRow(
+            "Axes:", self._paired_row("Width", self.axis_thickness, "Color", self.axis_color, group)
+        )
+        # Residual curves in a linked panel under the plot (PLAN step 2).
+        self.residual_panel = QCheckBox("Residuals in a panel below", group)
+        self.residual_panel.setToolTip(
+            "Draw residual curves in a panel under the graph, sharing its X axis; "
+            "one figure on screen and in every export."
+        )
+        self.residual_panel.toggled.connect(self._edit_residual_panel)
+        self.residual_height = QSpinBox(group)
+        self.residual_height.setRange(10, 70)
+        self.residual_height.setSuffix(" %")
+        self.residual_height.setToolTip("The panel's share of the plot height")
+        self.residual_height.valueChanged.connect(
+            lambda _: self._schedule_live_edit(self._edit_residual_panel)
+        )
+        self.residual_height.editingFinished.connect(
+            lambda: self._finish_live_edit(self._edit_residual_panel)
+        )
+        more.addRow(
+            "Residuals:",
+            self._paired_row("", self.residual_panel, "Height", self.residual_height, group),
+        )
+        self._axes_more_form = more
+        form.addRow(axes_more)
+
+        # Page tab: title, fonts, legend, output size.
+        page = QGroupBox("Page", self)
+        page_form = QFormLayout(page)
+        page_form.addRow("Title:", self.title)
+        page_form.addRow("Font family:", self.font_family)
+        page_form.addRow(
+            "Font sizes:",
+            self._paired_row("Title", self.title_font_size, "Axis", self.font_size, page),
+        )
+        page_form.addRow("", self._paired_row("Ticks", self.tick_font_size, "", None, page))
+        page_form.addRow(
+            "Output (in):",
+            self._paired_row("Width", self.width_in, "Height", self.height_in, page),
+        )
+        page_form.addRow(
+            "Output (px):",
+            self._paired_row("Width", self.width_px, "Height", self.height_px, page),
+        )
+        page_form.addRow("Output DPI:", self.dpi)
+        page_form.addRow("", output_actions)
+        self._page_form = page_form
+        self._page_group = page
+        page_more, more = self._more_section(page)
+        more.addRow("Description:", self.description)
+        more.addRow("Notes:", self.notes)
+        more.addRow("Background:", background_row)
+        self._page_more = page_more
+        return group, page
 
     def _build_3d_group(self) -> QGroupBox:
         group = QGroupBox("3D view", self)
@@ -304,47 +419,18 @@ class InspectorWidget(QScrollArea):
         return group
 
     def _build_series_group(self) -> QGroupBox:
-        group = QGroupBox("Datasets in graph", self)
+        group = QGroupBox("Selected series", self)
         layout = QVBoxLayout(group)
-        filter_row = QHBoxLayout()
-        filter_row.addWidget(QLabel("Show:", group))
-        self.series_filter = QComboBox(group)
-        for label, filter_id in DATASET_FILTERS:
-            self.series_filter.addItem(label, filter_id)
-        self.series_filter.setToolTip("Filter the datasets listed here without changing the graph.")
-        self.series_filter.currentIndexChanged.connect(self._refilter_series_list)
-        filter_row.addWidget(self.series_filter, 1)
-        layout.addLayout(filter_row)
-
-        # The list is deliberately in a splitter: a long graph can make its
-        # list taller by dragging the handle down, without losing the series
-        # controls below it.
-        self.series_splitter = QSplitter(Qt.Orientation.Vertical, group)
-        self.series_list = QListWidget(self.series_splitter)
-        self.series_list.setMinimumHeight(100)
-        self.series_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.series_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.series_list.customContextMenuRequested.connect(self._show_series_context_menu)
-        self.series_list.currentItemChanged.connect(self._series_selected)
-        self.series_list.itemChanged.connect(self._series_visibility)
-        self.series_details = QWidget(self.series_splitter)
+        # The series are listed (and selected, shown, ordered, removed) in the
+        # Data browser; these controls edit its selection (PLAN step 1).
+        self.series_hint = QLabel("Select series in the Data browser to edit them here.", group)
+        self.series_hint.setWordWrap(True)
+        layout.addWidget(self.series_hint)
+        self.series_details = QWidget(group)
         details_layout = QVBoxLayout(self.series_details)
         details_layout.setContentsMargins(0, 0, 0, 0)
-        self.series_splitter.addWidget(self.series_list)
-        self.series_splitter.addWidget(self.series_details)
-        self.series_splitter.setStretchFactor(0, 1)
-        self.series_splitter.setStretchFactor(1, 1)
-        layout.addWidget(self.series_splitter, 1)
-        row = QHBoxLayout()
-        for text, callback in (
-            ("Up", lambda: self._move_series(-1)),
-            ("Down", lambda: self._move_series(1)),
-            ("Remove", self._remove_series),
-        ):
-            button = QPushButton(text, group)
-            button.clicked.connect(callback)
-            row.addWidget(button)
-        details_layout.addLayout(row)
+        layout.addWidget(self.series_details)
+        layout.addStretch(1)
         legend_group = QGroupBox("Legend", group)
         legend_form = QFormLayout(legend_group)
         self.legend = QCheckBox("Show legend", legend_group)
@@ -369,6 +455,17 @@ class InspectorWidget(QScrollArea):
         self.legend_columns.editingFinished.connect(
             lambda: self._finish_live_edit(self._edit_legend)
         )
+        # Legend markers follow each series (with a readable minimum) or use
+        # one fixed size.
+        self.legend_symbol_mode = QComboBox(legend_group)
+        self.legend_symbol_mode.addItem("Same as series", "series")
+        self.legend_symbol_mode.addItem("Fixed", "fixed")
+        self.legend_symbol_mode.setToolTip(
+            "Same as series: each legend marker has its curve's symbol size, at least "
+            f"{LEGEND_MIN_SYMBOL_PT:g} pt so tiny data markers stay readable. "
+            "Fixed: every legend marker has the size set here."
+        )
+        self.legend_symbol_mode.currentIndexChanged.connect(self._edit_legend)
         self.legend_symbol_size = self._double(1, 50, 8)
         self.legend_symbol_size.setDecimals(1)
         self.legend_symbol_size.valueChanged.connect(
@@ -380,7 +477,7 @@ class InspectorWidget(QScrollArea):
         self.legend_font_size = QSpinBox(legend_group)
         self.legend_font_size.setRange(6, 144)
         self.legend_font_size.setMinimumWidth(88)
-        self.legend_font_size.setToolTip("Uses the Font family selected on the Graph tab")
+        self.legend_font_size.setToolTip("Uses the Font family on this tab")
         self.legend_font_size.valueChanged.connect(
             lambda _: self._schedule_live_edit(self._edit_typography)
         )
@@ -391,13 +488,16 @@ class InspectorWidget(QScrollArea):
         legend_form.addRow("Position:", self.legend_position)
         legend_form.addRow("Frame:", self.legend_frame)
         legend_form.addRow("Columns:", self.legend_columns)
-        legend_form.addRow("Symbol size:", self.legend_symbol_size)
+        legend_form.addRow(
+            "Symbol size:",
+            self._paired_row(
+                "", self.legend_symbol_mode, "", self.legend_symbol_size, legend_group
+            ),
+        )
         legend_form.addRow("Font size:", self.legend_font_size)
         legend_form.addRow("Color:", QLabel("Same as axes", legend_group))
-        # Keep Legend a direct child of the Datasets group. Besides reflecting
-        # the inspector's conceptual hierarchy, it keeps the controls visible
-        # even when the splitter gives most height to a long series list.
-        layout.addWidget(legend_group)
+        # The legend is a page setting: placed on the Page tab (below).
+        self._legend_group = legend_group
         form = QFormLayout()
         self.series_label = QLineEdit(group)
         self.series_label.editingFinished.connect(self._edit_series_label)
@@ -408,26 +508,32 @@ class InspectorWidget(QScrollArea):
             self.line_style.addItem(value.title(), value)
         self.line_style.currentIndexChanged.connect(self._edit_style)
         self.line_width = self._double(0, 20, 1.5)
-        self.line_width.valueChanged.connect(
-            lambda _: self._schedule_live_edit(self._edit_style)
-        )
-        self.line_width.editingFinished.connect(
-            lambda: self._finish_live_edit(self._edit_style)
-        )
+        self.line_width.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_style))
+        self.line_width.editingFinished.connect(lambda: self._finish_live_edit(self._edit_style))
         self.symbol = QComboBox(group)
         for label, value in (
-            ("Circle", "o"), ("Square", "s"), ("Triangle", "t"),
-            ("Diamond", "d"), ("Plus", "+"), ("None", "none"),
+            ("Circle", "o"),
+            ("Square", "s"),
+            ("Triangle ▼", "t"),
+            ("Triangle ▲", "t1"),
+            ("Triangle ▶", "t2"),
+            ("Triangle ◀", "t3"),
+            ("Diamond", "d"),
+            ("Pentagon", "p"),
+            ("Hexagon", "h"),
+            ("Star", "star"),
+            ("Plus +", "+"),
+            ("Cross ×", "x"),
+            ("None", "none"),
         ):
             self.symbol.addItem(label, value)
         self.symbol.currentIndexChanged.connect(self._edit_style)
+        self.symbol_filled = QCheckBox("Filled", group)
+        self.symbol_filled.setToolTip("Uncheck for open symbols (outline only).")
+        self.symbol_filled.toggled.connect(self._edit_style)
         self.symbol_size = self._double(0, 50, 6)
-        self.symbol_size.valueChanged.connect(
-            lambda _: self._schedule_live_edit(self._edit_style)
-        )
-        self.symbol_size.editingFinished.connect(
-            lambda: self._finish_live_edit(self._edit_style)
-        )
+        self.symbol_size.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_style))
+        self.symbol_size.editingFinished.connect(lambda: self._finish_live_edit(self._edit_style))
         self.opacity = self._double(0, 1, 1)
         self.opacity.setSingleStep(0.1)
         # The arrows act at once, like the other spin boxes (review L8).
@@ -454,12 +560,8 @@ class InspectorWidget(QScrollArea):
         self.error_color = QPushButton("Choose…", group)
         self.error_color.clicked.connect(self._choose_error_color)
         self.error_width = self._double(0, 20, 1)
-        self.error_width.valueChanged.connect(
-            lambda _: self._schedule_live_edit(self._edit_style)
-        )
-        self.error_width.editingFinished.connect(
-            lambda: self._finish_live_edit(self._edit_style)
-        )
+        self.error_width.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_style))
+        self.error_width.editingFinished.connect(lambda: self._finish_live_edit(self._edit_style))
         # Full precision: Porod, Kratky and Zimm values are often below 1e-8.
         self.multiplier = ScientificSpinBox(group)
         self.multiplier.setValue(1.0)
@@ -492,12 +594,17 @@ class InspectorWidget(QScrollArea):
         self.q_max.editingFinished.connect(self._edit_series_transform)
         form.addRow("Legend label:", self.series_label)
         form.addRow("Color:", self.color)
-        form.addRow("Line:", self._paired_row("Style", self.line_style, "Width", self.line_width, group))
-        form.addRow("Symbol:", self._paired_row("Type", self.symbol, "Size", self.symbol_size, group))
-        form.addRow("Opacity:", self.opacity)
-        form.addRow("Show errors:", self._paired_row("Y", self.show_y_error_bars, "X", self.show_x_error_bars, group))
-        form.addRow("", self._paired_row("Caps", self.error_caps, "Size", self.error_cap_size, group))
-        form.addRow("", self._paired_row("Width", self.error_width, "Color", self.error_color, group))
+        form.addRow(
+            "Line:", self._paired_row("Style", self.line_style, "Width", self.line_width, group)
+        )
+        form.addRow(
+            "Symbol:", self._paired_row("Type", self.symbol, "Size", self.symbol_size, group)
+        )
+        form.addRow("", self.symbol_filled)
+        form.addRow(
+            "Show errors:",
+            self._paired_row("Y", self.show_y_error_bars, "X", self.show_x_error_bars, group),
+        )
         form.addRow("Multiplier:", self.multiplier)
         form.addRow("Offset:", self.offset)
         form.addRow("Q minimum:", self.q_min)
@@ -507,12 +614,60 @@ class InspectorWidget(QScrollArea):
         self.range_message.setStyleSheet("color: #b42318")
         self.range_message.setVisible(False)
         form.addRow("", self.range_message)
+        # With several series selected, which of their values differ (TODO N06).
+        self.mixed_note = QLabel(group)
+        self.mixed_note.setWordWrap(True)
+        self.mixed_note.setStyleSheet("color: #6b5900")
+        self.mixed_note.setVisible(False)
+        form.addRow("", self.mixed_note)
+        # The saved result a curve came from: χ², time, program, key values (TODO N14).
+        self.result_note = QLabel(group)
+        self.result_note.setWordWrap(True)
+        self.result_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.result_note.setVisible(False)
+        form.addRow("Result:", self.result_note)
+        self._series_form = form
+        # The view's parameters (I₀, Rg) for the current series, with unit and
+        # origin (TODO N07).  Filled by _sync_view_parameters.
+        self.parameters_box = QWidget(group)
+        self.parameters_form = QFormLayout(self.parameters_box)
+        self.parameters_form.setContentsMargins(0, 0, 0, 0)
+        self.parameters_box.setVisible(False)
+        form.addRow(self.parameters_box)
+        #: (graph id, series id) -> controller ViewParameter list; set by the window.
+        self.parameter_details = None
+        self._parameter_inputs: dict[str, ScientificSpinBox] = {}
         details_layout.addLayout(form)
+        series_more, more = self._more_section(group)
+        more.addRow("Opacity:", self.opacity)
+        more.addRow(
+            "Error caps:",
+            self._paired_row("Show", self.error_caps, "Size", self.error_cap_size, group),
+        )
+        more.addRow(
+            "Error bars:",
+            self._paired_row("Width", self.error_width, "Color", self.error_color, group),
+        )
+        details_layout.addWidget(series_more)
         self.series_controls = [
-            self.series_label, self.color, self.line_style, self.line_width, self.symbol,
-            self.symbol_size, self.opacity, self.show_y_error_bars, self.show_x_error_bars,
-            self.error_caps, self.error_cap_size, self.multiplier, self.offset,
-            self.error_color, self.error_width, self.q_min, self.q_max,
+            self.series_label,
+            self.color,
+            self.line_style,
+            self.line_width,
+            self.symbol,
+            self.symbol_size,
+            self.symbol_filled,
+            self.opacity,
+            self.show_y_error_bars,
+            self.show_x_error_bars,
+            self.error_caps,
+            self.error_cap_size,
+            self.multiplier,
+            self.offset,
+            self.error_color,
+            self.error_width,
+            self.q_min,
+            self.q_max,
         ]
         return group
 
@@ -598,9 +753,11 @@ class InspectorWidget(QScrollArea):
         self._datasets = datasets
         self._snapshots = snapshots or {}
         self.setEnabled(graph is not None and not read_only)
-        self.warning.setText("\n".join(warnings or ([] if not read_only else ["Read-only archival graph"])))
+        self.warning.setText(
+            "\n".join(warnings or ([] if not read_only else ["Read-only archival graph"]))
+        )
         if graph is None:
-            self.series_list.clear()
+            self._series_current, self._series_chosen = None, ()
             self.annotations.clear()
             self._syncing = False
             return
@@ -610,9 +767,7 @@ class InspectorWidget(QScrollArea):
         self.renderer.setCurrentIndex(max(0, self.renderer.findData(graph.renderer_id)))
         # The graph's own view intent, so an empty graph shows the view that
         # added data will use.
-        self.transform.setCurrentIndex(
-            max(0, self.transform.findData(graph.view_transform_id))
-        )
+        self.transform.setCurrentIndex(max(0, self.transform.findData(graph.view_transform_id)))
         self._show_axis_problem(None)
         self.x_label.setText(graph.x_axis.label)
         self.y_label.setText(graph.y_axis.label)
@@ -634,8 +789,14 @@ class InspectorWidget(QScrollArea):
         )
         self.x_grid.setChecked(graph.x_axis.grid_major)
         self.y_grid.setChecked(graph.y_axis.grid_major)
+        self.minor_grid.setChecked(graph.x_axis.grid_minor or graph.y_axis.grid_minor)
+        self.residual_panel.setChecked(graph.residual_panel.visible)
+        self.residual_height.setValue(round(graph.residual_panel.height_fraction * 100))
+        self.residual_height.setEnabled(graph.residual_panel.visible)
         self.box_axes.setChecked(graph.box_axes)
         self.minor_tick_labels.setChecked(graph.x_axis.minor_tick_labels)
+        for combo, axis in ((self.x_tick_style, graph.x_axis), (self.y_tick_style, graph.y_axis)):
+            combo.setCurrentIndex(max(0, combo.findData(axis.tick_labels)))
         self.axis_thickness.setValue(graph.x_axis.thickness)
         self.axis_color.setStyleSheet(color_swatch_qss(graph.x_axis.color))
         self.legend.setChecked(graph.legend.visible)
@@ -645,6 +806,10 @@ class InspectorWidget(QScrollArea):
         self.legend_frame.setChecked(graph.legend.framed)
         self.legend_columns.setValue(graph.legend.columns)
         self.legend_symbol_size.setValue(graph.legend.symbol_size)
+        self.legend_symbol_mode.setCurrentIndex(
+            max(0, self.legend_symbol_mode.findData(graph.legend.symbol_size_mode))
+        )
+        self.legend_symbol_size.setEnabled(graph.legend.symbol_size_mode == "fixed")
         self.font_family.setCurrentFont(QFont(graph.typography.family))
         self.title_font_size.setValue(graph.typography.title_size)
         self.font_size.setValue(graph.typography.axis_label_size)
@@ -680,7 +845,10 @@ class InspectorWidget(QScrollArea):
         self.camera_distance.setValue(float(camera.get("distance", 40.0)))
         self.camera_elevation.setValue(float(camera.get("elevation", 25.0)))
         self.camera_azimuth.setValue(float(camera.get("azimuth", -45.0)))
-        self._populate_series_list(self.current_series_id())
+        known = {view.id for view in graph.series}
+        if self._series_current not in known:
+            self._series_current = None
+        self._series_chosen = tuple(item for item in self._series_chosen if item in known)
         current = self.annotations.currentItem()
         selected_annotation = current.data(Qt.ItemDataRole.UserRole) if current else None
         self.annotations.clear()
@@ -695,56 +863,17 @@ class InspectorWidget(QScrollArea):
         self._sync_series_controls()
         self._syncing = False
 
-    def _populate_series_list(self, selected_id: str | None) -> None:
-        """Rebuild the visible subset while retaining the selected series.
-
-        The scroll position is kept so that checking or unchecking datasets
-        near the bottom of a long list does not jump the view elsewhere.
-        """
-        scrollbar = self.series_list.verticalScrollBar()
-        scroll_position = scrollbar.value()
-        try:
-            self._fill_series_list(selected_id)
-        finally:
-            # The scrollbar range is stale right after the rebuild (and
-            # setCurrentItem may have scrolled), so lay out first, then restore.
-            self.series_list.doItemsLayout()
-            scrollbar.setValue(scroll_position)
-
-    def _fill_series_list(self, selected_id: str | None) -> None:
-        self.series_list.clear()
-        if self._graph is None:
-            return
-        filter_id = self.series_filter.currentData()
-        for series in self._graph.series:
-            dataset = self._datasets[series.dataset_id]
-            if not matches_dataset_filter(dataset, filter_id):
-                continue
-            label = series.legend_label or dataset.label
-            item = QListWidgetItem(label)
-            item.setData(Qt.ItemDataRole.UserRole, series.id)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if series.visible else Qt.CheckState.Unchecked)
-            self.series_list.addItem(item)
-            if series.id == selected_id:
-                self.series_list.setCurrentItem(item)
-        if self.series_list.currentItem() is None and self.series_list.count():
-            self.series_list.setCurrentRow(0)
-
-    def _refilter_series_list(self) -> None:
-        if self._graph is None:
-            return
-        selected_id = self.current_series_id()
-        self._syncing = True
-        try:
-            self._populate_series_list(selected_id)
-        finally:
-            self._syncing = False
-        self._sync_series_controls()
-
     def current_series_id(self) -> str | None:
-        item = self.series_list.currentItem()
-        return item.data(Qt.ItemDataRole.UserRole) if item else None
+        """The series the controls show: the Data browser's current one."""
+        return self._series_current
+
+    def set_series_selection(self, current: str | None, selected) -> None:
+        """Follow the Data browser: its current series and its whole selection."""
+        self._series_current = current
+        self._series_chosen = tuple(selected)
+        if not self._syncing:
+            self._sync_series_controls()
+        self._update_mixed_note()
 
     def _series(self) -> SeriesView | None:
         series_id = self.current_series_id()
@@ -753,13 +882,76 @@ class InspectorWidget(QScrollArea):
         return next((item for item in self._graph.series if item.id == series_id), None)
 
     def _replace_series(self, replacement: SeriesView, *, recompute: bool, text: str) -> None:
+        self._replace_many([replacement], recompute=recompute, text=text)
+
+    def _replace_many(self, replacements, *, recompute: bool, text: str) -> None:
+        """Replace several series in one graph change, so one Undo step."""
         if self._graph is None:
             return
-        graph = self._graph.replace_series(
-            replacement if item.id == replacement.id else item for item in self._graph.series
-        )
+        by_id = {item.id: item for item in replacements}
+        if not by_id:
+            return
+        graph = self._graph.replace_series(by_id.get(item.id, item) for item in self._graph.series)
+        try:
+            unchanged = bool(graph == self._graph)
+        except (TypeError, ValueError):  # free-form mappings may hold arrays
+            unchanged = False
+        if unchanged:
+            return
         self._graph = graph
         self.graphChanged.emit(graph, recompute, text)
+
+    def _selected_series(self) -> list[SeriesView]:
+        """The selected series in graph order; the shown one when none is selected."""
+        if self._graph is None:
+            return []
+        chosen = set(self._series_chosen)
+        current = self.current_series_id()
+        if current is not None and current not in chosen:
+            chosen = {current}
+        return [item for item in self._graph.series if item.id in chosen]
+
+    def _apply_to_selected(self, edit, *, recompute: bool, text: str) -> None:
+        """Apply ``edit(series) -> series`` to every selected series (TODO N06)."""
+        selected = self._selected_series()
+        if len(selected) > 1:
+            text = f"{text} ({len(selected)} series)"
+        self._replace_many([edit(series) for series in selected], recompute=recompute, text=text)
+
+    #: Value checks for the mixed-values note, with the names users see.
+    _MIXED_FIELDS = (
+        ("color", "colour", lambda s: s.style.color),
+        ("line_style", "line style", lambda s: s.style.line_style),
+        ("line_width", "line width", lambda s: s.style.line_width),
+        ("symbol", "symbol", lambda s: s.style.symbol),
+        ("symbol_filled", "filled symbols", lambda s: s.style.symbol_filled),
+        ("symbol_size", "symbol size", lambda s: s.style.symbol_size),
+        ("opacity", "opacity", lambda s: s.style.opacity),
+        (
+            "error_bars",
+            "error bars",
+            lambda s: (s.style.show_x_error_bars, s.style.show_y_error_bars),
+        ),
+        ("multiplier", "multiplier", lambda s: s.multiplier),
+        ("offset", "offset", lambda s: s.offset),
+        ("q_range", "Q range", lambda s: tuple(s.q_range)),
+    )
+
+    def _update_mixed_note(self) -> None:
+        selected = self._selected_series()
+        if len(selected) < 2:
+            self.mixed_note.setVisible(False)
+            return
+        differing = [
+            name
+            for _key, name, value in self._MIXED_FIELDS
+            if len({repr(value(series)) for series in selected}) > 1
+        ]
+        text = f"{len(selected)} series selected: an edit sets that value on all of them."
+        if differing:
+            text += " Differing now (shown: the current series): " + ", ".join(differing) + "."
+        self.mixed_note.setText(text)
+        self.mixed_note.setVisible(True)
 
     def _edit_graph_text(self) -> None:
         if self._syncing or self._graph is None:
@@ -841,7 +1033,9 @@ class InspectorWidget(QScrollArea):
                 maximum=self._optional_float(self.axis_x_max),
                 auto_range=self.x_auto.isChecked(),
                 grid_major=self.x_grid.isChecked(),
+                grid_minor=self.minor_grid.isChecked(),
                 minor_tick_labels=self.minor_tick_labels.isChecked(),
+                tick_labels=str(self.x_tick_style.currentData()),
                 thickness=self.axis_thickness.value(),
             )
             y_axis = replace(
@@ -851,7 +1045,9 @@ class InspectorWidget(QScrollArea):
                 maximum=self._optional_float(self.axis_y_max),
                 auto_range=self.y_auto.isChecked(),
                 grid_major=self.y_grid.isChecked(),
+                grid_minor=self.minor_grid.isChecked(),
                 minor_tick_labels=self.minor_tick_labels.isChecked(),
+                tick_labels=str(self.y_tick_style.currentData()),
                 thickness=self.axis_thickness.value(),
             )
             graph = replace(
@@ -869,8 +1065,7 @@ class InspectorWidget(QScrollArea):
             return
         self._show_axis_problem(None)
         recompute = (
-            graph.x_axis.log != self._graph.x_axis.log
-            or graph.y_axis.log != self._graph.y_axis.log
+            graph.x_axis.log != self._graph.x_axis.log or graph.y_axis.log != self._graph.y_axis.log
         )
         self._graph = graph
         self.graphChanged.emit(graph, recompute, "Change axes")
@@ -892,18 +1087,41 @@ class InspectorWidget(QScrollArea):
             return
         self._edit_axes()
 
+    def _edit_residual_panel(self) -> None:
+        if self._syncing or self._graph is None:
+            return
+        visible = self.residual_panel.isChecked()
+        self.residual_height.setEnabled(visible)
+        graph = replace(
+            self._graph,
+            residual_panel=replace(
+                self._graph.residual_panel,
+                visible=visible,
+                height_fraction=self.residual_height.value() / 100.0,
+            ),
+        )
+        self._graph = graph
+        # Residuals are resolved on a linear Y in the panel: recompute.
+        self.graphChanged.emit(graph, True, "Change residual panel")
+
     def _edit_legend(self) -> None:
         if self._syncing or self._graph is None:
             return
+        position = self.legend_position.currentData()
         graph = replace(
             self._graph,
             legend=replace(
                 self._graph.legend,
                 visible=self.legend.isChecked(),
-                position=self.legend_position.currentData(),
+                position=position,
+                # Choosing a corner puts back a dragged legend (TODO N08).
+                offset=None
+                if position != self._graph.legend.position
+                else self._graph.legend.offset,
                 framed=self.legend_frame.isChecked(),
                 columns=self.legend_columns.value(),
                 symbol_size=self.legend_symbol_size.value(),
+                symbol_size_mode=str(self.legend_symbol_mode.currentData()),
             ),
         )
         self._graph = graph
@@ -1023,14 +1241,12 @@ class InspectorWidget(QScrollArea):
         self._graph = graph
         self.graphChanged.emit(graph, False, "Change axis color")
 
-    def _series_selected(self) -> None:
-        if not self._syncing:
-            self._sync_series_controls()
-
     def _sync_series_controls(self) -> None:
         series = self._series()
         for control in getattr(self, "series_controls", []):
             control.setEnabled(series is not None)
+        if hasattr(self, "series_hint"):
+            self.series_hint.setVisible(series is None)
         if series is None:
             return
         self._syncing = True
@@ -1041,6 +1257,7 @@ class InspectorWidget(QScrollArea):
         self.line_width.setValue(style.line_width)
         self.symbol.setCurrentIndex(max(0, self.symbol.findData(style.symbol or "none")))
         self.symbol_size.setValue(style.symbol_size)
+        self.symbol_filled.setChecked(style.symbol_filled)
         self.opacity.setValue(style.opacity)
         self.show_y_error_bars.setChecked(style.show_error_bars and style.show_y_error_bars)
         self.show_x_error_bars.setChecked(style.show_error_bars and style.show_x_error_bars)
@@ -1050,64 +1267,66 @@ class InspectorWidget(QScrollArea):
         self.error_width.setValue(style.error_width)
         self.multiplier.setValue(series.multiplier)
         self.offset.setValue(series.offset)
-        self.q_min.setText("" if series.q_range[0] is None else format_scientific(series.q_range[0]))
-        self.q_max.setText("" if series.q_range[1] is None else format_scientific(series.q_range[1]))
+        self.q_min.setText(
+            "" if series.q_range[0] is None else format_scientific(series.q_range[0])
+        )
+        self.q_max.setText(
+            "" if series.q_range[1] is None else format_scientific(series.q_range[1])
+        )
+        self._sync_view_parameters(series)
+        dataset = self._datasets.get(series.dataset_id)
+        summary = result_summary(dataset.metadata) if dataset is not None else None
+        self.result_note.setText(summary or "")
+        self.result_note.setVisible(bool(summary))
+        if caption := self._series_form.labelForField(self.result_note):
+            caption.setVisible(bool(summary))
         self._syncing = False
 
-    def _series_visibility(self, item: QListWidgetItem) -> None:
-        if self._syncing or self._graph is None:
+    def _sync_view_parameters(self, series: SeriesView) -> None:
+        while self.parameters_form.rowCount():
+            self.parameters_form.removeRow(0)
+        self._parameter_inputs = {}
+        details = (
+            self.parameter_details(self._graph.id, series.id)
+            if self.parameter_details is not None and self._graph is not None
+            else []
+        )
+        self.parameters_box.setVisible(bool(details))
+        if details:
+            self.parameters_form.addRow(QLabel("<b>View parameters</b> (this series)"))
+        for detail in details:
+            box = ScientificSpinBox(self.parameters_box, minimum=1e-300)
+            if detail.value is not None:
+                box.setValue(detail.value)
+            box.setToolTip(f"{detail.label}: used by this view for this series only.")
+            box.editingFinished.connect(
+                lambda parameter=detail.id: self._edit_view_parameter(parameter)
+            )
+            unit = format_unit(detail.unit)
+            note = QLabel(f"{unit}  · {detail.origin}" if unit else f"· {detail.origin}")
+            note.setToolTip(f"Origin of the value: {detail.origin}")
+            row = QWidget(self.parameters_box)
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.addWidget(box, 1)
+            layout.addWidget(note)
+            self.parameters_form.addRow(f"{detail.label}:", row)
+            self._parameter_inputs[detail.id] = box
+
+    def _edit_view_parameter(self, parameter: str) -> None:
+        if self._syncing or (series := self._series()) is None:
             return
-        series_id = item.data(Qt.ItemDataRole.UserRole)
-        series = next(value for value in self._graph.series if value.id == series_id)
+        box = self._parameter_inputs.get(parameter)
+        if box is None:
+            return
+        value = float(box.value())
+        if series.transform_parameters.get(parameter) == value:
+            return
+        parameters = {**series.transform_parameters, parameter: value}
         self._replace_series(
-            replace(series, visible=item.checkState() == Qt.CheckState.Checked),
-            recompute=False,
-            text="Toggle dataset visibility",
-        )
-
-    def _show_series_context_menu(self, position) -> None:
-        """Offer one visibility action for the current multi-selection."""
-        item = self.series_list.itemAt(position)
-        if item is not None and not item.isSelected():
-            self.series_list.clearSelection()
-            item.setSelected(True)
-            self.series_list.setCurrentItem(item)
-        selected = self.series_list.selectedItems()
-        if not selected:
-            return
-        menu = QMenu(self.series_list)
-        show_action = menu.addAction("Check selected")
-        hide_action = menu.addAction("Uncheck selected")
-        action = menu.exec(self.series_list.viewport().mapToGlobal(position))
-        if action is show_action:
-            self._set_selected_series_visibility(True)
-        elif action is hide_action:
-            self._set_selected_series_visibility(False)
-
-    def _set_selected_series_visibility(self, visible: bool) -> None:
-        if self._syncing or self._graph is None:
-            return
-        selected_ids = {
-            item.data(Qt.ItemDataRole.UserRole) for item in self.series_list.selectedItems()
-        }
-        if not selected_ids:
-            return
-        state = Qt.CheckState.Checked if visible else Qt.CheckState.Unchecked
-        self._syncing = True
-        try:
-            for item in self.series_list.selectedItems():
-                item.setCheckState(state)
-        finally:
-            self._syncing = False
-        graph = self._graph.replace_series(
-            replace(series, visible=visible) if series.id in selected_ids else series
-            for series in self._graph.series
-        )
-        self._graph = graph
-        self.graphChanged.emit(
-            graph,
-            False,
-            "Show selected datasets" if visible else "Hide selected datasets",
+            replace(series, transform_parameters=parameters),
+            recompute=True,
+            text=f"Change {parameter}",
         )
 
     def _edit_series_label(self) -> None:
@@ -1124,12 +1343,14 @@ class InspectorWidget(QScrollArea):
         if series is None:
             return
         initial = QColor(*series.style.color)
-        selected = QColorDialog.getColor(initial, self, "Dataset color", QColorDialog.ColorDialogOption.ShowAlphaChannel)
+        selected = QColorDialog.getColor(
+            initial, self, "Dataset color", QColorDialog.ColorDialogOption.ShowAlphaChannel
+        )
         if not selected.isValid():
             return
         color = (selected.red(), selected.green(), selected.blue(), selected.alpha())
-        self._replace_series(
-            replace(series, style=replace(series.style, color=color)),
+        self._apply_to_selected(
+            lambda item: replace(item, style=replace(item.style, color=color)),
             recompute=False,
             text="Change dataset color",
         )
@@ -1143,6 +1364,7 @@ class InspectorWidget(QScrollArea):
             line_width=self.line_width.value(),
             symbol=None if self.symbol.currentData() == "none" else self.symbol.currentData(),
             symbol_size=self.symbol_size.value(),
+            symbol_filled=self.symbol_filled.isChecked(),
             opacity=self.opacity.value(),
             show_error_bars=(
                 self.show_y_error_bars.isChecked() or self.show_x_error_bars.isChecked()
@@ -1153,7 +1375,22 @@ class InspectorWidget(QScrollArea):
             error_cap_size=self.error_cap_size.value(),
             error_width=self.error_width.value(),
         )
-        self._replace_series(replace(series, style=style), recompute=False, text="Change dataset style")
+        # Only what was edited goes to the other selected series (TODO N06).
+        changed = {
+            item.name: getattr(style, item.name)
+            for item in fields(style)
+            if item.name not in ("extras", "show_error_bars")
+            and getattr(style, item.name) != getattr(series.style, item.name)
+        }
+        if not changed:
+            return
+
+        def edit(item: SeriesView) -> SeriesView:
+            new = replace(item.style, **changed)
+            new = replace(new, show_error_bars=new.show_x_error_bars or new.show_y_error_bars)
+            return replace(item, style=new)
+
+        self._apply_to_selected(edit, recompute=False, text="Change dataset style")
 
     def _choose_error_color(self) -> None:
         series = self._series()
@@ -1168,8 +1405,8 @@ class InspectorWidget(QScrollArea):
         if not selected.isValid():
             return
         color = (selected.red(), selected.green(), selected.blue(), selected.alpha())
-        self._replace_series(
-            replace(series, style=replace(series.style, error_color=color)),
+        self._apply_to_selected(
+            lambda item: replace(item, style=replace(item.style, error_color=color)),
             recompute=False,
             text="Change error-bar color",
         )
@@ -1192,12 +1429,30 @@ class InspectorWidget(QScrollArea):
             q_range = (self._optional_float(self.q_min), self._optional_float(self.q_max))
             if None not in q_range and q_range[0] > q_range[1]:
                 raise ValueError("Q minimum must not exceed Q maximum")
-            replacement = replace(
-                series,
-                multiplier=self.multiplier.value(),
-                offset=self.offset.value(),
-                q_range=q_range,
-            )
+            # Only the edited values go to the other selected series, side by
+            # side for the Q range (TODO N06).
+            changed: dict[str, object] = {}
+            if self.multiplier.value() != series.multiplier:
+                changed["multiplier"] = self.multiplier.value()
+            if self.offset.value() != series.offset:
+                changed["offset"] = self.offset.value()
+            sides = [
+                (index, value)
+                for index, value in enumerate(q_range)
+                if value != series.q_range[index]
+            ]
+
+            def edit(item: SeriesView) -> SeriesView:
+                limits = list(item.q_range)
+                for index, value in sides:
+                    limits[index] = value
+                if None not in limits and limits[0] > limits[1]:
+                    raise ValueError(
+                        f"Q minimum would exceed Q maximum for {item.legend_label or item.id}"
+                    )
+                return replace(item, q_range=tuple(limits), **changed)
+
+            replacements = [edit(item) for item in self._selected_series()]
         except ValueError as error:
             # Say why instead of silently putting the old value back, and
             # never store NaN, which emptied the curve (review 2026-12, L10).
@@ -1205,41 +1460,14 @@ class InspectorWidget(QScrollArea):
             self._show_range_problem(f"Q range not changed: {error}")
             return
         self._show_range_problem(None)
-        self._replace_series(replacement, recompute=True, text="Change displayed data")
+        text = "Change displayed data"
+        if len(replacements) > 1:
+            text += f" ({len(replacements)} series)"
+        self._replace_many(replacements, recompute=True, text=text)
 
     def _show_range_problem(self, message: str | None) -> None:
         self.range_message.setText(message or "")
         self.range_message.setVisible(bool(message))
-
-    def _move_series(self, offset: int) -> None:
-        if self._graph is None or (series_id := self.current_series_id()) is None:
-            return
-        items = list(self._graph.series)
-        old = next(index for index, item in enumerate(items) if item.id == series_id)
-        new = max(0, min(len(items) - 1, old + offset))
-        if old == new:
-            return
-        items.insert(new, items.pop(old))
-        graph = self._graph.replace_series(items)
-        self._graph = graph
-        self.graphChanged.emit(graph, False, "Reorder datasets")
-
-    def _remove_series(self) -> None:
-        """Remove every selected series in one undo step (review 2026-12, L9)."""
-        if self._graph is None:
-            return
-        selected = {
-            item.data(Qt.ItemDataRole.UserRole) for item in self.series_list.selectedItems()
-        } or ({self.current_series_id()} - {None})
-        if not selected:
-            return
-        remaining = [item for item in self._graph.series if item.id not in selected]
-        graph = self._graph.replace_series(remaining)
-        self._graph = graph
-        text = "Remove dataset from graph" if len(selected) == 1 else (
-            f"Remove {len(selected)} datasets from graph"
-        )
-        self.seriesListChanged.emit(graph, False, text)
 
     def _add_annotation(self) -> None:
         if self._graph is None:
@@ -1347,7 +1575,11 @@ class InspectorWidget(QScrollArea):
     @staticmethod
     def _annotation_label(annotation) -> str:
         if annotation.kind.value == "power_law":
-            return f"Slope −{annotation.slope:g}" if annotation.slope is not None else "Power-law slope"
+            return (
+                f"Slope −{annotation.slope:g}"
+                if annotation.slope is not None
+                else "Power-law slope"
+            )
         return annotation.kind.value.replace("_", " ")
 
     def _edit_annotation(self) -> None:
@@ -1371,7 +1603,9 @@ class InspectorWidget(QScrollArea):
             return
         graph = replace(
             self._graph,
-            annotations=tuple(value for value in self._graph.annotations if value.id != annotation.id),
+            annotations=tuple(
+                value for value in self._graph.annotations if value.id != annotation.id
+            ),
         )
         self._graph = graph
         self.graphChanged.emit(graph, False, "Delete annotation")

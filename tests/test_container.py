@@ -60,7 +60,9 @@ def test_single_graph_package_round_trip_without_sources(tmp_path):
 def test_workspace_deduplicates_shared_canonical_data(tmp_path):
     controller = make_controller()
     second_graph = controller.new_graph(title="Other")
-    controller.add_dataset(next(iter(controller.workspace.datasets.values())), graph_id=second_graph.id)
+    controller.add_dataset(
+        next(iter(controller.workspace.datasets.values())), graph_id=second_graph.id
+    )
     path = controller.save(tmp_path / "workspace")
     with h5py.File(path, "r") as handle:
         assert handle.attrs["container_kind"] == "workspace"
@@ -96,7 +98,9 @@ def test_generic_curve_uses_v2_arrays_and_reopens_without_its_source(tmp_path):
     )
     graph = controller.workspace.graphs[0]
     controller.update_graph(
-        replace(graph, x_axis=replace(graph.x_axis, log=False), y_axis=replace(graph.y_axis, log=False))
+        replace(
+            graph, x_axis=replace(graph.x_axis, log=False), y_axis=replace(graph.y_axis, log=False)
+        )
     )
     controller.add_dataset(curve)
     path = controller.save(tmp_path / "generic")
@@ -123,7 +127,9 @@ def test_schema_v1_package_without_type_marker_still_opens_as_scattering(tmp_pat
         metadata = json.loads(group["metadata"][()].decode("utf-8"))
         metadata.pop("canonical_type")
         del group["metadata"]
-        group.create_dataset("metadata", data=json.dumps(metadata), dtype=h5py.string_dtype("utf-8"))
+        group.create_dataset(
+            "metadata", data=json.dumps(metadata), dtype=h5py.string_dtype("utf-8")
+        )
     loaded = load_package(path)
     assert isinstance(loaded.workspace.datasets[dataset.id], Dataset)
 
@@ -223,9 +229,7 @@ def test_unknown_transform_uses_embedded_preview_without_discarding_state(tmp_pa
         value = json.loads(document[()].decode("utf-8"))
         value["series"][0]["transform_id"] = "future-transform"
         document[()] = json.dumps(value)
-        handle[f"graphs/{graph.id}/series/{series.id}"].attrs[
-            "transform_id"
-        ] = "future-transform"
+        handle[f"graphs/{graph.id}/series/{series.id}"].attrs["transform_id"] = "future-transform"
     restored = ApplicationController()
     restored.open_package(path)
     assert restored.workspace.graphs[0].series[0].transform_id == "future-transform"
@@ -238,14 +242,22 @@ def test_import_remaps_conflicting_dataset_uuid(tmp_path):
     loaded = load_package(path)
     target = make_controller()
     incoming_id = next(iter(loaded.workspace.datasets))
-    conflict = replace(target.workspace.datasets[next(iter(target.workspace.datasets))], id=incoming_id, intensity=np.array([1, 1, 1]))
+    conflict = replace(
+        target.workspace.datasets[next(iter(target.workspace.datasets))],
+        id=incoming_id,
+        intensity=np.array([1, 1, 1]),
+    )
     target.workspace.datasets[incoming_id] = conflict
     graph_map, snapshots = import_graphs(target.workspace, loaded, [loaded.workspace.graphs[0].id])
     imported = target.workspace.graph(next(iter(graph_map.values())))
     original_graph = loaded.workspace.graphs[0]
-    original_series = next(series for series in original_graph.series if series.dataset_id == incoming_id)
+    original_series = next(
+        series for series in original_graph.series if series.dataset_id == incoming_id
+    )
     imported_series = imported.series[original_graph.series.index(original_series)]
-    assert dataset_checksum(target.workspace.datasets[imported_series.dataset_id]) == dataset_checksum(loaded.workspace.datasets[incoming_id])
+    assert dataset_checksum(
+        target.workspace.datasets[imported_series.dataset_id]
+    ) == dataset_checksum(loaded.workspace.datasets[incoming_id])
     assert snapshots[imported.id]
 
 

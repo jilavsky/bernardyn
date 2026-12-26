@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import logging
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from typing import Any
 
@@ -24,13 +25,77 @@ from bernardyn.core.colorscales import SERIES_PRESETS
 from bernardyn.core.controller import ApplicationController
 from bernardyn.core.models import AxisSpec
 from bernardyn.io.container import load_package
-from bernardyn.mcp.paths import output_path, resolve_input
+from bernardyn.mcp.paths import PathSecurityError, output_path, resolve_input
+
+__all__ = [
+    "IMAGE_FORMATS",
+    "TOOL_GROUPS",
+    "UnknownGraphError",
+    "create_plot_artifact",
+    "describe_package",
+    "export_plot",
+    "inspect_data",
+    "list_plot_recipes",
+    "run_tool",
+    "tool_error",
+]
+
+log = logging.getLogger(__name__)
+
+#: Output formats; svg and pdf are vector (2-D graphs).
+IMAGE_FORMATS = frozenset({"png", "jpg", "jpeg", "tif", "tiff", "svg", "pdf"})
 
 TOOL_GROUPS = {
     "discovery": ("bernardyn_inspect_data", "bernardyn_list_plot_recipes"),
     "create": ("bernardyn_create_plot",),
     "package": ("bernardyn_describe_package", "bernardyn_export_plot"),
 }
+
+
+class UnknownGraphError(ValueError):
+    """A graph id that the package does not contain."""
+
+
+def run_tool(operation: Callable[..., dict[str, Any]], *args, **kwargs) -> dict[str, Any]:
+    """Run one tool and return its result with ``ok``, or an error reply.
+
+    The functions in this module raise, as library functions should; the MCP
+    server calls them through here so an agent always gets
+    ``{"ok": false, "error": ..., "error_type": ..., "hint": ...}`` it can act
+    on, never a bare exception.
+    """
+    try:
+        result = operation(*args, **kwargs)
+    except Exception as exc:  # every failure becomes a reply the agent can read
+        return tool_error(exc)
+    return {"ok": True, **result}
+
+
+def tool_error(exc: BaseException) -> dict[str, Any]:
+    """Describe *exc* as an MCP error reply with a hint for the next call."""
+    message = str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc)
+    if isinstance(exc, PathSecurityError):
+        hint = (
+            "Inputs must lie under BERNARDYN_DATA_ROOT when it is set; output_name must be a "
+            "simple file name (outputs go to BERNARDYN_OUTPUT_ROOT or the MCP cache)."
+        )
+    elif isinstance(exc, UnknownGraphError):
+        hint = "Call bernardyn_describe_package to list the package's graph ids."
+    elif isinstance(exc, FileExistsError):
+        hint = "Pass overwrite=true, or choose another output_name."
+    elif isinstance(exc, FileNotFoundError):
+        hint = "Check the path; it must name an existing file readable by the server."
+    elif isinstance(exc, PermissionError):
+        hint = "The file or graph cannot be used as requested; see the error text."
+    elif isinstance(exc, (ValueError, TypeError, KeyError)):
+        hint = (
+            "Check the arguments: call bernardyn_inspect_data for the file's capabilities and "
+            "bernardyn_list_plot_recipes for recipe ids and their inputs."
+        )
+    else:
+        log.exception("Unexpected error in a Bernardyn MCP tool")
+        hint = "Unexpected error; the server log (stderr) has the details."
+    return {"ok": False, "error": message, "error_type": type(exc).__name__, "hint": hint}
 
 
 def inspect_data(path: str) -> dict[str, Any]:
@@ -79,8 +144,16 @@ def create_plot_artifact(
     show_legend: bool | None = None,
     x_range: list[float] | None = None,
     y_range: list[float] | None = None,
+    q_units: list[str] | None = None,
+    error_fractions: list[float] | None = None,
+    csv_output: bool = False,
+    residual_panel: bool | None = None,
 ) -> dict[str, Any]:
-    """Create group: make one validated package plus PNG/JPEG/SVG preview.
+    """Create group: make one validated package plus PNG/JPEG/TIFF/SVG/PDF preview.
+
+    ``q_units`` / ``error_fractions`` apply to text data that state no Q unit
+    or uncertainty: one value for every input, or one per input.
+    ``csv_output`` also writes the displayed data as CSV.
 
     ``output_name`` is a filename stem inside ``BERNARDYN_OUTPUT_ROOT`` (or
     the temporary Bernardyn MCP cache). It cannot address arbitrary paths.
@@ -89,8 +162,8 @@ def create_plot_artifact(
     if recipe is None:
         raise ValueError(f"unknown recipe {recipe_id!r}")
     extension = image_format.lower().lstrip(".")
-    if extension not in {"png", "jpg", "jpeg", "svg"}:
-        raise ValueError("image_format must be png, jpg, jpeg, or svg")
+    if extension not in IMAGE_FORMATS:
+        raise ValueError("image_format must be png, jpg, jpeg, tif, tiff, svg, or pdf")
     package_path = output_path(output_name, ".bernardyn.h5")
     image_path = output_path(output_name, f".{extension}")
     if recipe.result_analysis is not None:
@@ -112,11 +185,15 @@ def create_plot_artifact(
         names = labels or []
         if len(names) > len(input_paths):
             raise ValueError("labels cannot contain more items than input_paths")
+        units = _per_input(q_units, len(input_paths), "q_units", "1/A")
+        fractions = _per_input(error_fractions, len(input_paths), "error_fractions", 0.05)
         inputs = tuple(
             ScatteringInput(
                 resolve_input(path),
                 internal_path=internal[index] if index < len(internal) else None,
                 label=names[index] if index < len(names) else None,
+                q_unit=units[index],
+                error_fraction=float(fractions[index]),
             )
             for index, path in enumerate(input_paths)
         )
@@ -133,19 +210,23 @@ def create_plot_artifact(
             dpi=dpi,
             series_preset=series_preset,
             show_legend=show_legend,
+            residual_panel=residual_panel,
             x_range=_axis_range("x_range", x_range),
             y_range=_axis_range("y_range", y_range),
         ),
         package_path=package_path,
         image_path=image_path,
+        csv_path=output_path(output_name, ".csv") if csv_output else None,
         overwrite=overwrite,
     )
     created = create_plot(request)
+    csv_paths = [str(item.path) for item in created.artifacts if item.kind == "csv"]
     return {
         "recipe": {"id": recipe.id, "version": recipe.version},
         "graph_id": created.graph.id,
         "package_path": str(created.package_path),
         "preview_path": str(image_path),
+        **({"csv_path": csv_paths[0]} if csv_paths else {}),
         "diagnostics": asdict(created.diagnostics),
         "warnings": list(created.diagnostics.warnings),
     }
@@ -222,14 +303,18 @@ def export_plot(
 ) -> dict[str, Any]:
     """Package group: render one archived 2-D graph to an authorised output path."""
     extension = image_format.lower().lstrip(".")
-    if extension not in {"png", "jpg", "jpeg", "svg"}:
-        raise ValueError("image_format must be png, jpg, jpeg, or svg")
+    if extension not in IMAGE_FORMATS:
+        raise ValueError("image_format must be png, jpg, jpeg, tif, tiff, svg, or pdf")
     destination = output_path(output_name, f".{extension}")
     if destination.exists() and not overwrite:
         raise FileExistsError(f"output already exists: {destination}")
     controller = ApplicationController()
     loaded = controller.open_package(resolve_input(package_path))
-    graph = controller.workspace.graph(graph_id)
+    try:
+        graph = controller.workspace.graph(graph_id)
+    except KeyError:
+        known = ", ".join(graph.id for graph in controller.workspace.graphs) or "none"
+        raise UnknownGraphError(f"package has no graph {graph_id!r} (graph ids: {known})") from None
     if graph.id in loaded.read_only_graphs:
         raise PermissionError("cannot export a graph whose canonical data failed validation")
     graph = graph.with_output_size(width_px=width_px, height_px=height_px, dpi=dpi)
@@ -242,6 +327,17 @@ def export_plot(
         "dpi": graph.dpi,
         "warnings": loaded.messages,
     }
+
+
+def _per_input(values: list | None, count: int, name: str, default) -> list:
+    """None or empty: the default; one value: for every input; else one per input."""
+    if not values:
+        return [default] * count
+    if len(values) == 1:
+        return list(values) * count
+    if len(values) != count:
+        raise ValueError(f"{name} takes one value, or one per input ({count})")
+    return list(values)
 
 
 def _axis_range(name: str, value: list[float] | None) -> tuple[float, float] | None:

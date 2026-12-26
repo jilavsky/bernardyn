@@ -49,7 +49,9 @@ def test_units_equivalent_ignores_spelling_but_not_scale():
 
 
 def _dataset(label="sample", intensity_unit="1/cm"):
-    return Dataset(q=[0.01, 0.02, 0.03], intensity=[3.0, 2.0, 1.0], label=label, intensity_unit=intensity_unit)
+    return Dataset(
+        q=[0.01, 0.02, 0.03], intensity=[3.0, 2.0, 1.0], label=label, intensity_unit=intensity_unit
+    )
 
 
 def test_every_view_keeps_units_in_axis_labels():
@@ -92,14 +94,20 @@ def test_generic_curve_relabels_an_empty_graph():
     controller = ApplicationController()
     graph_id = controller.workspace.active_graph_id
     curve = GenericCurve(
-        x=[10.0, 20.0], y=[0.1, 0.2], x_label="Radius", y_label="Volume fraction density",
-        x_unit="angstrom", y_unit="volume_fraction/angstrom",
-        x_semantic="particle_radius", y_semantic="volume_fraction_density_per_radius",
+        x=[10.0, 20.0],
+        y=[0.1, 0.2],
+        x_label="Radius",
+        y_label="Volume fraction density",
+        x_unit="angstrom",
+        y_unit="volume_fraction/angstrom",
+        x_semantic="particle_radius",
+        y_semantic="volume_fraction_density_per_radius",
     )
     controller.add_dataset(curve, graph_id=graph_id)
     graph = controller.workspace.graph(graph_id)
     assert (graph.x_axis.label, graph.y_axis.label) == (
-        "Radius [Å]", "Volume fraction density [vol. fraction·Å⁻¹]"
+        "Radius [Å]",
+        "Volume fraction density [vol. fraction·Å⁻¹]",
     )
 
 
@@ -120,7 +128,8 @@ def test_simple_fits_model_takes_the_measured_data_units():
     bundle = load_result_bundle(descriptor)
     units = {
         record.metadata["bernardyn_result"]["role"]: (
-            record.intensity_unit, record.metadata["bernardyn_result"]["intensity_unit_source"]
+            record.intensity_unit,
+            record.metadata["bernardyn_result"]["intensity_unit_source"],
         )
         for record in bundle.records
     }

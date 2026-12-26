@@ -49,7 +49,7 @@ does not create one tool per scientific view or pyIrena result type.
 |---|---|---|
 | Discovery | `bernardyn_inspect_data` | Inspect one file's scattering selections, saved results, and warnings. |
 | Discovery | `bernardyn_list_plot_recipes` | List stable recipe IDs and their scientific purpose. |
-| Create | `bernardyn_create_plot` | Create one native package and PNG/JPEG/SVG preview through a recipe. |
+| Create | `bernardyn_create_plot` | Create one native package and PNG/JPEG/TIFF/SVG/PDF preview through a recipe. |
 | Package | `bernardyn_describe_package` | Inspect graphs, curve semantics, recipe identity, and warnings without returning arrays. |
 | Package | `bernardyn_export_plot` | Re-render one stored 2-D graph to an authorised output artifact. |
 
@@ -78,6 +78,9 @@ Appearance options on `bernardyn_create_plot`:
 | `series_preset` | Same choices as **Graph ▸ Series presets**: `color` (eight cycling colors), `bw` (black, varied line styles), or a continuous scale `rainbow`, `turbo`, `spectral`, `viridis` that runs from the first curve to the last. Use a scale for an ordered series (time, temperature, concentration), with the files passed in that order. |
 | `show_legend` | `false` hides the legend, e.g. for many curves. |
 | `x_range`, `y_range` | `[min, max]` in plotted units (Q in Å⁻¹ for I(Q)); fixes the axis instead of autoscaling. A log axis needs a positive range. |
+| `q_units`, `error_fractions` | For text data without a Q unit or uncertainty: one value for all `input_paths` or one per input (`"1/nm"`; `0.05` = 5 %). |
+| `csv_output` | `true` also writes the displayed data as CSV; the reply gives `csv_path`. |
+| `residual_panel` | `true` draws residuals in a panel under the graph sharing its X axis; `*_data_fit` recipes then also add the file's residuals. |
 
 `bernardyn_describe_package` reports each curve's color, line style and
 symbol, so an agent can check the result without opening the image.
@@ -86,6 +89,13 @@ symbol, so an agent can check the result without opening the image.
 rejected unless `overwrite: true` is explicit. This avoids accidental output
 replacement during retries. Large canonical arrays remain in the package;
 tool responses contain only compact metadata and diagnostics.
+
+Every response carries `ok`. A failed call does not raise; it returns
+`{"ok": false, "error": "...", "error_type": "...", "hint": "..."}`, where
+`hint` names the next step (for example, an unknown `graph_id` points to
+`bernardyn_describe_package`, an existing output to `overwrite: true`). The
+diagnostics' `quantities` read like the axis labels, Y against X:
+`Intensity·q⁴ [cm⁻¹·Å⁻⁴] vs q⁴ [Å⁻⁴]`.
 
 ## Example workflow
 

@@ -16,6 +16,37 @@ from uuid import UUID, uuid4
 import numpy as np
 from numpy.typing import NDArray
 
+__all__ = [
+    "Annotation",
+    "AnnotationKind",
+    "AxisSpec",
+    "CurveRole",
+    "Dataset",
+    "DatasetKind",
+    "ESTIMATED_UNCERTAINTY_KINDS",
+    "FloatArray",
+    "GenericCurve",
+    "GraphDocument",
+    "IndexArray",
+    "LEGEND_MIN_SYMBOL_PT",
+    "LegendSpec",
+    "PlotSeries",
+    "RGBA",
+    "SeriesStyle",
+    "ResidualPanelSpec",
+    "SeriesView",
+    "TICK_LABEL_STYLES",
+    "TypographySpec",
+    "UNCERTAINTY_ESTIMATED",
+    "UNCERTAINTY_MEASURED",
+    "UNCERTAINTY_PARTLY_ESTIMATED",
+    "Workspace",
+    "json_value",
+    "merge_extras",
+    "new_id",
+    "split_known_fields",
+]
+
 FloatArray = NDArray[np.float64]
 IndexArray = NDArray[np.int64]
 RGBA = tuple[int, int, int, int]
@@ -57,7 +88,9 @@ def json_value(value: Any) -> Any:
     return str(value)
 
 
-def split_known_fields(kind: type, value: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def split_known_fields(
+    kind: type, value: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Split a JSON object into this dataclass's fields and unknown extras.
 
     Unknown keys come from a newer Bernardyn.  They are returned separately so
@@ -310,6 +343,9 @@ class SeriesStyle:
     error_cap_size: float = 0.5
     error_color: RGBA = (90, 90, 90, 180)
     error_width: float = 1.0
+    # False draws the symbol as an outline only (open symbol, TODO N09).
+    # Added in 1.4; older versions keep it as an extra and draw it filled.
+    symbol_filled: bool = True
     # Fields written by a newer Bernardyn that this version does not know.
     # They are kept, and written back unchanged, so an older reader never
     # strips a newer reader's settings.  See ``split_known_fields``.
@@ -354,6 +390,10 @@ class SeriesView:
             raise ValueError("q_range minimum cannot exceed maximum")
 
 
+#: Tick-label styles of ``AxisSpec.tick_labels``.
+TICK_LABEL_STYLES = ("auto", "power", "plain")
+
+
 @dataclass(frozen=True)
 class AxisSpec:
     label: str = ""
@@ -366,6 +406,11 @@ class AxisSpec:
     minor_tick_labels: bool = False
     color: RGBA = (30, 30, 30, 255)
     thickness: float = 1.0
+    # Tick-label style (TICK_LABEL_STYLES): "auto" (notation chosen from the
+    # range), "power" (10ⁿ on log axes, a common ×10ⁿ on linear axes) or
+    # "plain" (decimal numbers).  Unknown values draw as "auto".  Added in
+    # 1.4; older versions keep it as an extra.
+    tick_labels: str = "auto"
     # Fields written by a newer Bernardyn that this version does not know.
     # They are kept, and written back unchanged, so an older reader never
     # strips a newer reader's settings.  See ``split_known_fields``.
@@ -406,13 +451,29 @@ class TypographySpec:
     extras: Mapping[str, Any] = field(default_factory=dict)
 
 
+#: Smallest legend marker, in points, when the legend follows the series:
+#: tiny data markers (1-3 pt) would be unreadable in the legend.
+LEGEND_MIN_SYMBOL_PT = 4.0
+
+
 @dataclass(frozen=True)
 class LegendSpec:
     visible: bool = True
     position: str = "top-right"
     framed: bool = True
     columns: int = 1
+    #: Legend marker size in points when ``symbol_size_mode`` is "fixed".
     symbol_size: float = 8.0
+    # "series": each entry uses its curve's symbol size, never below
+    # LEGEND_MIN_SYMBOL_PT; "fixed": every entry uses ``symbol_size``.
+    # Documents written before 1.4 have no such field and open as "fixed",
+    # so their figures do not change; new graphs follow the series.
+    symbol_size_mode: str = "series"
+    # Where the legend was dragged to (TODO N08): points from the nearest
+    # corner of the plot area, PyQtGraph's convention (x < 0: from the right,
+    # y < 0: from the bottom).  None places it at ``position``.  Added in 1.4;
+    # older versions keep it as an extra and use ``position``.
+    offset: tuple[float, float] | None = None
     # Fields written by a newer Bernardyn that this version does not know.
     # They are kept, and written back unchanged, so an older reader never
     # strips a newer reader's settings.  See ``split_known_fields``.
@@ -423,6 +484,35 @@ class LegendSpec:
             raise ValueError("legend columns must be at least one")
         if self.symbol_size <= 0:
             raise ValueError("legend symbol size must be positive")
+        if self.offset is not None:
+            try:
+                offset = (float(self.offset[0]), float(self.offset[1]))
+            except (TypeError, ValueError, IndexError):
+                offset = None
+            if offset is not None and not all(math.isfinite(value) for value in offset):
+                offset = None
+            object.__setattr__(self, "offset", offset)
+
+
+@dataclass(frozen=True)
+class ResidualPanelSpec:
+    """Residual curves in a linked panel under the main plot (PLAN step 2).
+
+    Added in 1.4; older versions keep it as an extra and draw residuals in
+    the main plot.
+    """
+
+    visible: bool = False
+    #: The panel's share of the plot area's height.
+    height_fraction: float = 0.3
+    extras: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        fraction = float(self.height_fraction)
+        if not math.isfinite(fraction):
+            fraction = 0.3
+        object.__setattr__(self, "height_fraction", min(0.7, max(0.1, fraction)))
+        object.__setattr__(self, "visible", bool(self.visible))
 
 
 @dataclass(frozen=True)
@@ -476,6 +566,7 @@ class GraphDocument:
     y_axis: AxisSpec = field(default_factory=lambda: AxisSpec(label="Intensity [cm⁻¹]", log=True))
     typography: TypographySpec = field(default_factory=TypographySpec)
     legend: LegendSpec = field(default_factory=LegendSpec)
+    residual_panel: ResidualPanelSpec = field(default_factory=ResidualPanelSpec)
     box_axes: bool = False
     annotations: tuple[Annotation, ...] = ()
     background: RGBA = (255, 255, 255, 255)
@@ -485,9 +576,7 @@ class GraphDocument:
     width_in: float = 6.5
     height_in: float = 4.5
     dpi: int = 300
-    renderer_config: Mapping[str, Any] = field(
-        default_factory=lambda: {"renderer_version": "1.0"}
-    )
+    renderer_config: Mapping[str, Any] = field(default_factory=lambda: {"renderer_version": "1.0"})
     description: str = ""
     notes: str = ""
     # Fields written by a newer Bernardyn that this version does not know.
@@ -520,6 +609,7 @@ class GraphDocument:
             document[axis] = merge_extras(getattr(self, axis), document[axis])
         document["typography"] = merge_extras(self.typography, document["typography"])
         document["legend"] = merge_extras(self.legend, document["legend"])
+        document["residual_panel"] = merge_extras(self.residual_panel, document["residual_panel"])
         document["series"] = [
             {**merge_extras(series, item), "style": merge_extras(series.style, item["style"])}
             for series, item in zip(self.series, document["series"], strict=True)
@@ -536,7 +626,10 @@ class GraphDocument:
 
         def style(item: Mapping[str, Any]) -> SeriesStyle:
             known, extras = split_known_fields(SeriesStyle, item)
-            for name, default in (("color", (31, 119, 180, 255)), ("error_color", (90, 90, 90, 180))):
+            for name, default in (
+                ("color", (31, 119, 180, 255)),
+                ("error_color", (90, 90, 90, 180)),
+            ):
                 known[name] = tuple(known.get(name, default))
             return SeriesStyle(**known, extras=extras)
 
@@ -586,7 +679,8 @@ class GraphDocument:
             x_axis=axis(value.get("x_axis", {})),
             y_axis=axis(value.get("y_axis", {})),
             typography=simple(TypographySpec, value.get("typography", {})),
-            legend=simple(LegendSpec, value.get("legend", {})),
+            legend=simple(LegendSpec, {"symbol_size_mode": "fixed", **value.get("legend", {})}),
+            residual_panel=simple(ResidualPanelSpec, value.get("residual_panel", {})),
             box_axes=bool(value.get("box_axes", False)),
             annotations=annotations,
             background=tuple(value.get("background", (255, 255, 255, 255))),
@@ -660,6 +754,10 @@ class PlotSeries:
     transform_version: str = "1.0"
     warnings: tuple[str, ...] = ()
     archived: bool = False
+    #: What Y means for a generic curve (``"normalised_residual"``, ...);
+    #: empty for scattering data.  The renderer puts residuals in the
+    #: residual panel (PLAN step 2).
+    y_semantic: str = ""
 
     def __post_init__(self) -> None:
         x = _array(self.x, name="x")

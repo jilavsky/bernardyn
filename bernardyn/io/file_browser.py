@@ -15,6 +15,24 @@ import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+__all__ = [
+    "DEFAULT_SORT_INDEX",
+    "FILE_TYPE_CHOICES",
+    "FILTER_PLACEHOLDER",
+    "FILTER_TOOLTIP",
+    "HDF5_SUFFIXES",
+    "SORT_LABELS",
+    "SORT_TOOLTIP",
+    "SUBFOLDER_LIMIT",
+    "TEXT_SUFFIXES",
+    "child_folders",
+    "display_name",
+    "files_in_folder",
+    "make_file_matcher",
+    "sort_paths",
+    "suffixes_for",
+]
+
 HDF5_SUFFIXES = frozenset({".h5", ".hdf5", ".hdf", ".nxs"})
 TEXT_SUFFIXES = frozenset({".dat", ".txt", ".csv"})
 
@@ -161,8 +179,16 @@ def _pressure(name: str) -> float:
 
 
 _SORT_KEYS: tuple[Callable[[str], str | float], ...] = (
-    lambda name: name.lower(), lambda name: name.lower(),
-    _temperature, _temperature, _time, _time, _order, _order, _pressure, _pressure,
+    lambda name: name.lower(),
+    lambda name: name.lower(),
+    _temperature,
+    _temperature,
+    _time,
+    _time,
+    _order,
+    _order,
+    _pressure,
+    _pressure,
 )
 
 
@@ -188,9 +214,7 @@ def sort_paths(
     descending = bool(selected_index % 2)
     values = list(paths)
     if selected_index < 2:
-        return sorted(
-            values, key=lambda path: (str(key(path.name)), path.name), reverse=descending
-        )
+        return sorted(values, key=lambda path: (str(key(path.name)), path.name), reverse=descending)
 
     # Equal or missing keys fall back to the name, A→Z: directory order
     # differs between macOS, Windows and SSHFS, and it decides the Replace

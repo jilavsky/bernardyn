@@ -6,6 +6,136 @@ behavior changes.
 
 ## Unreleased
 
+## 1.4.0 — 2026-12-26
+
+Minor release. The Data browser becomes the graph's curve list and the Graph
+inspector is reorganised by task (Series, Axes, Page); residuals can be drawn
+in a linked panel under the graph; PDF/TIFF export and the TODO §2–§4 items
+(see below). Saved packages gain optional fields only (schema v3): 1.3 opens
+them, draws its defaults for the new settings and keeps them on save.
+
+- **Python 3.11 or newer is required** (was 3.10), the same floor as pyIrena, Aida and Anisa. Python 3.10 reached end of life in October 2026, and current NumPy and SciPy need 3.11. `requires-python` has no upper bound; the conda environment still caps Python below 3.14.
+
+### Changed
+
+- **Legend markers follow their curve's symbol size** (at least 4 pt so tiny
+  data markers stay readable); **Page → Legend → Symbol size → Fixed** gives
+  one size for all, as before. Graphs saved before 1.4 keep their fixed size.
+- **The Data browser is the one list of a graph's curves**, with visibility
+  check boxes, Check/Uncheck selected, Move up/down, Remove, Copy/Move and
+  keys (Space, Delete, Ctrl+↑/↓). The Graph inspector has no list of its
+  own: it edits the curves selected in the Data browser.
+- **Graph inspector tabs by task**: **Series** (first), **Axes**, **Page**
+  (title, fonts, legend, output size), **Annotations**, **3D**; rarely used
+  controls are in a collapsed **More** section on each tab.
+- **Laptop screens**: below 1600 px the Data browser opens above the
+  inspector, so a 1366 × 768 window keeps most of its width for the graph.
+- **Series presets colour by sample**: the data, fit and components of one
+  saved result file get one colour (B/W: one line style), and continuous
+  scales span the samples, not the curves.
+- **One graph-compatibility rule**: Add, Copy/Move and Add from workspace
+  refuse a curve whose X axis means something else (a radius distribution
+  into a Q graph), with the reason; Replace needs data of the same kind.
+  Residuals next to their data and model are still allowed.
+- **One Undo step per live edit**: holding a spin-box arrow or several quick
+  edits of one kind (within 1.5 s) undo together.
+- **Files are read in the background.** Selecting a file in the File browser
+  or the data dialog, Add and Replace, the preview, importing saved results
+  and **File ▸ Open data** no longer freeze the window on a slow network
+  drive; the lists show **Reading …** meanwhile, and **Cancel loading** stops
+  it. Reads stay one at a time, as SSHFS-Win needs.
+- **Minor grid lines follow the graph's setting.** With the grid on, lines
+  were drawn at every minor tick, although the saved setting (off by default)
+  said otherwise. Graphs with a grid now show major lines only; check
+  **Graph inspector ▸ Grid ▸ Minor lines** for the previous look.
+- **Graph templates are kept in `~/.bernardyn/templates`**, next to
+  Bernardyn's settings and log (they were in the system's application-data
+  folder). Existing templates are copied there once; the old folder is left
+  as it was.
+- **MCP tools return errors instead of raising.** A failed call returns
+  `{"ok": false, "error", "error_type", "hint"}`, and every reply carries
+  `ok`. An unknown `graph_id` names the package's graph ids. Diagnostics'
+  `quantities` read like the axis labels (`Intensity·q⁴ [cm⁻¹·Å⁻⁴] vs q⁴ [Å⁻⁴]`).
+- **A saved-results file that cannot be read says so** ("Could not read the
+  saved results: …") instead of "No saved pyIrena results in this file".
+- Errors reported in a dialog are also written, with their traceback, to
+  `~/.bernardyn/logs/bernardyn.log`.
+
+### Added
+
+- **Residuals in a panel below the graph** (Axes → More): residual curves in a
+  linked panel sharing the X axis, aligned with the main plot, with a zero
+  line and adjustable height; one figure on screen and in every export.
+  Headless: `Presentation(residual_panel=True)` (data_fit recipes add the
+  residuals), `--residual-panel`, MCP `residual_panel`.
+- **What Add and Replace will do** is shown above the File browser buttons:
+  file and data counts, the target graph, and Replace's file → series pairing.
+- **Result summary in the inspector** for curves from saved pyIrena results:
+  χ², time, program and key values (Unified Fit levels, volume fraction, Rg,
+  Simple Fits parameters …), also kept in saved packages.
+- **Apply template, choose parts…**: apply only a template's style (series
+  styles, axis appearance, page) or any chosen parts, keeping the graph's
+  title, labels, view and annotations.
+- **Watch folder** in the File browser (off by default): new and changed
+  files appear every 5 s while data are collected, selection kept.
+- **Headless options**: per-input Q unit and missing-uncertainty fraction
+  (`ScatteringInput(q_unit=, error_fraction=)`, `--q-unit`, `--error-percent`,
+  MCP `q_units`, `error_fractions`), displayed-data CSV output (`csv_path`,
+  `--csv`, MCP `csv_output`), and `bernardyn-plot --version`.
+- **Open symbols and more shapes**: a **Filled** checkbox (uncheck for outline
+  symbols), triangles in four directions, pentagon, hexagon, star and cross.
+- **Free legend position**: a dragged legend keeps its place, saved with the
+  graph and used in exports; choosing a corner puts it back.
+- **View parameters in the inspector**: each series' I₀ and Rg (dimensionless
+  Kratky) with unit and origin, editable per series.
+- **Edit several series at once**: with several rows selected in the
+  inspector, style, colour, multiplier, offset and Q-range edits apply to all
+  of them (only the changed value), one Undo step; a note lists differing values.
+- **Tick style per axis** (Auto, 10ⁿ / ×10ⁿ, Plain): powers of ten on log axes
+  or a common ×10ⁿ after a linear axis label. Auto keeps today's labels.
+- **Cursor read-out** in the status bar: X and Y under the mouse and the
+  nearest point's series, source row, values and uncertainty.
+- **Open a package by dropping it on the window or from the command line**
+  (`bernardyn sample.bernardyn.h5`; on macOS also double-click / Open With).
+  It opens in an empty window, otherwise in its own window.
+- **Use zoom**: store a mouse zoom as the graph's fixed axis limits (inspector
+  button, **Graph → Use current zoom as axis limits**, Ctrl+Shift+L), so it
+  is saved and exported; **Graph → Autoscale axes** (Ctrl+Shift+A) resets.
+- **PDF and TIFF export.** PDF is vector, on a page of exactly the figure's
+  output size; TIFF is LZW-compressed at the graph's DPI (3-D graphs: TIFF,
+  not PDF). Also in the Python API, `bernardyn-plot` and the MCP tools.
+- **Retry** in the load-error summary: loads the failed files again (Replace:
+  the whole selection), with the same Q unit and uncertainty choices.
+- Text data with semicolons between columns and decimal commas (European
+  spreadsheet CSV) are read.
+- `BERNARDYN_HOME` names another folder for Bernardyn's settings, logs and
+  templates.
+
+### Fixed
+
+- **SVG line widths are points.** They were written as viewer pixels
+  ("non-scaling strokes"), so lines looked thinner or thicker depending on
+  the program and zoom; they now match the PNG.
+- **Several 3-D graphs draw.** With two 3-D views open, the second one's
+  lines failed to draw (shared OpenGL contexts are now used).
+- Text data read through pyIrena kept zero or negative uncertainties and
+  were labelled measured; such points are estimated (error fraction × I) and
+  the curve is partly estimated, as in Bernardyn's own reader.
+- Each import rendered its graph twice.
+- Copy/Move to a new graph could repeat an existing graph's title.
+- The conda recipe installs `bernardyn-plot` and `bernardyn-mcp` and has
+  the same PySide6 exclusions as the wheel.
+
+### Removed
+
+- The compatibility modules `bernardyn.plot`, `bernardyn.data`,
+  `bernardyn.export`, `bernardyn.utils` and `bernardyn/main.py`; import from
+  `bernardyn.core.transforms`, `bernardyn.io.sources`, `bernardyn.io.container`
+  and `bernardyn.io.igor`, and start with `bernardyn` or `python -m bernardyn`.
+- `Plot2DWidget.export_csv` (use `GraphPage.export_csv`, **File ▸ Export
+  displayed data as CSV**). Developers: the widgets' `render()` is now
+  `render_graph()`, so it no longer shadows `QWidget.render`.
+
 ## 1.3.0 — 2026-12-26
 
 Minor release. Fixes from the code review of 2026-12-24 (`git show f2d26e1:planning/code-review-2026-12-24.md`).

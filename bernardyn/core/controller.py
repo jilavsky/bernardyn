@@ -5,12 +5,17 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from bernardyn.core.compatibility import (
+    in_residual_panel,
+    incompatibility,
+    replacement_incompatibility,
+)
 from bernardyn.core.models import (
     ESTIMATED_UNCERTAINTY_KINDS,
     UNCERTAINTY_MEASURED,
@@ -35,6 +40,17 @@ from bernardyn.core.units import axis_label, format_unit, units_equivalent
 from bernardyn.io.container import LoadedPackage, import_graphs, load_package, save_package
 from bernardyn.io.sources import ScatteringLocation, SourceRegistry, builtin_sources
 
+__all__ = [
+    "ApplicationController",
+    "ViewParameter",
+    "PALETTE",
+    "READ_ONLY_MESSAGE",
+    "RECOMPUTE_HINT",
+    "curve_axis_hint",
+    "describe_uncertainty",
+    "metadata_parameter",
+]
+
 PALETTE = (
     (31, 119, 180, 255),
     (214, 39, 40, 255),
@@ -49,6 +65,17 @@ PALETTE = (
 # Stands in for "default scattering units" when a graph has no data yet, so
 # an empty graph is labelled as q [Å⁻¹] / Intensity [cm⁻¹] in every view.
 _NOMINAL_DATASET = Dataset(q=[1.0], intensity=[1.0], label="nominal")
+
+
+@dataclass(frozen=True)
+class ViewParameter:
+    """One view parameter of a series, as shown in the inspector (TODO N07)."""
+
+    id: str
+    label: str
+    value: float | None
+    unit: str
+    origin: str
 
 
 def metadata_parameter(dataset: Dataset | GenericCurve, key: str) -> float | None:
@@ -81,7 +108,11 @@ def describe_uncertainty(dataset: Dataset | GenericCurve) -> str:
         return "No uncertainty"
     kind = dataset.uncertainty_kind
     fraction = dataset.metadata.get("error_fraction")
-    rule = f"{float(fraction) * 100:g}% of I" if isinstance(fraction, (int, float)) else "a fraction of I"
+    rule = (
+        f"{float(fraction) * 100:g}% of I"
+        if isinstance(fraction, (int, float))
+        else "a fraction of I"
+    )
     if kind == UNCERTAINTY_MEASURED:
         return "Uncertainty: measured (from the source file)"
     if kind == UNCERTAINTY_PARTLY_ESTIMATED:
@@ -156,17 +187,21 @@ class ApplicationController:
         self.new_graph()
         self.workspace.dirty = False
 
-    def new_graph(self, renderer_id: str = "plot2d", title: str | None = None) -> GraphDocument:
-        # One more than the highest default-numbered title, so closing a
-        # graph never produces two tabs with the same name.
+    def next_default_title(self) -> str:
+        """Return "Scattering plot N", one more than the highest N in use.
+
+        Counting graphs instead would repeat a title after a graph is closed.
+        """
         used = [
             int(match.group(1))
             for graph in self.workspace.graphs
             if (match := re.fullmatch(r"Scattering plot (\d+)", graph.title))
         ]
-        number = max(used, default=0) + 1
+        return f"Scattering plot {max(used, default=0) + 1}"
+
+    def new_graph(self, renderer_id: str = "plot2d", title: str | None = None) -> GraphDocument:
         graph = GraphDocument(
-            title=title or f"Scattering plot {number}",
+            title=title or self.next_default_title(),
             renderer_id=renderer_id,
             renderer_config={
                 "mode": "surface" if renderer_id == "opengl_surface" else "waterfall",
@@ -264,7 +299,9 @@ class ApplicationController:
             self.workspace.dirty = True
         return len(unused)
 
-    def _default_parameters(self, dataset: Dataset | GenericCurve, transform_id: str) -> dict[str, float]:
+    def _default_parameters(
+        self, dataset: Dataset | GenericCurve, transform_id: str
+    ) -> dict[str, float]:
         """Resolve only parameters carried by this dataset's own metadata."""
         if isinstance(dataset, GenericCurve):
             if transform_id != "raw":
@@ -287,7 +324,9 @@ class ApplicationController:
         curves always describe themselves.
         """
         if isinstance(dataset, GenericCurve):
-            return axis_label(dataset.x_label, dataset.x_unit), axis_label(dataset.y_label, dataset.y_unit)
+            return axis_label(dataset.x_label, dataset.x_unit), axis_label(
+                dataset.y_label, dataset.y_unit
+            )
         transform = self.transforms.get(transform_id)
         source = dataset if dataset is not None else _NOMINAL_DATASET
         # Plugin transforms need not provide unit formulas; show them unitless.
@@ -377,6 +416,9 @@ class ApplicationController:
             raise PermissionError(READ_ONLY_MESSAGE)
         self._refuse_stale(graph.id, "add data to")
         additions = tuple(datasets_to_add)
+        # One rule for every way data join a graph (TODO §4).
+        if problem := incompatibility(graph, self.workspace.datasets, additions):
+            raise ValueError(problem)
         given_parameters = tuple(transform_parameters or ())
         given_styles = tuple(series_styles or ())
         if given_parameters and len(given_parameters) != len(additions):
@@ -427,9 +469,7 @@ class ApplicationController:
         q_unit: str = "1/A",
         error_fraction: float = 0.05,
     ) -> Dataset:
-        record = self.sources.load_location(
-            location, q_unit=q_unit, error_fraction=error_fraction
-        )
+        record = self.sources.load_location(location, q_unit=q_unit, error_fraction=error_fraction)
         dataset = record.to_dataset()
         self.add_dataset(dataset, graph_id=graph_id)
         return dataset
@@ -458,6 +498,12 @@ class ApplicationController:
         self._refuse_stale(source.id, "copy or move", series_ids=chosen_ids)
         if any(graph.id == target.id for graph in self.workspace.graphs):
             self._refuse_stale(target.id, "add data to")
+        if problem := incompatibility(
+            target,
+            self.workspace.datasets,
+            [self.workspace.datasets[view.dataset_id] for view in chosen],
+        ):
+            raise ValueError(problem)
         transferred: list[SeriesView] = []
         for view in chosen:
             dataset = self.workspace.datasets[view.dataset_id]
@@ -643,6 +689,10 @@ class ApplicationController:
             raise ValueError(f"series {missing[0]} is no longer in this graph")
         updates: dict[str, SeriesView] = {}
         views = {view.id: view for view in graph.series}
+        for series_id, dataset in zip(chosen_ids, additions, strict=True):
+            replaced = self.workspace.datasets.get(views[series_id].dataset_id)
+            if replaced is not None and (problem := replacement_incompatibility(replaced, dataset)):
+                raise ValueError(problem)
         for index, (series_id, dataset) in enumerate(zip(chosen_ids, additions, strict=True)):
             view = views[series_id]
             supplied = given_parameters[index] if given_parameters else None
@@ -808,10 +858,11 @@ class ApplicationController:
         current = self.workspace.graph(candidate.id)
         before = {view.id: view for view in current.series}
         existing = self.snapshots.get(candidate.id, {})
-        unchanged = (
-            all(before.get(view.id) == view and view.id in existing for view in candidate.series)
-            and (candidate.x_axis.log, candidate.y_axis.log)
-            == (current.x_axis.log, current.y_axis.log)
+        unchanged = all(
+            before.get(view.id) == view and view.id in existing for view in candidate.series
+        ) and (candidate.x_axis.log, candidate.y_axis.log) == (
+            current.x_axis.log,
+            current.y_axis.log,
         )
         if unchanged:
             return {view.id: existing[view.id] for view in candidate.series}
@@ -826,7 +877,10 @@ class ApplicationController:
             dataset = datasets[view.dataset_id]
             if isinstance(dataset, GenericCurve):
                 resolved[view.id] = self._resolve_generic_curve(
-                    dataset, view, x_log=graph.x_axis.log, y_log=graph.y_axis.log
+                    dataset,
+                    view,
+                    x_log=graph.x_axis.log,
+                    y_log=graph.y_axis.log and not in_residual_panel(graph, dataset),
                 )
             else:
                 resolved[view.id] = resolve_series(
@@ -851,9 +905,15 @@ class ApplicationController:
         """
         if len(graph.series) < 2:
             return resolved
-        reference = datasets[graph.series[0].dataset_id]
+        # Residuals in the panel have their own axis: not compared.
+        compared = [
+            view for view in graph.series if not in_residual_panel(graph, datasets[view.dataset_id])
+        ]
+        if len(compared) < 2:
+            return resolved
+        reference = datasets[compared[0].dataset_id]
         reference_units = _curve_units(reference)
-        for view in graph.series[1:]:
+        for view in compared[1:]:
             units = _curve_units(datasets[view.dataset_id])
             differences = [
                 f"{axis}: {format_unit(own) or 'dimensionless'} vs "
@@ -919,6 +979,7 @@ class ApplicationController:
             transform_id="raw",
             transform_version="1.0",
             warnings=tuple(warnings),
+            y_semantic=curve.y_semantic,
         )
 
     def _clear_recompute_warnings(self, graph_id: str) -> None:
@@ -931,13 +992,10 @@ class ApplicationController:
     def _presentation_snapshots(self, graph: GraphDocument) -> dict[str, PlotSeries]:
         """Update labels without recalculating potentially archived arrays."""
         existing = self.snapshots.get(graph.id, {})
-        if (
-            set(existing) == {view.id for view in graph.series}
-            and all(
-                existing[view.id].label
-                == (view.legend_label or self.workspace.datasets[view.dataset_id].label)
-                for view in graph.series
-            )
+        if set(existing) == {view.id for view in graph.series} and all(
+            existing[view.id].label
+            == (view.legend_label or self.workspace.datasets[view.dataset_id].label)
+            for view in graph.series
         ):
             return existing
         return {
@@ -957,7 +1015,8 @@ class ApplicationController:
     ) -> None:
         graph = self.workspace.graph(graph_id)
         if transform_id != "raw" and any(
-            isinstance(self.workspace.datasets[item.dataset_id], GenericCurve) for item in graph.series
+            isinstance(self.workspace.datasets[item.dataset_id], GenericCurve)
+            for item in graph.series
         ):
             raise ValueError("graphs containing generic curves support only the raw view")
         transform = self.transforms.get(transform_id)
@@ -1044,7 +1103,10 @@ class ApplicationController:
                 dataset = datasets[view.dataset_id]
                 graph_snapshots[view.id] = (
                     self._resolve_generic_curve(
-                        dataset, view, x_log=graph.x_axis.log, y_log=graph.y_axis.log
+                        dataset,
+                        view,
+                        x_log=graph.x_axis.log,
+                        y_log=graph.y_axis.log and not in_residual_panel(graph, dataset),
                     )
                     if isinstance(dataset, GenericCurve)
                     else resolve_series(
@@ -1104,7 +1166,9 @@ class ApplicationController:
         loaded = package if isinstance(package, LoadedPackage) else load_package(package)
         if loaded.future_schema:
             raise ValueError(loaded.warnings[0] if loaded.warnings else "unsupported package")
-        selected = list(graph_ids) if graph_ids is not None else [g.id for g in loaded.workspace.graphs]
+        selected = (
+            list(graph_ids) if graph_ids is not None else [g.id for g in loaded.workspace.graphs]
+        )
         # Import into a copy and recover snapshots there; only then commit, so
         # a failure leaves no graph without snapshots behind (review L18).
         staging = replace(
@@ -1115,9 +1179,10 @@ class ApplicationController:
         graph_map, snapshots = import_graphs(staging, loaded, selected)
         imported = [staging.graph(graph_id) for graph_id in graph_map.values()]
         notes, preview_only, recovered = self._recover_snapshots(
-            imported, staging.datasets, snapshots, {
-                new: loaded.previews[old] for old, new in graph_map.items() if old in loaded.previews
-            }
+            imported,
+            staging.datasets,
+            snapshots,
+            {new: loaded.previews[old] for old, new in graph_map.items() if old in loaded.previews},
         )
         self.workspace.datasets = staging.datasets
         self.workspace.graphs = staging.graphs
@@ -1206,6 +1271,53 @@ class ApplicationController:
             + self.parameter_source_notes(graph_id)
         )
 
+    def view_parameter_details(self, graph_id: str, series_id: str) -> list[ViewParameter]:
+        """The current view's parameters for one series (TODO N07).
+
+        Each with its value, unit and origin: the file's pyIrena Simple Fits
+        result or other metadata when the value equals what the data store,
+        otherwise "entered".  I₀ is in the data's intensity unit and Rg in Å
+        (Q is in Å⁻¹).
+        """
+        try:
+            graph = self.workspace.graph(graph_id)
+            transform = self.transforms.get(graph.view_transform_id)
+        except KeyError:
+            return []
+        view = next((item for item in graph.series if item.id == series_id), None)
+        if view is None or not transform.parameters:
+            return []
+        dataset = self.workspace.datasets.get(view.dataset_id)
+        details = []
+        for spec in transform.parameters:
+            value = view.transform_parameters.get(spec.id, spec.default)
+            value = None if value is None else float(value)
+            stored = None if dataset is None else metadata_parameter(dataset, spec.id)
+            if value is None:
+                origin = "missing"
+            elif stored is not None and stored == value:
+                fit = dataset.metadata.get("pyirena_simple_fit")
+                model = fit.get("model") if isinstance(fit, Mapping) else None
+                origin = (
+                    f"pyIrena Simple Fits {model} result"
+                    if model
+                    else "pyIrena Simple Fits result"
+                    if isinstance(fit, Mapping)
+                    else "the data's metadata"
+                )
+            elif spec.default is not None and value == spec.default:
+                origin = "default"
+            else:
+                origin = "entered"
+            if spec.id.lower() == "i0":
+                unit = getattr(dataset, "intensity_unit", "") or ""
+            elif spec.id.lower() == "rg":
+                unit = "angstrom"
+            else:
+                unit = ""
+            details.append(ViewParameter(spec.id, spec.label, value, unit, origin))
+        return details
+
     def parameter_source_notes(self, graph_id: str) -> list[str]:
         """Say which series use view parameters stored with their own data.
 
@@ -1225,7 +1337,8 @@ class ApplicationController:
             if dataset is None or not view.transform_parameters:
                 continue
             stored = {
-                parameter.id: metadata_parameter(dataset, parameter.id) for parameter in transform.parameters
+                parameter.id: metadata_parameter(dataset, parameter.id)
+                for parameter in transform.parameters
             }
             used = {key: float(value) for key, value in view.transform_parameters.items()}
             if all(stored.get(key) == value for key, value in used.items()):

@@ -31,32 +31,25 @@ from bernardyn.core.registry import Registry
 from bernardyn.core.units import inverse_angstrom_scale
 from bernardyn.io.access import serialized
 
-log = logging.getLogger(__name__)
+__all__ = [
+    "HDF5SourceAdapter",
+    "MISSING_INTENSITY_UNIT",
+    "SIMPLE_FIT_VIEW_PARAMETERS",
+    "ScatteringLocation",
+    "ScatteringRecord",
+    "SourceAdapter",
+    "SourceRegistry",
+    "TextSourceAdapter",
+    "builtin_sources",
+    "q_unit_scale",
+]
 
-Q_UNIT_SCALE = {
-    "1/A": 1.0,
-    "1/angstrom": 1.0,
-    "1/Å": 1.0,
-    "1/nm": 0.1,
-    "1/pm": 100.0,
-    "1/um": 1e-4,
-    "1/mm": 1e-7,
-    "a^-1": 1.0,
-    "angstrom^-1": 1.0,
-    "å^-1": 1.0,
-    "nm^-1": 0.1,
-    "pm^-1": 100.0,
-    "um^-1": 1e-4,
-    "µm^-1": 1e-4,
-    "mm^-1": 1e-7,
-}
+log = logging.getLogger(__name__)
 
 
 def q_unit_scale(unit: str | None) -> float | None:
     """Factor converting Q in *unit* to Å⁻¹, or None for an unrecognised unit."""
-    text = "" if unit is None else str(unit).strip()
-    scale = Q_UNIT_SCALE.get(text, Q_UNIT_SCALE.get(text.lower()))
-    return scale if scale is not None else inverse_angstrom_scale(text)
+    return inverse_angstrom_scale("" if unit is None else str(unit).strip())
 
 
 def _location_id(path: Path, internal_path: str | None) -> str:
@@ -125,7 +118,9 @@ def _group_unit_metadata(group: h5py.Group) -> dict[str, Any]:
     return info
 
 
-def _unit_metadata(path: Path, internal_paths: list[str | None]) -> dict[str | None, dict[str, Any]]:
+def _unit_metadata(
+    path: Path, internal_paths: list[str | None]
+) -> dict[str | None, dict[str, Any]]:
     """Unit hints for several groups of one file, opening it once."""
     found: dict[str | None, dict[str, Any]] = {}
     try:
@@ -385,17 +380,22 @@ class HDF5SourceAdapter:
             return pyirena_locations
         locations: list[ScatteringLocation] = []
         with h5py.File(path, "r") as handle:
+
             def visitor(name: str, obj: h5py.Group | h5py.Dataset) -> None:
                 if not isinstance(obj, h5py.Group):
                     return
                 names = {key.lower(): key for key in obj.keys()}
-                q_name = next((names[key] for key in ("q", "qvec", "q_vector") if key in names), None)
+                q_name = next(
+                    (names[key] for key in ("q", "qvec", "q_vector") if key in names), None
+                )
                 i_name = next(
                     (names[key] for key in ("i", "intensity", "r", "data") if key in names), None
                 )
                 if q_name is None or i_name is None:
                     return
-                if not isinstance(obj[q_name], h5py.Dataset) or not isinstance(obj[i_name], h5py.Dataset):
+                if not isinstance(obj[q_name], h5py.Dataset) or not isinstance(
+                    obj[i_name], h5py.Dataset
+                ):
                     return
                 group_path = f"/{name}" if name else "/"
                 locations.append(
@@ -432,7 +432,8 @@ class HDF5SourceAdapter:
         sasdata = [
             location
             for location in locations
-            if location.internal_path and location.internal_path.rstrip("/").lower().endswith("/sasdata")
+            if location.internal_path
+            and location.internal_path.rstrip("/").lower().endswith("/sasdata")
         ]
         return sasdata or locations
 
@@ -470,8 +471,10 @@ class HDF5SourceAdapter:
 
                 discovered = list_nxcansas_datasets(str(path.parent), path.name)
             except Exception:
+                log.warning("Could not list NXcanSAS data in %s", path, exc_info=True)
                 return []
         except Exception:
+            log.warning("Could not list NXcanSAS data in %s", path, exc_info=True)
             return []
         units = _unit_metadata(path, [str(item["path"]) for item in discovered])
         locations = [
@@ -584,13 +587,14 @@ class HDF5SourceAdapter:
         intensity = result.get("Intensity", result.get("I"))
         if q is None or intensity is None:
             raise ValueError(f"{location.display_name} does not contain Q and intensity")
-        q_attrs = result.get(
-            "QAttrs", result.get("Q_attrs", result.get("Q_attributes", {}))
-        ) or {}
-        i_attrs = result.get(
-            "IntensityAttrs",
-            result.get("I_attrs", result.get("Int_attributes", {})),
-        ) or {}
+        q_attrs = result.get("QAttrs", result.get("Q_attrs", result.get("Q_attributes", {}))) or {}
+        i_attrs = (
+            result.get(
+                "IntensityAttrs",
+                result.get("I_attrs", result.get("Int_attributes", {})),
+            )
+            or {}
+        )
         metadata = {
             key: _decode(value)
             for key, value in result.items()
@@ -607,7 +611,9 @@ class HDF5SourceAdapter:
         return ScatteringRecord(
             q=np.asarray(q, dtype=float),
             intensity=np.asarray(intensity, dtype=float),
-            uncertainty=None if result.get("Error") is None else np.asarray(result["Error"], dtype=float),
+            uncertainty=None
+            if result.get("Error") is None
+            else np.asarray(result["Error"], dtype=float),
             dq=None if result.get("dQ") is None else np.asarray(result["dQ"], dtype=float),
             q_unit=source_q_unit or q_unit,
             intensity_unit=intensity_unit,
@@ -695,6 +701,13 @@ class HDF5SourceAdapter:
             )
 
 
+def _synthesized_uncertainty_kind(synthesized: np.ndarray) -> str:
+    """Uncertainty kind of a curve whose *synthesized* points were estimated."""
+    if not np.any(synthesized):
+        return UNCERTAINTY_MEASURED
+    return UNCERTAINTY_ESTIMATED if np.all(synthesized) else UNCERTAINTY_PARTLY_ESTIMATED
+
+
 class TextSourceAdapter:
     id = "text"
     suffixes = (".dat", ".txt", ".csv")
@@ -731,10 +744,25 @@ class TextSourceAdapter:
                     q_unit=q_unit,
                     error_fraction=error_fraction,
                 )
+            intensity = np.asarray(record.intensity, dtype=float)
+            if record.uncertainty is None:
+                uncertainty = np.abs(intensity) * error_fraction
+                measured = False
+            else:
+                uncertainty = np.array(record.uncertainty, dtype=float, copy=True)
+            if measured:
+                # pyIrena keeps zero, negative and non-finite values of a
+                # measured column; replace them as the reader below does.
+                bad_error = ~np.isfinite(uncertainty) | (uncertainty <= 0)
+                uncertainty[bad_error] = np.abs(intensity[bad_error]) * error_fraction
+            else:
+                # pyIrena fills a missing third column with error_fraction x I
+                # and does not say so.
+                bad_error = np.ones(len(uncertainty), dtype=bool)
             return ScatteringRecord(
                 q=record.q,
                 intensity=record.intensity,
-                uncertainty=record.uncertainty,
+                uncertainty=uncertainty,
                 dq=record.dq,
                 q_unit=record.q_unit,
                 # A text file states no intensity unit (pyIrena says 1/cm).
@@ -743,13 +771,12 @@ class TextSourceAdapter:
                 metadata={
                     **dict(record.metadata),
                     "intensity_unit_missing": True,
-                    # pyIrena fills a missing third column with
-                    # error_fraction x I and does not say so.
-                    "uncertainties_synthesized": 0 if measured else len(record.q),
+                    "uncertainties_synthesized": int(np.count_nonzero(bad_error)),
+                    "error_fraction": error_fraction,
                 },
                 provenance={**dict(record.provenance), "intensity_unit_missing": True},
                 source_fingerprint=record.source_fingerprint,
-                uncertainty_kind=UNCERTAINTY_MEASURED if measured else UNCERTAINTY_ESTIMATED,
+                uncertainty_kind=_synthesized_uncertainty_kind(bad_error),
             )
         except (ImportError, ValueError):
             pass
@@ -761,9 +788,8 @@ class TextSourceAdapter:
             line = raw_line.strip()
             if not line or line.startswith(("#", ";", "//")):
                 continue
-            fields = line.split(delimiter) if delimiter is not None else line.split()
             try:
-                values = [float(field.strip().replace("D", "E").replace("d", "e")) for field in fields]
+                values = self._numbers(line, delimiter)
             except ValueError:
                 skipped += 1
                 continue
@@ -775,9 +801,7 @@ class TextSourceAdapter:
             raise ValueError(f"no numeric Q/intensity rows found in {location.path.name}")
         q = np.asarray([row[0] for row in rows], dtype=float) * q_unit_scale(q_unit)
         intensity = np.asarray([row[1] for row in rows], dtype=float)
-        uncertainty = np.asarray(
-            [row[2] if len(row) >= 3 else np.nan for row in rows], dtype=float
-        )
+        uncertainty = np.asarray([row[2] if len(row) >= 3 else np.nan for row in rows], dtype=float)
         bad_error = ~np.isfinite(uncertainty) | (uncertainty <= 0)
         uncertainty[bad_error] = np.abs(intensity[bad_error]) * error_fraction
         dq = None
@@ -807,13 +831,7 @@ class TextSourceAdapter:
                 "intensity_unit_missing": True,
             },
             source_fingerprint=_fingerprint(location.path),
-            uncertainty_kind=(
-                UNCERTAINTY_MEASURED
-                if not np.any(bad_error)
-                else UNCERTAINTY_ESTIMATED
-                if np.all(bad_error)
-                else UNCERTAINTY_PARTLY_ESTIMATED
-            ),
+            uncertainty_kind=_synthesized_uncertainty_kind(bad_error),
         )
 
     @classmethod
@@ -825,13 +843,28 @@ class TextSourceAdapter:
             line = raw_line.strip()
             if not line or line.startswith(("#", ";", "//")):
                 continue
-            fields = line.split(delimiter) if delimiter is not None else line.split()
             try:
-                [float(item.strip().replace("D", "E").replace("d", "e")) for item in fields]
+                return len(cls._numbers(line, delimiter))
             except ValueError:
                 continue
-            return len(fields)
         return 0
+
+    @staticmethod
+    def _numbers(line: str, delimiter: str | None) -> list[float]:
+        """Parse one data line; Fortran ``D`` exponents are accepted.
+
+        Semicolon-separated files use decimal commas (``0,0123;45,6``), as
+        spreadsheets write them in many European locales; pyIrena reads them
+        the same way.
+        """
+        fields = line.split(delimiter) if delimiter is not None else line.split()
+        values = []
+        for item in fields:
+            text = item.strip().replace("D", "E").replace("d", "e")
+            if delimiter == ";":
+                text = text.replace(",", ".")
+            values.append(float(text))
+        return values
 
     @staticmethod
     def _read_text(path: Path) -> str:
@@ -846,6 +879,8 @@ class TextSourceAdapter:
             line = raw_line.strip()
             if not line or line.startswith(("#", ";", "//")):
                 continue
+            if ";" in line:
+                return ";"
             if "," in line:
                 return ","
             if "\t" in line:

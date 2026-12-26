@@ -31,8 +31,9 @@ The main window with the Unified Fit data and fit of `Al_Mg_Si__40C_0min_0498.h5
 8. **Graph tabs**: one tab per graph in the workspace.
 9. **Graph**: the active graph as it will be exported, zoomed to fit. The **Zoom** badge gives
    the zoom.
-10. **Graph inspector** tabs: **Graph** (graph-wide settings, axes, output size), **Datasets**
-    (per-curve style, legend), **Annotations**, and **3D** for 3-D graphs.
+10. **Graph inspector** tabs: **Series** (style of the curves selected in the Data browser),
+    **Axes**, **Page** (title, fonts, legend, output size), **Annotations**, and **3D** for
+    3-D graphs. Rarely used controls are under **More** on each tab.
 11. **Documentation** opens this documentation in your web browser.
 12. **Status bar**: messages on the left; the Bernardyn version and the open workspace file
     on the right.
@@ -54,9 +55,9 @@ launch so they cannot be stranded outside a changed display arrangement. Use
 **View → Open Data Browser**, **View → Open Graph Inspector**, or **View →
 Reset panel layout** to recover a closed or misplaced panel immediately.
 
-The inspector's **Datasets** tab provides the same **Show** selector,
-per-series controls, visibility checkboxes, and the legend controls for the
-active graph. Drag the divider below its dataset list to make that list taller.
+The Data browser is the list of the active graph's curves (check boxes show or hide them);
+the inspector's **Series** tab edits the rows selected there. On a screen narrower than
+1600 px the Data browser opens above the inspector.
 
 How each panel is used is in the {doc}`../guides/user-guide`:
 {ref}`importing data <user-guide-import>`, the

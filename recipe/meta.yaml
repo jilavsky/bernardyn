@@ -1,5 +1,5 @@
 {% set name = "bernardyn" %}
-{% set version = "1.3.0" %}
+{% set version = "1.4.0" %}
 
 package:
   name: {{ name|lower }}
@@ -15,18 +15,21 @@ build:
   entry_points:
     - bernardyn = bernardyn.app:main
     - bernardyn-doctor = bernardyn.diagnostics:main
+    - bernardyn-plot = bernardyn.cli:main
+    - bernardyn-mcp = bernardyn.mcp.server:main
 
 requirements:
   host:
-    - python >=3.10,<3.14
+    - python >=3.11
     - pip
     - setuptools >=77
   run:
-    - python >=3.10,<3.14
+    - python >=3.11
     - numpy >=2
     - h5py >=3
-    - pyside6
-    - pyqtgraph >=0.13
+    # Same exclusions as pyproject.toml (see the comments there).
+    - pyside6 >=6.8,!=6.9.1,!=6.10.*
+    - pyqtgraph >=0.13.7
     - pyopengl >=3.1.7
     - pyirena >=1.2.0,<2
 

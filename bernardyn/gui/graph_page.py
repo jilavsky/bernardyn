@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -41,6 +42,16 @@ from bernardyn.renderers import (
     opengl_available,
 )
 from bernardyn.renderers.plot2d import OUTPUT_LAYOUT_DPI
+
+__all__ = [
+    "GraphCanvas",
+    "GraphPage",
+    "OutputPreviewDialog",
+    "PreviewPage",
+    "print_image",
+]
+
+log = logging.getLogger(__name__)
 
 
 class GraphCanvas(QWidget):
@@ -289,7 +300,9 @@ def print_image(printer: QPrinter, image, width_in: float, height_in: float) -> 
 
 class GraphPage(QWidget):
     powerLawMoved = Signal(str, str, object)
+    legendMoved = Signal(str, object)
     statusMessage = Signal(str)
+    cursorMoved = Signal(object)
 
     def __init__(
         self,
@@ -326,6 +339,7 @@ class GraphPage(QWidget):
             self.renderer = self.renderers.get(graph.renderer_id).create(self.canvas)
             self._renderer_id = graph.renderer_id
         except Exception as exc:
+            log.warning("OpenGL renderer unavailable; using the 2-D fallback", exc_info=True)
             self.fallback_reason = str(exc)
             self.renderer = Plot2DWidget(self.canvas)
             self._renderer_id = graph.renderer_id
@@ -337,11 +351,15 @@ class GraphPage(QWidget):
                 )
             )
             self.renderer.statusMessage.connect(self.statusMessage.emit)
+            self.renderer.legendMoved.connect(
+                lambda offset: self.legendMoved.emit(self.graph_id, offset)
+            )
+            self.renderer.cursorMoved.connect(self.cursorMoved.emit)
         self.canvas.set_graph_appearance(
             graph, constrain_aspect=isinstance(self.renderer, Plot2DWidget)
         )
 
-    def render(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
+    def render_graph(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
         self._graph = graph
         self._snapshots = dict(snapshots)
         if graph.renderer_id != self._renderer_id:
@@ -358,7 +376,7 @@ class GraphPage(QWidget):
             }
         # ``apply_graph``, never ``update``: QWidget.update is Qt's repaint
         # slot and every widget has one, so getattr would silently find it.
-        refresh = getattr(self.renderer, "apply_graph", None) or self.renderer.render
+        refresh = getattr(self.renderer, "apply_graph", None) or self.renderer.render_graph
         refresh(graph, rendered_snapshots)
         self.canvas.set_graph_appearance(
             graph, constrain_aspect=isinstance(self.renderer, Plot2DWidget)

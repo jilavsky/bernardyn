@@ -116,24 +116,8 @@ def test_h4_leaving_inspector_fields_without_typing(window):
     assert not window.controller.workspace.dirty
 
 
-# ----------------------------------------------------- M1 pending renders
-
-
-def test_m1_pending_render_for_a_missing_graph_is_skipped(window):
-    window._pending_graph_renders.add("0" * 32)
-    window._finish_idle_loading()
-    assert window._pending_graph_renders == set()
-    # A later load (here: the idle step alone) no longer raises.
-    window._finish_idle_loading()
-
-
-def test_m1_open_workspace_clears_pending_renders(window, tmp_path):
-    controller = ApplicationController()
-    controller.add_dataset(_dataset(), graph_id=controller.workspace.graphs[0].id)
-    path = controller.save(tmp_path / "other.bernardyn.h5")
-    window._pending_graph_renders.add("0" * 32)
-    assert window.open_workspace(path, remember=False, restore_layout=False)
-    assert window._pending_graph_renders == set()
+# M1 (stale pending render): the pending-render set is gone; each import renders
+# once from its command (tests/test_todo_defects.py).
 
 
 # --------------------------------------------------- M2 untouched window
@@ -218,9 +202,7 @@ def test_m20_non_finite_parameter_is_refused():
     view = SeriesView(dataset_id=dataset.id, transform_id=transform.id)
     for bad in (float("nan"), float("inf")):
         with pytest.raises(ValueError, match="finite"):
-            transform.apply(
-                dataset, replace(view, transform_parameters={"I0": bad, "Rg": 30.0})
-            )
+            transform.apply(dataset, replace(view, transform_parameters={"I0": bad, "Rg": 30.0}))
 
 
 def test_m20_non_finite_metadata_counts_as_missing():
@@ -276,7 +258,7 @@ def test_h2_narrow_fixed_log_range_renders_tick_labels(qapp):
     )
     snapshot = resolve_series(dataset, view, builtin_transforms())
     widget = Plot2DWidget(output_layout=True)
-    widget.render(graph, {view.id: snapshot})
+    widget.render_graph(graph, {view.id: snapshot})
     widget.settle_layout()
     axis = widget.getPlotItem().getAxis("bottom")
     (low, high) = widget.getPlotItem().getViewBox().viewRange()[0]
@@ -297,12 +279,10 @@ def test_m3_log_error_bar_reaching_zero_runs_to_the_axis_bottom(qapp):
     dy = np.array([1.0, 0.6, 0.1])
     style = SeriesStyle(show_error_bars=True)
     view = SeriesView(dataset_id="1" * 32, style=style)
-    snapshot = PlotSeries(
-        series_id=view.id, dataset_id=view.dataset_id, label="s", x=x, y=y, dy=dy
-    )
+    snapshot = PlotSeries(series_id=view.id, dataset_id=view.dataset_id, label="s", x=x, y=y, dy=dy)
     graph = GraphDocument(series=(view,))
     widget = Plot2DWidget(output_layout=True)
-    widget.render(graph, {view.id: snapshot})
+    widget.render_graph(graph, {view.id: snapshot})
     (bars,) = widget._error_items[view.id]
     assert len(bars.opts["x"]) == 3  # the y = 0.5 ± 0.6 point keeps its bar
     assert bars.opts["bottom"][1] > 10  # down past any sensible view
@@ -342,7 +322,7 @@ def _rendered(graph_kwargs=None, **view_kwargs):
     view = SeriesView(dataset_id=dataset.id, **view_kwargs)
     graph = GraphDocument(series=(view,), **(graph_kwargs or {}))
     widget = Plot2DWidget(output_layout=True)
-    widget.render(graph, {view.id: resolve_series(dataset, view, builtin_transforms())})
+    widget.render_graph(graph, {view.id: resolve_series(dataset, view, builtin_transforms())})
     return widget, view
 
 
@@ -433,9 +413,14 @@ def test_m11_wheel_over_an_unfocused_combo_does_not_change_it(window):
     combo = inspector.transform
     before = combo.currentIndex()
     event = QtGui.QWheelEvent(
-        QPointF(5, 5), QPointF(5, 5), QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
-        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
-        Qt.ScrollPhase.NoScrollPhase, False,
+        QPointF(5, 5),
+        QPointF(5, 5),
+        QtCore.QPoint(0, 0),
+        QtCore.QPoint(0, -120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
     )
     QApplication.sendEvent(combo, event)
     assert combo.currentIndex() == before
@@ -445,9 +430,7 @@ def test_m11_wheel_over_an_unfocused_combo_does_not_change_it(window):
 def test_l5_leaving_an_inch_box_keeps_the_pixel_size(window):
     inspector = _window_with_data(window)
     graph = window._current_graph()
-    window.controller.update_graph(
-        replace(graph, dpi=1200, width_px=2001, width_in=2001 / 1200)
-    )
+    window.controller.update_graph(replace(graph, dpi=1200, width_px=2001, width_in=2001 / 1200))
     window._sync_inspector()
     inspector.width_in.editingFinished.emit()
     assert window._current_graph().width_px == 2001
@@ -521,7 +504,10 @@ def test_m17_ties_sort_by_name_and_hidden_files_are_skipped(tmp_path):
     assert sorted(path.name for path in listed) == ["a_x.dat", "b_x.dat", "c_5.dat", "s_²_x.dat"]
     order_up = 6  # "Order number ↑"
     assert [path.name for path in sort_paths(listed, order_up)] == [
-        "c_5.dat", "a_x.dat", "b_x.dat", "s_²_x.dat"
+        "c_5.dat",
+        "a_x.dat",
+        "b_x.dat",
+        "s_²_x.dat",
     ]
     assert _order("s_²_x.dat") == float("inf")
 
@@ -709,8 +695,12 @@ def test_l6_annotation_dialog_keeps_values_and_extras(qapp):
     from bernardyn.gui.dialogs import AnnotationDialog
 
     original = Annotation(
-        kind=AnnotationKind.POWER_LAW, position=(0.01, 10.0), slope=3.66667891,
-        line_width=0.05, font_size=4, extras={"future_field": 1},
+        kind=AnnotationKind.POWER_LAW,
+        position=(0.01, 10.0),
+        slope=3.66667891,
+        line_width=0.05,
+        font_size=4,
+        extras={"future_field": 1},
     )
     value = AnnotationDialog(original).value()
     assert (value.slope, value.line_width, value.font_size) == (3.66667891, 0.05, 4)
@@ -732,18 +722,19 @@ def test_l9_remove_acts_on_every_selected_series(window):
     graph_id = window._current_graph().id
     for index in range(3):
         window.controller.add_dataset(_dataset(f"s{index}"), graph_id=graph_id)
-    window._sync_inspector()
-    inspector = window.inspector
-    for row in range(inspector.series_list.count()):
-        inspector.series_list.item(row).setSelected(row < 2)
-    inspector._remove_series()
+    window._refresh_dataset_list()
+    window.dataset_list.clearSelection()
+    for row in range(window.dataset_list.count()):
+        window.dataset_list.item(row).setSelected(row < 2)
+    window._remove_datasets()
     assert len(window._current_graph().series) == 1
 
 
 @pytest.mark.parametrize("text", ["nan", "inf", "abc"])
 def test_l10_q_range_refuses_non_numbers_with_a_message(window, text):
     inspector = _window_with_data(window)
-    inspector.series_list.setCurrentRow(0)
+    window._refresh_dataset_list()
+    window.dataset_list.setCurrentRow(0)
     inspector.q_min.setText(text)
     inspector.q_min.editingFinished.emit()
     assert window._current_graph().series[0].q_range == (None, None)
@@ -809,7 +800,9 @@ def test_l20_itx_strings_and_non_finite_numbers():
 
     assert _igor_string('a\\b "q"\nnext') == "a\\\\b 'q' next"
     assert [_igor_number(v) for v in (float("nan"), float("inf"), -float("inf"))] == [
-        "NaN", "INF", "-INF",
+        "NaN",
+        "INF",
+        "-INF",
     ]
 
 
@@ -836,8 +829,19 @@ def test_l23_cli_refuses_one_parameter_set_for_several_inputs(tmp_path):
     from bernardyn.cli import _request_from_args, build_parser
 
     args = build_parser().parse_args(
-        ["create", "--recipe", "dimensionless_kratky", "--input", "a.dat", "--input", "b.dat",
-         "--parameter", "I0=1", "--parameter", "Rg=30"]
+        [
+            "create",
+            "--recipe",
+            "dimensionless_kratky",
+            "--input",
+            "a.dat",
+            "--input",
+            "b.dat",
+            "--parameter",
+            "I0=1",
+            "--parameter",
+            "Rg=30",
+        ]
     )
     with pytest.raises(ValueError, match="one sample"):
         _request_from_args(args)

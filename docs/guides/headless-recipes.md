@@ -3,7 +3,7 @@
 
 Bernardyn's public recipe facade creates a validated graph package from existing
 data or a saved pyIrena result without opening the desktop main window. Optional
-PNG, JPEG, and SVG output uses the same 2-D Qt/PyQtGraph renderer as the desktop
+PNG, JPEG, TIFF, SVG and PDF output uses the same 2-D Qt/PyQtGraph renderer as the desktop
 application in an offscreen Qt runtime.
 
 The facade reads inputs only. It does not fit data, edit sources, or execute
@@ -70,8 +70,15 @@ Presentation(
 ```
 
 A continuous scale (`rainbow`, `turbo`, `spectral`, `viridis`) runs from the
-first input to the last, so pass an ordered series in that order.
+first input to the last, so pass an ordered series in that order. Curves of one
+saved result file (data, fit, components) share a colour.
 `ScatteringInput(..., label="40 °C")` sets one curve's legend text.
+For text data, which state no Q unit and may lack uncertainties,
+`ScatteringInput(..., q_unit="1/nm", error_fraction=0.03)` sets them per
+input (defaults `1/A` and 0.05). `Presentation(residual_panel=True)` on a
+`*_data_fit` recipe adds the file's residuals in a linked panel under the data
+and fit (`--residual-panel` on the command line). `PlotRequest(..., csv_path="shown.csv")`
+also writes the displayed data as CSV, as **Export displayed data as CSV** does.
 
 Use `list_recipes()` to enumerate stable recipe IDs and `inspect_data(path)` to
 discover scattering selections and available saved-result analyses before making
@@ -96,7 +103,10 @@ bernardyn-plot create --recipe unified_fit_residuals --input saved-result.h5 \
 ```
 
 Repeat `--input` (and `--label`) for several curves, or for several result
-files on a residual/distribution recipe. `--series-preset rainbow`,
+files on a residual/distribution recipe. `--q-unit` and `--error-percent` (text data
+without a Q unit or uncertainty) are given once for all inputs or once per
+`--input`; `--csv PATH` writes the displayed data; `bernardyn-plot --version`
+prints the version. `--series-preset rainbow`,
 `--no-legend`, `--x-range MIN MAX`, and `--y-range MIN MAX` match the Python
 `Presentation` options.
 

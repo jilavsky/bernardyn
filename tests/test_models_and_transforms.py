@@ -73,8 +73,10 @@ def test_irena_transform_formulas(dataset, transform_id, expected_x, expected_y)
 
 
 def test_uncertainty_and_dq_propagation(dataset):
-    result = builtin_transforms().get("guinier").apply(
-        dataset, SeriesView(dataset_id=dataset.id, transform_id="guinier")
+    result = (
+        builtin_transforms()
+        .get("guinier")
+        .apply(dataset, SeriesView(dataset_id=dataset.id, transform_id="guinier"))
     )
     np.testing.assert_allclose(result.dy, [0.1, 0.1, 0.1])
     np.testing.assert_allclose(result.dx, [0, 0.04, 0.12])
@@ -97,9 +99,7 @@ def test_uncertainty_and_dq_propagation(dataset):
         ("debye_bueche", {}, 0.4, 0.025),
     ],
 )
-def test_every_transform_uncertainty_formula(
-    transform_id, parameters, expected_dx, expected_dy
-):
+def test_every_transform_uncertainty_formula(transform_id, parameters, expected_dx, expected_dy):
     source = Dataset(q=[2.0], intensity=[4.0], uncertainty=[0.4], dq=[0.1])
     view = SeriesView(
         dataset_id=source.id,

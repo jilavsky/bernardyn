@@ -25,6 +25,7 @@ one machine. Shot IDs and what each must show are in
 from __future__ import annotations
 
 import argparse
+import gc
 import os
 import shutil
 import sys
@@ -75,6 +76,11 @@ def _run(args) -> int:
         return 0
 
     shots = selected(args.only)
+    # Each shot creates and closes main windows.  The cyclic garbage
+    # collector would later free the Python wrappers of widgets Qt has
+    # already deleted, which crashes PySide6 (seen mid-run and at exit);
+    # this short-lived process does without it.  See also main().
+    gc.disable()
     app = _package.make_app()
     ctx = Context(app, _SCRATCH)
     failed = []
@@ -115,4 +121,9 @@ def _run(args) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    status = main()
+    # Skip interpreter finalisation, which destroys PySide6 and pyqtgraph
+    # objects in an order Qt does not expect, as tests/conftest.py does.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(status)

@@ -6,6 +6,14 @@ import os
 import tempfile
 from pathlib import Path
 
+__all__ = [
+    "PathSecurityError",
+    "data_root",
+    "output_path",
+    "output_root",
+    "resolve_input",
+]
+
 
 class PathSecurityError(ValueError):
     """Raised when an MCP path falls outside an authorised root."""

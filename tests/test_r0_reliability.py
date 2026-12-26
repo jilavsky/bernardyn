@@ -62,9 +62,17 @@ def test_label_edit_refreshes_presentation_without_recomputing_arrays(tmp_path):
     assert snapshot.archived and snapshot.transform_version == "old"
     np.testing.assert_array_equal(snapshot.x, old_snapshot.x)
     np.testing.assert_array_equal(snapshot.y, old_snapshot.y)
-    csv_path = export_displayed_csv(tmp_path / "data.csv", controller.workspace.graph(graph.id), controller.snapshots[graph.id])
-    itx_path = export_displayed_itx(tmp_path / "data.itx", controller.workspace.graph(graph.id), controller.snapshots[graph.id])
-    rows = [line for line in csv_path.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
+    csv_path = export_displayed_csv(
+        tmp_path / "data.csv", controller.workspace.graph(graph.id), controller.snapshots[graph.id]
+    )
+    itx_path = export_displayed_itx(
+        tmp_path / "data.itx", controller.workspace.graph(graph.id), controller.snapshots[graph.id]
+    )
+    rows = [
+        line
+        for line in csv_path.read_text(encoding="utf-8").splitlines()
+        if not line.startswith("#")
+    ]
     assert rows[1].startswith("new,")
     assert "Bernardyn series: new" in itx_path.read_text(encoding="utf-8")
 
@@ -74,11 +82,11 @@ def test_displayed_exports_skip_hidden_series_by_default(tmp_path):
     controller.add_dataset(Dataset(q=[1], intensity=[2], label="visible"))
     controller.add_dataset(Dataset(q=[1], intensity=[3], label="hidden"))
     graph = controller.workspace.graphs[0]
-    graph = graph.replace_series(
-        (graph.series[0], replace(graph.series[1], visible=False))
-    )
+    graph = graph.replace_series((graph.series[0], replace(graph.series[1], visible=False)))
     controller.update_graph(graph)
-    contents = export_displayed_csv(tmp_path / "displayed.csv", graph, controller.snapshots[graph.id]).read_text(encoding="utf-8")
+    contents = export_displayed_csv(
+        tmp_path / "displayed.csv", graph, controller.snapshots[graph.id]
+    ).read_text(encoding="utf-8")
     assert "visible" in contents
     assert "hidden" not in contents
 
@@ -86,9 +94,7 @@ def test_displayed_exports_skip_hidden_series_by_default(tmp_path):
 def test_template_copies_complete_presentation_but_not_series_parameters():
     source = ApplicationController()
     source.add_dataset(Dataset(q=[1, 2], intensity=[3, 4]))
-    graph = replace(
-        source.workspace.graphs[0], box_axes=True, background_scope="plot"
-    )
+    graph = replace(source.workspace.graphs[0], box_axes=True, background_scope="plot")
     source.update_graph(graph)
     target = ApplicationController()
     target.add_dataset(Dataset(q=[1, 2], intensity=[5, 6]))
@@ -104,10 +110,19 @@ def test_template_copies_complete_presentation_but_not_series_parameters():
 def test_late_load_completion_cannot_target_a_new_workspace(qapp, tmp_path):
     window = MainWindow()
     old_workspace = window.controller.workspace
-    location = ScatteringLocation(path=tmp_path / "late.dat", adapter_id="text", display_name="late")
+    location = ScatteringLocation(
+        path=tmp_path / "late.dat", adapter_id="text", display_name="late"
+    )
     worker = SourceLoadWorker(
-        window.controller, location, old_workspace.graphs[0].id, "1/A", 0.05,
-        old_workspace.id, window.controller.workspace_generation, 1, 0,
+        window.controller,
+        location,
+        old_workspace.graphs[0].id,
+        "1/A",
+        0.05,
+        old_workspace.id,
+        window.controller.workspace_generation,
+        1,
+        0,
     )
     window._load_batches[1] = {
         "workspace_id": old_workspace.id,
@@ -138,7 +153,9 @@ def test_dataset_removal_and_reorder_use_undo(qapp):
     window.undo_stack.undo()
     assert [view.dataset_id for view in window.controller.workspace.graphs[0].series] == reordered
     window.undo_stack.undo()
-    assert [view.dataset_id for view in window.controller.workspace.graphs[0].series] == list(reversed(reordered))
+    assert [view.dataset_id for view in window.controller.workspace.graphs[0].series] == list(
+        reversed(reordered)
+    )
     window.controller.workspace.dirty = False
     window.close()
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -47,7 +48,7 @@ from bernardyn.gui._qt import (
     Signal,
 )
 from bernardyn.gui.widgets import ScientificSpinBox, color_swatch_qss
-from bernardyn.io.access import SOURCE_ACCESS_LOCK
+from bernardyn.io.access import SOURCE_ACCESS_LOCK, preload_readers
 from bernardyn.io.file_browser import (
     DEFAULT_SORT_INDEX,
     FILE_TYPE_CHOICES,
@@ -64,6 +65,23 @@ from bernardyn.io.file_browser import (
 )
 from bernardyn.io.result_batch import IQ_KIND, kind_label
 from bernardyn.io.sources import ScatteringLocation
+
+__all__ = [
+    "AnnotationDialog",
+    "ChecklistDialog",
+    "DataFileSelectorDialog",
+    "DataSelectorWidget",
+    "FILE_BROWSER_MIME_TYPE",
+    "GraphSelectionDialog",
+    "HDFMappingDialog",
+    "HDF_SUFFIXES",
+    "LocationDialog",
+    "SeriesTransformParameterDialog",
+    "StatusLabel",
+    "hdf_numeric_datasets",
+]
+
+log = logging.getLogger(__name__)
 
 
 class StatusLabel(QLabel):
@@ -112,9 +130,100 @@ class _FileListWidget(QListWidget):
 
     def mimeData(self, items) -> QMimeData:  # noqa: N802 - Qt API
         data = QMimeData()
-        data.setUrls([QUrl.fromLocalFile(str(item.data(Qt.ItemDataRole.UserRole))) for item in items])
+        data.setUrls(
+            [QUrl.fromLocalFile(str(item.data(Qt.ItemDataRole.UserRole))) for item in items]
+        )
         data.setData(FILE_BROWSER_MIME_TYPE, b"1")
         return data
+
+
+#: Files that can hold saved pyIrena results.
+HDF_SUFFIXES = (".h5", ".hdf5", ".hdf", ".nxs")
+
+
+class _FileReadSignals(QObject):
+    # (generation, path, locations or None, error text, results or None,
+    #  results error text)
+    read = Signal(int, object, object, str, object, str)
+    # (generation, cancelled)
+    finished = Signal(int, bool)
+
+
+class _FileReadWorker(QRunnable):
+    """Finds the I(Q) data and saved results of files, off the GUI thread.
+
+    Over a network drive each file read can take seconds (TODO B13).  Reads
+    stay serialised by the source lock, so this is safe beside data loads.
+    """
+
+    def __init__(self, generation: int, paths, discover, discover_results) -> None:
+        super().__init__()
+        # Kept by the widget until it ends, so a queued one can be taken back
+        # with QThreadPool.tryTake.
+        self.setAutoDelete(False)
+        self.generation = generation
+        self.paths = list(paths)
+        self.discover = discover
+        self.discover_results = discover_results
+        self.cancelled = False
+        self.signals = _FileReadSignals()
+
+    def run(self) -> None:
+        for path in self.paths:
+            if self.cancelled:
+                break
+            locations, error = None, ""
+            try:
+                locations = list(self.discover(path))
+            except Exception as exc:
+                log.debug("Could not discover data in %s", path, exc_info=True)
+                error = str(exc) or type(exc).__name__
+            results, results_error = None, ""
+            if self.discover_results is not None and path.suffix.lower() in HDF_SUFFIXES:
+                try:
+                    results = dict(self.discover_results(path))
+                except Exception as exc:
+                    log.warning("Could not read saved results in %s", path, exc_info=True)
+                    results, results_error = {}, str(exc) or type(exc).__name__
+            self.signals.read.emit(self.generation, path, locations, error, results, results_error)
+        self.signals.finished.emit(self.generation, self.cancelled)
+
+
+class _FolderWatchSignals(QObject):
+    # (generation, {path: (size, mtime_ns)} of every listed file)
+    listed = Signal(int, object)
+
+
+class _FolderWatchWorker(QRunnable):
+    """Lists the folder (and first-level subfolders) with file sizes and times.
+
+    For "Watch folder" (TODO N11): runs on the listing pool, so a slow
+    network drive never blocks the window.
+    """
+
+    def __init__(self, generation: int, folder: Path, file_type: str, subfolders: bool) -> None:
+        super().__init__()
+        self.generation = generation
+        self.folder = folder
+        self.file_type = file_type
+        self.subfolders = subfolders
+        self.signals = _FolderWatchSignals()
+
+    def run(self) -> None:
+        paths = files_in_folder(self.folder, self.file_type)
+        if self.subfolders:
+            folders = child_folders(self.folder)
+            if len(folders) <= SUBFOLDER_LIMIT:
+                for folder in folders:
+                    paths.extend(files_in_folder(folder, self.file_type))
+        stats: dict[Path, tuple[int, int]] = {}
+        for path in paths:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            stats[path] = (info.st_size, info.st_mtime_ns)
+        self.signals.listed.emit(self.generation, stats)
 
 
 class _SubfolderListingSignals(QObject):
@@ -175,6 +284,10 @@ class DataSelectorWidget(QWidget):
     #: The file shown in the I(Q) and results lists changed (None: no file),
     #: including when it leaves the list (another folder, or filtered out).
     currentPathChanged = Signal(object)
+    #: After a Watch-folder check: (files added, files changed).
+    folderChecked = Signal(int, int)
+    #: A file's contents were read in the background.
+    contentsRead = Signal()
 
     def __init__(
         self,
@@ -194,6 +307,9 @@ class DataSelectorWidget(QWidget):
         # path -> {analysis: (title, available curve kinds)}
         self._discover_results = discover_results
         self._results: dict[Path, Mapping[str, tuple[str, tuple[str, ...]]]] = {}
+        # Why a file's saved results could not be read (shown, not hidden as
+        # "no saved results", TODO Q06).
+        self._result_errors: dict[Path, str] = {}
         self._iq_results_allowed = iq_results_allowed
         self._fixed_paths = [Path(path) for path in paths] if paths is not None else None
         stored = dict(preferences or {})
@@ -212,6 +328,16 @@ class DataSelectorWidget(QWidget):
         self._listing_note = ""
         self._listing_pool = QThreadPool(self)
         self._listing_pool.setMaxThreadCount(1)
+        # Watch folder (TODO N11): last seen size and time of each file.
+        self._file_stats: dict[Path, tuple[int, int]] | None = None
+        self._watching = False
+        # File contents are read on their own one-thread pool (TODO B13).
+        self._read_pool = QThreadPool(self)
+        self._read_pool.setMaxThreadCount(1)
+        self._read_generation = 0
+        self._read_jobs: dict[int, _FileReadWorker] = {}
+        # (files still unread, callback run on the GUI thread once all are read)
+        self._read_waiters: list[tuple[set[Path], Callable[[], None]]] = []
         vertical = orientation == Qt.Orientation.Vertical
         self.file_type = QComboBox(self)
         for label, value in FILE_TYPE_CHOICES:
@@ -380,9 +506,107 @@ class DataSelectorWidget(QWidget):
 
     def forget_cached_contents(self) -> None:
         """Re-read files on next use, e.g. ones still being written."""
+        self.cancel_reads()
         self._locations.clear()
         self._errors.clear()
         self._results.clear()
+        self._result_errors.clear()
+
+    def _is_read(self, path: Path) -> bool:
+        if path not in self._locations and path not in self._errors:
+            return False
+        return (
+            self._discover_results is None
+            or path.suffix.lower() not in HDF_SUFFIXES
+            or path in self._results
+        )
+
+    def read_files(self, paths, on_done: Callable[[], None] | None = None) -> bool:
+        """Read the contents of *paths* in the background unless already known.
+
+        Returns True when every file is already read (the caller can go on
+        at once; *on_done* is not called).  Otherwise reads the files not yet
+        being read and returns False; *on_done* runs on the GUI thread once
+        all of *paths* are read, unless the reads are cancelled first.
+        """
+        unread = {Path(path) for path in paths if not self._is_read(Path(path))}
+        if not unread:
+            return True
+        in_flight = {path for worker in self._read_jobs.values() for path in worker.paths}
+        if queue := [Path(path) for path in paths if Path(path) in unread - in_flight]:
+            preload_readers()  # first imports on the GUI thread, never in a worker
+            self._read_generation += 1
+            worker = _FileReadWorker(
+                self._read_generation, queue, self._discover, self._discover_results
+            )
+            worker.signals.read.connect(self._file_read)
+            worker.signals.finished.connect(self._files_read)
+            self._read_jobs[self._read_generation] = worker
+            # The file shown in the lists goes before a long Add batch.
+            self._read_pool.start(worker, 1 if on_done is None else 0)
+        if on_done is not None:
+            self._read_waiters.append((unread, on_done))
+        self._update_count()
+        return False
+
+    @property
+    def reading(self) -> bool:
+        """Whether file contents are being read in the background."""
+        return bool(self._read_jobs)
+
+    def cancel_reads(self) -> None:
+        """Stop background reads; callbacks waiting for them are dropped."""
+        for worker in self._read_jobs.values():
+            worker.cancelled = True
+            self._read_pool.tryTake(worker)
+        self._read_jobs.clear()
+        self._read_waiters.clear()
+        self._update_count()
+        if self._current_path is not None and not self._is_read(self._current_path):
+            self.data_status.setText("Reading stopped. Select the file again to read it.")
+
+    def wait_for_reads(self, msecs: int = 30000) -> bool:
+        """Block until background reads end and their results are applied (tests)."""
+        from bernardyn.gui._qt import QApplication
+
+        remaining = msecs
+        while (self._read_jobs or self._read_waiters) and remaining > 0:
+            self._read_pool.waitForDone(20)
+            QApplication.processEvents()
+            remaining -= 20
+        return not self._read_jobs
+
+    def _file_read(
+        self, generation: int, path: Path, locations, error: str, results, results_error: str = ""
+    ) -> None:
+        if generation not in self._read_jobs:
+            return  # cancelled, or the cache was cleared meanwhile
+        if path not in self._locations and path not in self._errors:
+            if locations is None:
+                self._errors[path] = error
+            else:
+                self._locations[path] = locations
+        if results is not None and path not in self._results:
+            self._results[path] = results
+            if results_error:
+                self._result_errors[path] = results_error
+        if path == self._current_path:
+            self._populate_data_list()
+            self._populate_results_list()
+        ready = []
+        for waiter in self._read_waiters:
+            waiter[0].discard(path)
+            if not waiter[0]:
+                ready.append(waiter)
+        for waiter in ready:
+            self._read_waiters.remove(waiter)
+        for _unread, callback in ready:
+            callback()
+        self.contentsRead.emit()
+
+    def _files_read(self, generation: int, cancelled: bool) -> None:
+        self._read_jobs.pop(generation, None)
+        self._update_count()
 
     def refresh(self) -> None:
         """List the folder again: its own files now, first-level subfolders in the background."""
@@ -392,7 +616,9 @@ class DataSelectorWidget(QWidget):
         self.group_by_folder.setEnabled(listing_folder and self.include_subfolders.isChecked())
         file_type = str(self.file_type.currentData())
         self._all_paths = (
-            list(self._fixed_paths) if not listing_folder else files_in_folder(self.folder, file_type)
+            list(self._fixed_paths)
+            if not listing_folder
+            else files_in_folder(self.folder, file_type)
         )
         self._listing_note = ""
         if listing_folder and self.include_subfolders.isChecked():
@@ -410,6 +636,52 @@ class DataSelectorWidget(QWidget):
         if self._listing_worker is not None:
             self._listing_worker.cancelled = True
             self._listing_worker = None
+
+    def check_folder(self) -> bool:
+        """Look for new, removed or changed files in the background (TODO N11).
+
+        Returns False when a check is already running or nothing is listed.
+        """
+        if self._watching or self._fixed_paths is None and self.folder is None:
+            return False
+        if self._fixed_paths is not None:
+            return False
+        self._watching = True
+        worker = _FolderWatchWorker(
+            self._listing_generation,
+            self.folder,
+            str(self.file_type.currentData()),
+            self.include_subfolders.isChecked(),
+        )
+        worker.signals.listed.connect(self._folder_checked)
+        self._listing_pool.start(worker)
+        return True
+
+    def _folder_checked(self, generation: int, stats: dict) -> None:
+        self._watching = False
+        if generation != self._listing_generation:
+            self._file_stats = None  # another folder or listing; start over
+            return
+        previous, self._file_stats = self._file_stats, dict(stats)
+        changed = [
+            path
+            for path, stat in stats.items()
+            if previous and path in previous and previous[path] != stat
+        ]
+        for path in changed:
+            # Still being written: read it again when it is next used.
+            self._locations.pop(path, None)
+            self._errors.pop(path, None)
+            self._results.pop(path, None)
+            self._result_errors.pop(path, None)
+        added = len(set(stats) - set(self._all_paths))
+        if set(stats) != set(self._all_paths):
+            self._all_paths = list(stats)
+            self._rebuild_file_list()
+        if self._current_path in changed:
+            self._show_reading(self._current_path)
+            self.read_files([self._current_path])
+        self.folderChecked.emit(added, len(changed))
 
     def wait_for_listing(self, msecs: int = 30000) -> bool:
         """Block until background listing ends (tests and scripted use)."""
@@ -464,9 +736,6 @@ class DataSelectorWidget(QWidget):
             if current is not None or self.file_list.currentItem() is None:
                 self._file_selected(None)
 
-    # Kept for small integrations written before the widget existed.
-    _refresh = refresh
-
     def _apply_filter(self) -> None:
         matches = make_file_matcher(self.filter.text())
         deselected = False
@@ -501,6 +770,10 @@ class DataSelectorWidget(QWidget):
         text = f"Showing {visible} of {total} files"
         if selected := len(self.selected_paths()):
             text += f", {selected} selected"
+        if self._read_jobs:
+            unread = {path for worker in self._read_jobs.values() for path in worker.paths}
+            unread = sum(not self._is_read(path) for path in unread)
+            text += f"; reading {unread} file(s)…"
         self.count.setText(f"{text}; {self._listing_note}" if self._listing_note else text)
 
     def _select_all_visible(self) -> None:
@@ -535,16 +808,33 @@ class DataSelectorWidget(QWidget):
             try:
                 self._locations[path] = self._discover(path)
             except Exception as exc:
+                log.debug("Could not discover data in %s", path, exc_info=True)
                 self._errors[path] = str(exc)
         return self._locations.get(path, [])
 
     def _file_selected(self, current: QListWidgetItem | None, previous=None) -> None:
         before = self._current_path
-        self._current_path = None if current is None else Path(current.data(Qt.ItemDataRole.UserRole))
-        self._populate_data_list()
-        self._populate_results_list()
+        self._current_path = (
+            None if current is None else Path(current.data(Qt.ItemDataRole.UserRole))
+        )
+        if self._current_path is not None and not self._is_read(self._current_path):
+            # Read in the background; _file_read fills the lists if the file
+            # is still the current one by then.
+            self._show_reading(self._current_path)
+            self.read_files([self._current_path])
+        else:
+            self._populate_data_list()
+            self._populate_results_list()
         if self._current_path != before:
             self.currentPathChanged.emit(self._current_path)
+
+    def _show_reading(self, path: Path) -> None:
+        self._syncing = True
+        self.data_list.clear()
+        self.results_list.clear()
+        self._syncing = False
+        self.data_status.setText(f"Reading {path.name}…")
+        self.results_status.setText("")
 
     def _populate_data_list(self) -> None:
         self._syncing = True
@@ -575,7 +865,9 @@ class DataSelectorWidget(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, index)
             item.setToolTip(f"{location.display_name}\nHDF5 path: {path_text}")
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if index in checked else Qt.CheckState.Unchecked)
+            item.setCheckState(
+                Qt.CheckState.Checked if index in checked else Qt.CheckState.Unchecked
+            )
             self.data_list.addItem(item)
         instruction = "Select one or more data sets to load."
         if profile is not None:
@@ -587,13 +879,15 @@ class DataSelectorWidget(QWidget):
 
     def _results_for(self, path: Path) -> Mapping[str, tuple[str, tuple[str, ...]]]:
         """Saved pyIrena results in one file: {analysis: (title, kinds)}."""
-        if self._discover_results is None or path.suffix.lower() not in (".h5", ".hdf5", ".hdf", ".nxs"):
+        if self._discover_results is None or path.suffix.lower() not in HDF_SUFFIXES:
             return {}
         if path not in self._results:
             try:
                 self._results[path] = dict(self._discover_results(path))
-            except Exception:
+            except Exception as exc:
+                log.warning("Could not read saved results in %s", path, exc_info=True)
                 self._results[path] = {}
+                self._result_errors[path] = str(exc) or type(exc).__name__
         return self._results[path]
 
     def _populate_results_list(self) -> None:
@@ -620,6 +914,10 @@ class DataSelectorWidget(QWidget):
                 self.results_list.addItem(item)
         if path is None:
             self.results_status.setText("Select a file to see its saved results.")
+        elif path in self._result_errors:
+            self.results_status.setText(
+                f"Could not read the saved results: {self._result_errors[path]}"
+            )
         elif not results:
             self.results_status.setText("No saved pyIrena results in this file.")
         else:
@@ -718,7 +1016,10 @@ class DataSelectorWidget(QWidget):
                 f"No selection has been made for: {unresolved[0].name}",
             )
         if not self.selected_locations(paths):
-            return "Choose data", "Check I(Q) data or saved results to add, then press Add selected."
+            return (
+                "Choose data",
+                "Check I(Q) data or saved results to add, then press Add selected.",
+            )
         return None
 
 
@@ -754,12 +1055,19 @@ class DataFileSelectorDialog(QDialog):
         self.selector.activated.connect(self._accept_selection)
         # The dialog's long-standing attribute names stay available.
         for name in (
-            "file_type", "sort", "filter", "count", "file_list", "data_list", "data_status",
-            "results_list", "results_status", "q_unit", "error_fraction",
+            "file_type",
+            "sort",
+            "filter",
+            "count",
+            "file_list",
+            "data_list",
+            "data_status",
+            "results_list",
+            "results_status",
+            "q_unit",
+            "error_fraction",
         ):
             setattr(self, name, getattr(self.selector, name))
-        # Kept as an alias for small integrations written during beta development.
-        self.list = self.file_list
         self.setWindowTitle(f"Select data — {self.folder.name}")
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, parent=self)
         self.add_button = buttons.addButton("Add selected", QDialogButtonBox.ButtonRole.AcceptRole)
@@ -780,9 +1088,6 @@ class DataFileSelectorDialog(QDialog):
         layout.addWidget(self.selector, 1)
         layout.addWidget(buttons)
         self.resize(1040, 580)
-
-    def _refresh(self) -> None:
-        self.selector.refresh()
 
     def _apply_filter(self) -> None:
         self.selector._apply_filter()
@@ -806,11 +1111,23 @@ class DataFileSelectorDialog(QDialog):
         return self.selector.preferences()
 
     def _accept_selection(self) -> None:
+        paths = self.selector.selected_paths()
+        # Read the selected files off the GUI thread first, then check them.
+        if not self.selector.read_files(paths, self._accept_selection):
+            self.add_button.setEnabled(False)
+            self.add_button.setText(f"Reading {len(paths)} file(s)…")
+            return
+        self.add_button.setEnabled(True)
+        self.add_button.setText("Add selected")
         problem = self.selector.selection_problem()
         if problem is not None:
             QMessageBox.information(self, *problem)
             return
         self.accept()
+
+    def reject(self) -> None:
+        self.selector.cancel_reads()
+        super().reject()
 
 
 class LocationDialog(QDialog):
@@ -854,6 +1171,7 @@ class ChecklistDialog(QDialog):
         items: list[tuple[str, str]],
         *,
         checked: bool = False,
+        checked_ids=None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -862,7 +1180,8 @@ class ChecklistDialog(QDialog):
         for item_id, label in items:
             item = QListWidgetItem(label)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            on = item_id in checked_ids if checked_ids is not None else checked
+            item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
             item.setData(Qt.ItemDataRole.UserRole, item_id)
             self.list.addItem(item)
         buttons = QDialogButtonBox(
@@ -1128,7 +1447,9 @@ class AnnotationDialog(QDialog):
         # font size 4 or slope 3.66667891 (review 2026-12, L6).
         self.line_width = self._spin(annotation.line_width if annotation else 1.5)
         self.line_width.setRange(0.0, 50)
-        self.slope = self._spin(annotation.slope if annotation and annotation.slope is not None else 4.0)
+        self.slope = self._spin(
+            annotation.slope if annotation and annotation.slope is not None else 4.0
+        )
         self.slope.setRange(-1000, 1000)
         self.slope_label = QLabel("Power exponent P:", self)
         self.font_size = QSpinBox(self)
@@ -1169,7 +1490,11 @@ class AnnotationDialog(QDialog):
         scroll.setWidget(form_widget)
         scroll.setMaximumHeight(300)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Coordinates are in the plotted data units; defaults are placed within the data."))
+        layout.addWidget(
+            QLabel(
+                "Coordinates are in the plotted data units; defaults are placed within the data."
+            )
+        )
         layout.addWidget(scroll, 1)
         layout.addWidget(buttons)
         self.resize(460, 420)
