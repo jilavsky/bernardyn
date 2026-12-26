@@ -8,6 +8,7 @@ not fit or modify scientific source files.
 from __future__ import annotations
 
 import logging
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -18,6 +19,7 @@ from bernardyn.core.controller import PALETTE, ApplicationController
 from bernardyn.core.models import AxisSpec, Dataset, GenericCurve, GraphDocument, PlotSeries
 from bernardyn.core.units import axis_label
 from bernardyn.io.container import ensure_package_suffix
+from bernardyn.io.curve_export import export_displayed_csv
 from bernardyn.io.results import (
     ResultBundle,
     ResultDescriptor,
@@ -26,7 +28,7 @@ from bernardyn.io.results import (
     load_result_bundle,
     load_result_curves,
 )
-from bernardyn.io.sources import ScatteringLocation
+from bernardyn.io.sources import ScatteringLocation, q_unit_scale
 from bernardyn.template.graph_templates import apply_template, load_template
 
 __all__ = [
@@ -60,9 +62,17 @@ class ScatteringInput:
     internal_path: str | None = None
     adapter_id: str | None = None
     label: str | None = None
+    #: Q unit assumed when the file states none (text data); TODO N10.
+    q_unit: str = "1/A"
+    #: Uncertainty used where the file has none (text data), as a fraction of I.
+    error_fraction: float = 0.05
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "path", Path(self.path).expanduser().resolve())
+        if q_unit_scale(self.q_unit) is None:
+            raise ValueError(f"unsupported Q unit {self.q_unit!r} for {self.path.name}")
+        if not (math.isfinite(self.error_fraction) and self.error_fraction > 0):
+            raise ValueError(f"error_fraction must be positive for {self.path.name}")
 
 
 @dataclass(frozen=True)
@@ -147,6 +157,8 @@ class PlotRequest:
     package_path: Path | None = None
     image_path: Path | None = None
     overwrite: bool = False
+    #: Displayed data as CSV (the GUI's Export displayed data as CSV); TODO N10.
+    csv_path: Path | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "inputs", tuple(self.inputs))
@@ -158,6 +170,8 @@ class PlotRequest:
             object.__setattr__(self, "package_path", Path(self.package_path).expanduser().resolve())
         if self.image_path is not None:
             object.__setattr__(self, "image_path", Path(self.image_path).expanduser().resolve())
+        if self.csv_path is not None:
+            object.__setattr__(self, "csv_path", Path(self.csv_path).expanduser().resolve())
 
 
 @dataclass(frozen=True)
@@ -513,11 +527,14 @@ class PlotService:
                 if request.package_path is not None
                 else None,
                 request.image_path,
+                request.csv_path,
             )
             if item is not None
         ]
         if not destinations:
-            raise ValueError("request a package_path, image_path, or both")
+            raise ValueError("request a package_path, image_path or csv_path")
+        if request.csv_path is not None and request.csv_path.suffix.lower() != ".csv":
+            raise ValueError("csv_path must end in .csv")
         # Checked before anything is written, so a bad image path cannot leave
         # a package behind without its requested image.
         if (
@@ -564,7 +581,9 @@ class PlotService:
             raise ValueError(
                 f"selection {selection.path.name!r} did not resolve to exactly one scattering curve"
             )
-        dataset = controller.sources.load_location(chosen[0]).to_dataset()
+        dataset = controller.sources.load_location(
+            chosen[0], q_unit=selection.q_unit, error_fraction=selection.error_fraction
+        ).to_dataset()
         return replace(dataset, label=selection.label) if selection.label else dataset
 
     def _create_result_graph(
@@ -699,6 +718,16 @@ class PlotService:
             destination.parent.mkdir(parents=True, exist_ok=True)
             render_2d_image(graph, controller.snapshots[graph.id], destination)
             artifacts.append(PlotArtifact("image", destination))
+        if request.csv_path is not None:
+            destination = request.csv_path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            export_displayed_csv(
+                destination,
+                graph,
+                controller.snapshots[graph.id],
+                uncertainty_notes=controller.estimated_uncertainty_notes(graph.id),
+            )
+            artifacts.append(PlotArtifact("csv", destination))
         return tuple(artifacts)
 
 

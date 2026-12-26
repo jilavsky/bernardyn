@@ -71,6 +71,9 @@ def bernardyn_create_plot(
     show_legend: bool | None = None,
     x_range: list[float] | None = None,
     y_range: list[float] | None = None,
+    q_units: list[str] | None = None,
+    error_fractions: list[float] | None = None,
+    csv_output: bool = False,
 ) -> dict[str, Any]:
     """Create: write one portable package and matching 2-D preview image.
 
@@ -81,6 +84,9 @@ def bernardyn_create_plot(
     'rainbow', 'turbo', 'spectral', 'viridis' spanning first to last curve.
     show_legend: false hides the legend (useful for many curves).
     x_range/y_range: [min, max] in plotted units (Q in 1/angstrom); fixes the axis.
+    q_units/error_fractions: for text data without a Q unit or uncertainty
+    ('1/A', '1/nm'; 0.05 = 5 %), one value for all inputs or one per input.
+    csv_output: also write the displayed data as CSV (csv_path in the reply).
     """
     return tools.run_tool(
         tools.create_plot_artifact,
@@ -102,6 +108,9 @@ def bernardyn_create_plot(
         show_legend=show_legend,
         x_range=x_range,
         y_range=y_range,
+        q_units=q_units,
+        error_fractions=error_fractions,
+        csv_output=csv_output,
     )
 
 

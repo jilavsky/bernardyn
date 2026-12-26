@@ -115,3 +115,22 @@ def test_mcp_exports_pdf_and_tiff(qapp, tmp_path, monkeypatch):
         created["package_path"], graph_id, output_name="r2", image_format="tif"
     )
     assert Path(exported["path"]).suffix == ".tif" and Path(exported["path"]).stat().st_size > 1000
+
+
+def test_mcp_create_takes_q_units_and_writes_csv(qapp, tmp_path, monkeypatch):
+    (tmp_path / "nm.dat").write_text("0.1 10\n0.2 5\n", encoding="utf-8")
+    monkeypatch.setenv("BERNARDYN_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("BERNARDYN_OUTPUT_ROOT", str(tmp_path / "artifacts"))
+    created = tools.create_plot_artifact(
+        "raw_iq",
+        input_paths=["nm.dat"],
+        output_name="text",
+        q_units=["1/nm"],
+        error_fractions=[0.1],
+        csv_output=True,
+    )
+    assert Path(created["csv_path"]).read_text(encoding="utf-8").startswith("#")
+    with pytest.raises(ValueError, match="one per input"):
+        tools.create_plot_artifact(
+            "raw_iq", input_paths=["nm.dat"], output_name="t2", q_units=["1/nm", "1/A"]
+        )

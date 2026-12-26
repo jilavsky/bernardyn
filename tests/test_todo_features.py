@@ -354,3 +354,78 @@ def test_open_symbols_and_more_shapes(window, qapp):
     from bernardyn.core.models import GraphDocument
 
     assert GraphDocument.from_dict(data).series[0].style.symbol_filled is True
+
+
+def test_api_cli_per_input_q_unit_error_fraction_and_csv(qapp, tmp_path, capsys):
+    """TODO N10: q_unit/error_fraction per input, bernardyn-plot --version, CSV output."""
+    from bernardyn import __version__
+    from bernardyn.api import PlotRequest, ScatteringInput, create_plot
+    from bernardyn.cli import main
+
+    first = tmp_path / "nm.dat"
+    second = tmp_path / "a.dat"
+    first.write_text("0.1 10\n0.2 5\n", encoding="utf-8")  # Q in 1/nm, no uncertainty
+    second.write_text("0.01 10\n0.02 5\n", encoding="utf-8")  # Q in 1/A
+    result = create_plot(
+        PlotRequest(
+            "raw_iq",
+            inputs=(
+                ScatteringInput(first, q_unit="1/nm", error_fraction=0.10),
+                ScatteringInput(second, error_fraction=0.02),
+            ),
+            csv_path=tmp_path / "shown.csv",
+        )
+    )
+    datasets = [result.controller.workspace.datasets[v.dataset_id] for v in result.graph.series]
+    np.testing.assert_allclose(datasets[0].q, [0.01, 0.02])  # 1/nm converted to 1/A
+    np.testing.assert_allclose(datasets[0].uncertainty, [1.0, 0.5])
+    np.testing.assert_allclose(datasets[1].uncertainty, [0.2, 0.1])
+    assert (tmp_path / "shown.csv").read_text(encoding="utf-8").count("\n") > 4
+    with pytest.raises(ValueError, match="Q unit"):
+        ScatteringInput(first, q_unit="furlongs")
+
+    with pytest.raises(SystemExit):
+        main(["--version"])
+    assert __version__ in capsys.readouterr().out
+    code = main(
+        [
+            "create",
+            "--recipe",
+            "raw_iq",
+            "--input",
+            str(first),
+            "--input",
+            str(second),
+            "--q-unit",
+            "1/nm",
+            "--q-unit",
+            "1/A",
+            "--error-percent",
+            "10",
+            "--csv",
+            str(tmp_path / "cli.csv"),
+        ]
+    )
+    assert code == 0 and (tmp_path / "cli.csv").is_file()
+    assert (
+        main(
+            [
+                "create",
+                "--recipe",
+                "raw_iq",
+                "--input",
+                str(first),
+                "--input",
+                str(second),
+                "--q-unit",
+                "1/nm",
+                "--q-unit",
+                "1/A",
+                "--q-unit",
+                "1/A",
+                "--csv",
+                str(tmp_path / "bad.csv"),
+            ]
+        )
+        == 2
+    )

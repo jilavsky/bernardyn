@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from bernardyn import __version__
 from bernardyn.api import (
     SERIES_PRESETS,
     PlotRequest,
@@ -28,6 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bernardyn-plot", description="Create Bernardyn plot recipes"
     )
+    parser.add_argument("--version", action="version", version=f"bernardyn-plot {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list-recipes", help="List supported plot recipes")
     inspect = commands.add_parser("inspect", help="Inspect available scattering/results selections")
@@ -42,6 +44,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     create.add_argument("--package", type=Path, help="Output .bernardyn.h5 package")
     create.add_argument("--image", type=Path, help="Optional PNG, JPEG, TIFF, SVG or PDF output")
+    create.add_argument("--csv", type=Path, help="Optional CSV of the displayed data")
+    create.add_argument(
+        "--q-unit",
+        action="append",
+        default=[],
+        help="Q unit of text data that state none (1/A, 1/nm, ...): once for all "
+        "inputs, or once per --input",
+    )
+    create.add_argument(
+        "--error-percent",
+        action="append",
+        type=float,
+        default=[],
+        help="Uncertainty in %% of I where text data have none: once for all inputs, "
+        "or once per --input",
+    )
     create.add_argument("--title")
     create.add_argument("--width-px", type=int)
     create.add_argument("--height-px", type=int)
@@ -93,6 +111,17 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
 
+def _per_input(values: list, count: int, option: str, default):
+    """None given: the default; one: for every input; else one per input."""
+    if not values:
+        return [default] * count
+    if len(values) == 1:
+        return values * count
+    if len(values) != count:
+        raise ValueError(f"give {option} once, or once per --input ({count})")
+    return list(values)
+
+
 def _request_from_args(args: argparse.Namespace) -> PlotRequest:
     parameters = _parameters(args.parameter)
     recipe = next(item for item in list_recipes() if item.id == args.recipe)
@@ -109,6 +138,8 @@ def _request_from_args(args: argparse.Namespace) -> PlotRequest:
             raise ValueError("provide no more --internal-path values than --input files")
         if len(args.label) > len(args.input):
             raise ValueError("provide no more --label values than --input files")
+        q_units = _per_input(args.q_unit, len(args.input), "--q-unit", "1/A")
+        percents = _per_input(args.error_percent, len(args.input), "--error-percent", 5.0)
         inputs = tuple(
             ScatteringInput(
                 path,
@@ -116,6 +147,8 @@ def _request_from_args(args: argparse.Namespace) -> PlotRequest:
                 if index < len(args.internal_path)
                 else None,
                 label=args.label[index] if index < len(args.label) else None,
+                q_unit=q_units[index],
+                error_fraction=percents[index] / 100.0,
             )
             for index, path in enumerate(args.input)
         )
@@ -147,6 +180,7 @@ def _request_from_args(args: argparse.Namespace) -> PlotRequest:
         ),
         package_path=args.package,
         image_path=args.image,
+        csv_path=args.csv,
         overwrite=args.overwrite,
     )
 

@@ -34,6 +34,10 @@ behavior changes.
 
 ### Added
 
+- **Headless options**: per-input Q unit and missing-uncertainty fraction
+  (`ScatteringInput(q_unit=, error_fraction=)`, `--q-unit`, `--error-percent`,
+  MCP `q_units`, `error_fractions`), displayed-data CSV output (`csv_path`,
+  `--csv`, MCP `csv_output`), and `bernardyn-plot --version`.
 - **Open symbols and more shapes**: a **Filled** checkbox (uncheck for outline
   symbols), triangles in four directions, pentagon, hexagon, star and cross.
 - **Free legend position**: a dragged legend keeps its place, saved with the

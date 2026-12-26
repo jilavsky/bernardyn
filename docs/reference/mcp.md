@@ -78,6 +78,8 @@ Appearance options on `bernardyn_create_plot`:
 | `series_preset` | Same choices as **Graph ▸ Series presets**: `color` (eight cycling colors), `bw` (black, varied line styles), or a continuous scale `rainbow`, `turbo`, `spectral`, `viridis` that runs from the first curve to the last. Use a scale for an ordered series (time, temperature, concentration), with the files passed in that order. |
 | `show_legend` | `false` hides the legend, e.g. for many curves. |
 | `x_range`, `y_range` | `[min, max]` in plotted units (Q in Å⁻¹ for I(Q)); fixes the axis instead of autoscaling. A log axis needs a positive range. |
+| `q_units`, `error_fractions` | For text data without a Q unit or uncertainty: one value for all `input_paths` or one per input (`"1/nm"`; `0.05` = 5 %). |
+| `csv_output` | `true` also writes the displayed data as CSV; the reply gives `csv_path`. |
 
 `bernardyn_describe_package` reports each curve's color, line style and
 symbol, so an agent can check the result without opening the image.

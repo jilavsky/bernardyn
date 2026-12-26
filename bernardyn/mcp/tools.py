@@ -144,8 +144,15 @@ def create_plot_artifact(
     show_legend: bool | None = None,
     x_range: list[float] | None = None,
     y_range: list[float] | None = None,
+    q_units: list[str] | None = None,
+    error_fractions: list[float] | None = None,
+    csv_output: bool = False,
 ) -> dict[str, Any]:
-    """Create group: make one validated package plus PNG/JPEG/SVG preview.
+    """Create group: make one validated package plus PNG/JPEG/TIFF/SVG/PDF preview.
+
+    ``q_units`` / ``error_fractions`` apply to text data that state no Q unit
+    or uncertainty: one value for every input, or one per input.
+    ``csv_output`` also writes the displayed data as CSV.
 
     ``output_name`` is a filename stem inside ``BERNARDYN_OUTPUT_ROOT`` (or
     the temporary Bernardyn MCP cache). It cannot address arbitrary paths.
@@ -177,11 +184,15 @@ def create_plot_artifact(
         names = labels or []
         if len(names) > len(input_paths):
             raise ValueError("labels cannot contain more items than input_paths")
+        units = _per_input(q_units, len(input_paths), "q_units", "1/A")
+        fractions = _per_input(error_fractions, len(input_paths), "error_fractions", 0.05)
         inputs = tuple(
             ScatteringInput(
                 resolve_input(path),
                 internal_path=internal[index] if index < len(internal) else None,
                 label=names[index] if index < len(names) else None,
+                q_unit=units[index],
+                error_fraction=float(fractions[index]),
             )
             for index, path in enumerate(input_paths)
         )
@@ -203,14 +214,17 @@ def create_plot_artifact(
         ),
         package_path=package_path,
         image_path=image_path,
+        csv_path=output_path(output_name, ".csv") if csv_output else None,
         overwrite=overwrite,
     )
     created = create_plot(request)
+    csv_paths = [str(item.path) for item in created.artifacts if item.kind == "csv"]
     return {
         "recipe": {"id": recipe.id, "version": recipe.version},
         "graph_id": created.graph.id,
         "package_path": str(created.package_path),
         "preview_path": str(image_path),
+        **({"csv_path": csv_paths[0]} if csv_paths else {}),
         "diagnostics": asdict(created.diagnostics),
         "warnings": list(created.diagnostics.warnings),
     }
@@ -311,6 +325,17 @@ def export_plot(
         "dpi": graph.dpi,
         "warnings": loaded.messages,
     }
+
+
+def _per_input(values: list | None, count: int, name: str, default) -> list:
+    """None or empty: the default; one value: for every input; else one per input."""
+    if not values:
+        return [default] * count
+    if len(values) == 1:
+        return list(values) * count
+    if len(values) != count:
+        raise ValueError(f"{name} takes one value, or one per input ({count})")
+    return list(values)
 
 
 def _axis_range(name: str, value: list[float] | None) -> tuple[float, float] | None:

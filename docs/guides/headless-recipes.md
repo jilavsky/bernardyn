@@ -72,6 +72,10 @@ Presentation(
 A continuous scale (`rainbow`, `turbo`, `spectral`, `viridis`) runs from the
 first input to the last, so pass an ordered series in that order.
 `ScatteringInput(..., label="40 °C")` sets one curve's legend text.
+For text data, which state no Q unit and may lack uncertainties,
+`ScatteringInput(..., q_unit="1/nm", error_fraction=0.03)` sets them per
+input (defaults `1/A` and 0.05). `PlotRequest(..., csv_path="shown.csv")`
+also writes the displayed data as CSV, as **Export displayed data as CSV** does.
 
 Use `list_recipes()` to enumerate stable recipe IDs and `inspect_data(path)` to
 discover scattering selections and available saved-result analyses before making
@@ -96,7 +100,10 @@ bernardyn-plot create --recipe unified_fit_residuals --input saved-result.h5 \
 ```
 
 Repeat `--input` (and `--label`) for several curves, or for several result
-files on a residual/distribution recipe. `--series-preset rainbow`,
+files on a residual/distribution recipe. `--q-unit` and `--error-percent` (text data
+without a Q unit or uncertainty) are given once for all inputs or once per
+`--input`; `--csv PATH` writes the displayed data; `bernardyn-plot --version`
+prints the version. `--series-preset rainbow`,
 `--no-legend`, `--x-range MIN MAX`, and `--y-range MIN MAX` match the Python
 `Presentation` options.
 
