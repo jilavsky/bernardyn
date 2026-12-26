@@ -660,3 +660,43 @@ def test_m19_3d_data_are_drawn_in_a_fixed_box():
     assert z_map(z).min() >= 0
     constant_x, _ = OpenGLPlotWidget._box_mapping([(np.full(3, 5.0), np.ones(3))])
     assert np.all(np.isfinite(constant_x(np.full(3, 5.0))))
+
+
+# ------------------------------------------------------- low findings
+
+
+def test_l1_save_as_does_not_offer_the_previous_workspace_file(window, tmp_path, monkeypatch):
+    from bernardyn.gui import main_window
+    from bernardyn.gui.main_window import LAST_WORKSPACE_PATH_KEY
+
+    window.user_state.set(LAST_WORKSPACE_PATH_KEY, str(tmp_path / "old.bernardyn.h5"))
+    window.controller.workspace.title = "Beamtime: Dec/2026"
+    offered = []
+    monkeypatch.setattr(
+        main_window.QFileDialog,
+        "getSaveFileName",
+        staticmethod(lambda parent, caption, path, *rest: offered.append(path) or ("", "")),
+    )
+    window._save_workspace_as()
+    assert offered == [str(tmp_path / "Beamtime_ Dec_2026.bernardyn.h5")]
+
+
+def test_l3_failures_after_cancel_are_dropped_and_batched(window):
+    window._load_batches[1] = {"failures": []}
+
+    class Worker:
+        batch_id = 1
+        cancelled = False
+
+    worker = Worker()
+    window._source_failed("a.dat: broken", worker)
+    worker.cancelled = True
+    window._source_failed("b.dat: broken", worker)
+    assert window._load_batches[1]["failures"] == ["a.dat: broken"]
+
+
+def test_l17_package_suffix_is_not_doubled():
+    from bernardyn.io.container import ensure_package_suffix
+
+    for name in ("foo", "foo.h5", "foo.hdf5", "foo.bernardyn", "foo.bernardyn.h5"):
+        assert ensure_package_suffix(name).name == "foo.bernardyn.h5"

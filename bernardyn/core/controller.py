@@ -1135,7 +1135,13 @@ class ApplicationController:
         graph_ids: Iterable[str] | None = None,
         previews: Mapping[str, bytes] | None = None,
         renderer_data: Mapping[str, Mapping[str, Any]] | None = None,
+        graph_updates: Mapping[str, GraphDocument] | None = None,
     ) -> Path:
+        """Write the workspace, or only ``graph_ids``, to a package.
+
+        ``graph_updates`` replaces graphs in the written file only (the 3-D
+        camera of a graph package), leaving the workspace unchanged.
+        """
         destination = Path(path) if path is not None else self.package_path
         if destination is None:
             raise ValueError("a destination path is required for the first save")
@@ -1156,9 +1162,16 @@ class ApplicationController:
             ]
             if missing and graph_id not in self.read_only_graphs:
                 self.recompute_graph(graph_id)
+        workspace = self.workspace
+        if graph_updates:
+            workspace = replace(
+                workspace,
+                datasets=dict(workspace.datasets),
+                graphs=[graph_updates.get(graph.id, graph) for graph in workspace.graphs],
+            )
         saved = save_package(
             destination,
-            self.workspace,
+            workspace,
             self.snapshots,
             graph_ids=chosen,
             previews=previews or self.previews,

@@ -120,6 +120,15 @@ def _edit_error_text(exc: BaseException) -> str:
     return _UNDO_OVERRIDE_PREFIX.sub("", str(exc))
 
 
+LAST_EXPORT_FOLDER_KEY = "last_export_folder"
+
+
+def _safe_file_stem(text: str, fallback: str) -> str:
+    """A file name made from a title: ``/`` or ``:`` must not become a path."""
+    safe = "".join(char if char.isalnum() or char in "-_ ." else "_" for char in text).strip(" .")
+    return safe or fallback
+
+
 def _same_graph(first: GraphDocument, second: GraphDocument) -> bool:
     """Compare two graph documents; anything not comparable counts as changed.
 
@@ -2203,6 +2212,7 @@ class MainWindow(QMainWindow):
             "workers": set(),
             "finished": set(),
             "records": {},
+            "failures": [],
             "replace_series_ids": replace_series_ids,
         }
         self._load_batches[batch_id] = batch
@@ -2214,7 +2224,7 @@ class MainWindow(QMainWindow):
             batch["workers"].add(worker)
             worker.signals.loaded.connect(self._source_loaded)
             worker.signals.failed.connect(
-                lambda message: QMessageBox.warning(self, "Load error", message)
+                lambda message, source=worker: self._source_failed(message, source)
             )
             worker.signals.finished.connect(self._worker_finished)
             self._workers.add(worker)
@@ -2229,55 +2239,81 @@ class MainWindow(QMainWindow):
         # selection order and makes the batch a single undoable operation.
         batch["records"][worker.ordinal] = record
 
+    def _source_failed(self, message: str, worker: SourceLoadWorker) -> None:
+        """Record a failed file in its batch; reported once when the batch ends.
+
+        Failures after Cancel loading are dropped (review 2026-12, L3).
+        """
+        batch = self._load_batches.get(worker.batch_id)
+        if batch is None or worker.cancelled:
+            return
+        batch.setdefault("failures", []).append(message)
+
     def _worker_finished(self, worker) -> None:
         self._workers.discard(worker)
         batch = self._load_batches.get(worker.batch_id)
+        message = None
         if batch is not None:
             batch["finished"].add(worker)
             if batch["finished"] == batch["workers"]:
-                self._load_batches.pop(worker.batch_id, None)
-                current = self.controller.workspace
-                graph_id = batch["graph_id"]
-                target_is_current = (
-                    not worker.cancelled
-                    and current.id == batch["workspace_id"]
-                    and self.controller.workspace_generation == batch["workspace_generation"]
-                    and any(graph.id == graph_id for graph in current.graphs)
-                )
-                if target_is_current and batch["records"]:
-                    datasets = [
-                        batch["records"][ordinal].to_dataset()
-                        for ordinal in sorted(batch["records"])
-                    ]
-                    try:
-                        accepted, parameters = self._ask_transform_parameters(datasets, graph_id)
-                        if not accepted:
-                            self.statusBar().showMessage("Data import cancelled", 3000)
-                            self._finish_idle_loading()
-                            return
-                        replace_ids = batch["replace_series_ids"]
-                        if replace_ids:
-                            self.controller.validate_series_replacement(
-                                graph_id, replace_ids, datasets, transform_parameters=parameters
-                            )
-                            command = DatasetImportCommand(
-                                self, datasets, graph_id, parameters, replace_series_ids=replace_ids
-                            )
-                            done = f"Replaced {len(datasets)} series"
-                        else:
-                            self.controller.validate_add_datasets(
-                                datasets, graph_id=graph_id, transform_parameters=parameters
-                            )
-                            command = DatasetImportCommand(self, datasets, graph_id, parameters)
-                            done = f"Loaded {len(datasets)} dataset(s)"
-                        self.undo_stack.push(command)
-                        self._pending_graph_renders.add(graph_id)
-                        self.statusBar().showMessage(done, 5000)
-                    except Exception as exc:
-                        QMessageBox.warning(self, "Load error", _edit_error_text(exc))
-        self._finish_idle_loading()
+                message = self._finish_batch(worker, batch)
+        self._finish_idle_loading(message)
 
-    def _finish_idle_loading(self) -> None:
+    def _finish_batch(self, worker: SourceLoadWorker, batch: dict) -> str | None:
+        """Import a completed batch as one undo step; return the status text."""
+        self._load_batches.pop(worker.batch_id, None)
+        failures: list[str] = batch.get("failures", [])
+        if failures:
+            shown = failures[:12] + (
+                [f"… and {len(failures) - 12} more"] if len(failures) > 12 else []
+            )
+            QMessageBox.warning(
+                self,
+                "Load error",
+                f"{len(failures)} file(s) could not be loaded:\n\n" + "\n".join(shown),
+            )
+        failed_note = f"; {len(failures)} file(s) failed" if failures else ""
+        if worker.cancelled:
+            return "Loading cancelled"
+        current = self.controller.workspace
+        graph_id = batch["graph_id"]
+        if not (
+            current.id == batch["workspace_id"]
+            and self.controller.workspace_generation == batch["workspace_generation"]
+            and any(graph.id == graph_id for graph in current.graphs)
+        ):
+            # Say so instead of dropping the data silently.
+            return "Loaded data discarded: its graph or workspace was closed during loading"
+        if not batch["records"]:
+            return f"Nothing loaded{failed_note}"
+        datasets = [batch["records"][ordinal].to_dataset() for ordinal in sorted(batch["records"])]
+        try:
+            accepted, parameters = self._ask_transform_parameters(datasets, graph_id)
+            if not accepted:
+                return "Data import cancelled"
+            replace_ids = batch["replace_series_ids"]
+            if replace_ids:
+                self.controller.validate_series_replacement(
+                    graph_id, replace_ids, datasets, transform_parameters=parameters
+                )
+                command = DatasetImportCommand(
+                    self, datasets, graph_id, parameters, replace_series_ids=replace_ids
+                )
+                done = f"Replaced {len(datasets)} series"
+            else:
+                self.controller.validate_add_datasets(
+                    datasets, graph_id=graph_id, transform_parameters=parameters
+                )
+                command = DatasetImportCommand(self, datasets, graph_id, parameters)
+                done = f"Loaded {len(datasets)} dataset(s)"
+            self.undo_stack.push(command)
+            self._pending_graph_renders.add(graph_id)
+            return done + failed_note
+        except Exception as exc:
+            QMessageBox.warning(self, "Load error", _edit_error_text(exc))
+            return None
+
+    def _finish_idle_loading(self, message: str | None = None) -> None:
         """Once no load is running, render the graphs that batches changed.
 
         The set is swapped out first, and graphs that no longer exist (closed,
@@ -2293,7 +2329,10 @@ class MainWindow(QMainWindow):
             self._render_graph(graph_id)
         self._refresh_dataset_list()
         self._sync_inspector()
-        self.statusBar().showMessage("Ready", 2000)
+        if message:
+            self.statusBar().showMessage(message, 5000)
+        else:
+            self.statusBar().showMessage("Ready", 2000)
 
     def _ask_transform_parameters(self, datasets, graph_id: str) -> tuple[bool, list | None]:
         """View parameters for incoming data: (accepted, per-dataset rows or None).
@@ -2453,9 +2492,17 @@ class MainWindow(QMainWindow):
         ) and package.messages:
             QMessageBox.warning(self, "Package warnings", "\n".join(package.messages))
 
-    def _collect_artifacts(self):
+    def _collect_artifacts(self, *, update_workspace: bool = True):
+        """Previews, renderer data and the 3-D cameras to save.
+
+        With ``update_workspace`` (a full save) changed cameras are written
+        into the workspace; otherwise (a graph package) they are returned as
+        ``graph_updates`` for the file only, so saving a graph package no
+        longer marks the workspace unsaved (review 2026-12, L4).
+        """
         previews = dict(self.controller.previews)
         renderer_data = dict(self.controller.renderer_data)
+        graph_updates: dict[str, GraphDocument] = {}
         for index in range(self.tabs.count()):
             page = self.tabs.widget(index)
             if isinstance(page, GraphPage):
@@ -2464,7 +2511,12 @@ class MainWindow(QMainWindow):
                     if update:
                         graph = self.controller.workspace.graph(page.graph_id)
                         config = {**graph.renderer_config, **update}
-                        self.controller.update_graph(replace(graph, renderer_config=config))
+                        if config != graph.renderer_config:
+                            changed = replace(graph, renderer_config=config)
+                            if update_workspace:
+                                self.controller.update_graph(changed)
+                            else:
+                                graph_updates[graph.id] = changed
                     previews[page.graph_id] = page.capture_preview()
                     data = page.renderer_data()
                     if data:
@@ -2475,8 +2527,9 @@ class MainWindow(QMainWindow):
             "window_state": base64.b64encode(self.saveState()).decode("ascii"),
             "geometry": base64.b64encode(self.saveGeometry()).decode("ascii"),
         }
-        self.controller.workspace.layout_state = json.dumps(state)
-        return previews, renderer_data
+        if update_workspace:
+            self.controller.workspace.layout_state = json.dumps(state)
+        return previews, renderer_data, graph_updates
 
     def _save(self) -> bool:
         if self.controller.package_path is None:
@@ -2484,8 +2537,16 @@ class MainWindow(QMainWindow):
         return self._save_to(self.controller.package_path)
 
     def _save_workspace_as(self) -> bool:
-        previous = self.user_state.get(LAST_WORKSPACE_PATH_KEY, "")
-        initial_path = str(Path(previous).expanduser()) if previous else "workspace.bernardyn.h5"
+        # The open package, or a name made from the workspace title in the
+        # last workspace's folder: never the previous workspace's own file
+        # name, which Enter plus "Replace?" would overwrite (review L1).
+        if self.controller.package_path is not None:
+            initial_path = str(self.controller.package_path)
+        else:
+            previous = self.user_state.get(LAST_WORKSPACE_PATH_KEY, "")
+            folder = Path(previous).expanduser().parent if previous else Path.home()
+            title = self.controller.workspace.title.strip() or "workspace"
+            initial_path = str(folder / f"{_safe_file_stem(title, 'workspace')}.bernardyn.h5")
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Save workspace package",
@@ -2498,12 +2559,49 @@ class MainWindow(QMainWindow):
         graph = self._current_graph()
         if graph is None:
             return False
-        path, _ = QFileDialog.getSaveFileName(self, "Save graph package", f"{graph.title}.bernardyn.h5", "Bernardyn (*.bernardyn.h5)")
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save graph package",
+            self._export_default(graph.title, ".bernardyn.h5"),
+            "Bernardyn (*.bernardyn.h5)",
+        )
+        if path:
+            self._remember_export_folder(path)
         return bool(path) and self._save_to(path, graph_ids=[graph.id])
+
+    def _export_default(self, title: str, suffix: str) -> str:
+        """Default export path: the last export folder and a name from the title."""
+        stored = self.user_state.get(LAST_EXPORT_FOLDER_KEY, "")
+        folder = Path(stored) if isinstance(stored, str) and stored else Path.home()
+        return str(folder / f"{_safe_file_stem(title, 'graph')}{suffix}")
+
+    def _remember_export_folder(self, path: str | Path) -> None:
+        self.user_state.set(LAST_EXPORT_FOLDER_KEY, str(Path(path).parent))
+        self.user_state.save()
+
+    def _current_graph_title(self) -> str:
+        graph = self._current_graph()
+        return graph.title if graph is not None else "graph"
 
     def _save_to(self, path, graph_ids=None) -> bool:
         target = ensure_package_suffix(path).resolve()
         package_path = self.controller.package_path
+        if (
+            target != Path(path).expanduser().resolve()
+            and target.exists()
+            and target != package_path
+        ):
+            # The dialog's "Replace?" prompt was about the name typed, not
+            # the corrected one (review 2026-12, L17).
+            answer = QMessageBox.question(
+                self,
+                "Replace package",
+                f"{target.name} already exists. Replace it?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
         if graph_ids is not None and package_path is not None and target == package_path.resolve():
             # Saving one graph onto the open workspace file would replace the
             # whole workspace package with that graph, while the window still
@@ -2524,9 +2622,15 @@ class MainWindow(QMainWindow):
         if lock is None:
             return False
         try:
-            previews, renderer_data = self._collect_artifacts()
+            previews, renderer_data, graph_updates = self._collect_artifacts(
+                update_workspace=graph_ids is None
+            )
             saved = self.controller.save(
-                target, graph_ids=graph_ids, previews=previews, renderer_data=renderer_data
+                target,
+                graph_ids=graph_ids,
+                previews=previews,
+                renderer_data=renderer_data,
+                graph_updates=graph_updates,
             )
             if graph_ids is None:
                 self._mark_saved()
@@ -2555,8 +2659,15 @@ class MainWindow(QMainWindow):
         graph = self._current_graph()
         is_3d = bool(graph and graph.renderer_id.startswith("opengl"))
         filter_value = "Images (*.png *.jpg *.jpeg)" if is_3d else "Images (*.png *.jpg *.jpeg *.svg)"
-        path, _ = QFileDialog.getSaveFileName(self, "Export graph image", "graph.png", filter_value)
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export graph image", self._export_default(self._current_graph_title(), ".png"),
+            filter_value,
+        )
         if path:
+            if not Path(path).suffix:
+                # Linux file dialogs do not add the suffix of the filter.
+                path = f"{path}.png"
+            self._remember_export_folder(path)
             try:
                 page.save_image(path)
             except Exception as exc:
@@ -2647,8 +2758,12 @@ class MainWindow(QMainWindow):
         page = self._current_page()
         if not isinstance(page, GraphPage):
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export displayed data", "graph.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export displayed data",
+            self._export_default(self._current_graph_title(), ".csv"), "CSV (*.csv)",
+        )
         if path:
+            self._remember_export_folder(path)
             try:
                 page.export_csv(
                     path, uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id)
@@ -2661,9 +2776,11 @@ class MainWindow(QMainWindow):
         if not isinstance(page, GraphPage):
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export displayed data", "graph.itx", "Igor Text (*.itx)"
+            self, "Export displayed data",
+            self._export_default(self._current_graph_title(), ".itx"), "Igor Text (*.itx)",
         )
         if path:
+            self._remember_export_folder(path)
             try:
                 page.export_itx(
                     path, uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id)
@@ -2672,8 +2789,13 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(self, "Export data", str(exc))
 
     def _export_h5xp(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export canonical data to Igor", "bernardyn_data.h5xp", "Igor HDF5 experiment (*.h5xp)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export canonical data to Igor",
+            self._export_default(self.controller.workspace.title or "bernardyn_data", ".h5xp"),
+            "Igor HDF5 experiment (*.h5xp)",
+        )
         if path:
+            self._remember_export_folder(path)
             try:
                 export_datasets_to_h5xp(path, self.controller.workspace)
             except Exception as exc:
@@ -2820,11 +2942,13 @@ class MainWindow(QMainWindow):
         return True
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        for worker in self._workers:
-            worker.cancelled = True
         if self.files_panel.settings_changed:
             self._save_files_panel_state()
         if self._confirm_discard():
+            # Only once the close is accepted: Close, then Cancel, must not
+            # silently drop a running load (review 2026-12, L2).
+            for worker in self._workers:
+                worker.cancelled = True
             self._release_workspace_lock()
             event.accept()
         else:

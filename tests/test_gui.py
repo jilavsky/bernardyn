@@ -158,7 +158,7 @@ def test_last_workspace_is_remembered_on_save_and_restored(qapp, tmp_path, monke
     package_path = tmp_path / "saved-workspace.bernardyn.h5"
     window = MainWindow()
     window.user_state = UserState(state_path)
-    monkeypatch.setattr(window, "_collect_artifacts", lambda: ({}, {}))
+    monkeypatch.setattr(window, "_collect_artifacts", lambda **_: ({}, {}, {}))
 
     assert window._save_to(package_path)
     assert window.user_state.get("last_workspace_path") == str(package_path.resolve())

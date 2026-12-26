@@ -133,10 +133,18 @@ def dataset_checksum(dataset: Dataset | GenericCurve) -> str:
 
 
 def ensure_package_suffix(path: str | Path) -> Path:
+    """``name.bernardyn.h5`` for any of ``name``, ``name.h5``, ``name.hdf5``
+    or ``name.bernardyn`` (``foo.h5`` used to become ``foo.h5.bernardyn.h5``).
+    """
     result = Path(path).expanduser()
-    if not result.name.lower().endswith(DEFAULT_SUFFIX):
-        result = result.with_name(result.name + DEFAULT_SUFFIX)
-    return result
+    name = result.name
+    if name.lower().endswith(DEFAULT_SUFFIX):
+        return result
+    for partial in (".hdf5", ".h5", ".bernardyn"):
+        if name.lower().endswith(partial) and len(name) > len(partial):
+            name = name[: -len(partial)]
+            break
+    return result.with_name(name + DEFAULT_SUFFIX)
 
 
 def _write_json(parent: h5py.Group, name: str, value: Any) -> None:
