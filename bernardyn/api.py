@@ -64,6 +64,12 @@ class Presentation:
     ``rainbow`` that runs from the first to the last series.  ``x_range`` and
     ``y_range`` are (min, max) in the plotted axis units, e.g. Q in Å⁻¹ for
     I(Q); they fix the axis instead of autoscaling.  None keeps the default.
+
+    Output size: text, line widths and symbols are points on the physical
+    page.  ``dpi`` alone keeps the page (6.5 × 4.5 in by default) and changes
+    the pixel count, so ``dpi=600`` gives a sharper image of the same figure.
+    ``width_px``/``height_px`` set the pixels, and the page becomes
+    ``pixels / dpi`` inches (text then looks smaller on a larger page).
     """
 
     title: str | None = None
@@ -540,17 +546,14 @@ class PlotService:
             graph = replace(
                 graph, **{name: replace(axis, minimum=value[0], maximum=value[1], auto_range=False)}
             )
-        width_px = presentation.width_px or graph.width_px
-        height_px = presentation.height_px or graph.height_px
-        dpi = presentation.dpi or graph.dpi
+        graph = graph.with_output_size(
+            width_px=presentation.width_px,
+            height_px=presentation.height_px,
+            dpi=presentation.dpi,
+        )
         graph = replace(
             graph,
             title=presentation.title or graph.title,
-            width_px=width_px,
-            height_px=height_px,
-            width_in=width_px / dpi,
-            height_in=height_px / dpi,
-            dpi=dpi,
             renderer_config={
                 **graph.renderer_config,
                 "recipe": {"id": recipe.id, "version": recipe.version},

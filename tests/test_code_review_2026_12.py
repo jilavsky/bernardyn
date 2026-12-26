@@ -573,3 +573,18 @@ def test_m22_hdf5_intensity_unit_follows_the_file(tmp_path, units):
     dataset = sources.load_location(location, q_unit="1/A").to_dataset()
     assert dataset.intensity_unit == (units or "arb")
     assert dataset.metadata.get("intensity_unit_missing", False) is (units is None)
+
+
+# ------------------------------------------------ M16 DPI override
+
+
+def test_m16_dpi_alone_keeps_the_physical_page():
+    from bernardyn.core.models import GraphDocument
+
+    graph = GraphDocument()  # 6.5 x 4.5 in, 1950 x 1350 px, 300 dpi
+    sharper = graph.with_output_size(dpi=600)
+    assert (sharper.width_in, sharper.height_in) == (6.5, 4.5)
+    assert (sharper.width_px, sharper.height_px) == (3900, 2700)
+    sized = graph.with_output_size(width_px=1600, height_px=1000, dpi=250)
+    assert (sized.width_in, sized.height_in) == (6.4, 4.0)
+    assert graph.with_output_size() is graph

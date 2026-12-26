@@ -606,6 +606,41 @@ class GraphDocument:
     def replace_series(self, series: Iterable[SeriesView]) -> GraphDocument:
         return replace(self, series=tuple(series))
 
+    def with_output_size(
+        self,
+        *,
+        width_px: int | None = None,
+        height_px: int | None = None,
+        dpi: int | None = None,
+    ) -> GraphDocument:
+        """The graph with an overridden output size, as the API and MCP apply it.
+
+        Sizes are points on the physical page, so a DPI given alone keeps the
+        page (``width_in``/``height_in``) and recomputes the pixels, as the
+        inspector does: ``dpi=600`` doubles the pixels of a 300 dpi graph.
+        When pixels are given, the page becomes ``pixels / dpi`` inches.
+        """
+        output_dpi = dpi or self.dpi
+        if width_px is None and height_px is None:
+            if dpi is None:
+                return self
+            return replace(
+                self,
+                width_px=max(100, round(self.width_in * output_dpi)),
+                height_px=max(100, round(self.height_in * output_dpi)),
+                dpi=output_dpi,
+            )
+        width = width_px or self.width_px
+        height = height_px or self.height_px
+        return replace(
+            self,
+            width_px=width,
+            height_px=height,
+            width_in=width / output_dpi,
+            height_in=height / output_dpi,
+            dpi=output_dpi,
+        )
+
 
 @dataclass(frozen=True)
 class PlotSeries:

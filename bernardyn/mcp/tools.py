@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from typing import Any
 
 from bernardyn.api import (
@@ -232,17 +232,7 @@ def export_plot(
     graph = controller.workspace.graph(graph_id)
     if graph.id in loaded.read_only_graphs:
         raise PermissionError("cannot export a graph whose canonical data failed validation")
-    width = width_px or graph.width_px
-    height = height_px or graph.height_px
-    output_dpi = dpi or graph.dpi
-    graph = replace(
-        graph,
-        width_px=width,
-        height_px=height,
-        width_in=width / output_dpi,
-        height_in=height / output_dpi,
-        dpi=output_dpi,
-    )
+    graph = graph.with_output_size(width_px=width_px, height_px=height_px, dpi=dpi)
     render_2d_image(graph, controller.snapshots.get(graph.id, {}), destination)
     return {
         "graph_id": graph.id,
