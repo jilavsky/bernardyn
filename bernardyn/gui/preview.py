@@ -18,6 +18,7 @@ from bernardyn.gui.graph_page import GraphPage
 from bernardyn.gui.workers import (
     PreviewLoadWorker,
 )
+from bernardyn.io.access import preload_readers
 from bernardyn.io.result_batch import IQ_KIND
 
 __all__ = [
@@ -98,6 +99,7 @@ class PreviewMixin:
         worker.signals.loaded.connect(self._preview_loaded)
         worker.signals.failed.connect(self._preview_failed)
         self._preview_worker = worker
+        preload_readers()  # first imports on the GUI thread, never in a worker
         panel.show_message(f"Preview: loading {Path(path).name}…")
         self.thread_pool.start(worker)
 

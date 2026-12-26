@@ -19,12 +19,51 @@ import threading
 from collections.abc import Callable
 from typing import ParamSpec, TypeVar
 
-__all__ = ["SOURCE_ACCESS_LOCK", "serialized"]
+__all__ = ["READER_MODULES", "SOURCE_ACCESS_LOCK", "preload_readers", "serialized"]
 
 SOURCE_ACCESS_LOCK = threading.RLock()
 
 P = ParamSpec("P")
 R = TypeVar("R")
+
+
+#: pyIrena modules the readers import on first use.  Some pull in SciPy
+#: (pyIrena Modeling imports scipy.stats).
+READER_MODULES = (
+    "pyirena.io",
+    "pyirena.io.hdf5",
+    "pyirena.io.results",
+    "pyirena.io.schema",
+    "pyirena.io.nxcansas_sizes",
+    "pyirena.io.nxcansas_modeling",
+    "pyirena.io.nxcansas_simple_fits",
+    "pyirena.io.nxcansas_waxs_peakfit",
+    "pyirena.io.nxcansas_carbon_fit",
+)
+_preloaded = False
+
+
+def preload_readers() -> None:
+    """Import the reader modules now, on the calling (GUI) thread.
+
+    The first import of SciPy's extension modules in a background thread,
+    while the GUI thread runs Qt's event loop, crashed the process
+    (segmentation fault, seen when importing saved results).  The GUI calls
+    this before it starts any background read, so worker threads only use
+    modules that are already imported.  Cheap after the first call; a module
+    that is missing (older pyIrena) is skipped, its reader reports that.
+    """
+    global _preloaded
+    if _preloaded:
+        return
+    import importlib
+
+    for name in READER_MODULES:
+        try:
+            importlib.import_module(name)
+        except Exception:  # an optional reader; its use reports the problem
+            continue
+    _preloaded = True
 
 
 def serialized(function: Callable[P, R]) -> Callable[P, R]:

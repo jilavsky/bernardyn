@@ -33,6 +33,7 @@ from bernardyn.gui.workers import (
     BackgroundJob,
     SourceLoadWorker,
 )
+from bernardyn.io.access import preload_readers
 
 __all__ = [
     "LoadingMixin",
@@ -171,6 +172,7 @@ class LoadingMixin:
             "error_fraction": error_fraction,
         }
         self._load_batches[batch_id] = batch
+        preload_readers()  # first imports on the GUI thread, never in a worker
         for ordinal, location in enumerate(locations):
             worker = SourceLoadWorker(
                 self.controller,
@@ -367,6 +369,7 @@ class LoadingMixin:
         return True, [values[dataset.id] for dataset in datasets]
 
     def _start_job(self, work, on_done, label: str) -> BackgroundJob:
+        preload_readers()  # first imports on the GUI thread, never in a worker
         job = BackgroundJob(work, on_done, label)
         job.signals.done.connect(self._job_done)
         job.signals.failed.connect(self._job_failed)

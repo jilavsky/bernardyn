@@ -48,7 +48,7 @@ from bernardyn.gui._qt import (
     Signal,
 )
 from bernardyn.gui.widgets import ScientificSpinBox, color_swatch_qss
-from bernardyn.io.access import SOURCE_ACCESS_LOCK
+from bernardyn.io.access import SOURCE_ACCESS_LOCK, preload_readers
 from bernardyn.io.file_browser import (
     DEFAULT_SORT_INDEX,
     FILE_TYPE_CHOICES,
@@ -532,6 +532,7 @@ class DataSelectorWidget(QWidget):
             return True
         in_flight = {path for worker in self._read_jobs.values() for path in worker.paths}
         if queue := [Path(path) for path in paths if Path(path) in unread - in_flight]:
+            preload_readers()  # first imports on the GUI thread, never in a worker
             self._read_generation += 1
             worker = _FileReadWorker(
                 self._read_generation, queue, self._discover, self._discover_results
