@@ -34,6 +34,8 @@ behavior changes.
 
 ### Added
 
+- **Open symbols and more shapes**: a **Filled** checkbox (uncheck for outline
+  symbols), triangles in four directions, pentagon, hexagon, star and cross.
 - **Free legend position**: a dragged legend keeps its place, saved with the
   graph and used in exports; choosing a corner puts it back.
 - **View parameters in the inspector**: each series' I₀ and Rg (dimensionless

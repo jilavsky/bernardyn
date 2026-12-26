@@ -341,6 +341,9 @@ class SeriesStyle:
     error_cap_size: float = 0.5
     error_color: RGBA = (90, 90, 90, 180)
     error_width: float = 1.0
+    # False draws the symbol as an outline only (open symbol, TODO N09).
+    # Added in 1.4; older versions keep it as an extra and draw it filled.
+    symbol_filled: bool = True
     # Fields written by a newer Bernardyn that this version does not know.
     # They are kept, and written back unchanged, so an older reader never
     # strips a newer reader's settings.  See ``split_known_fields``.

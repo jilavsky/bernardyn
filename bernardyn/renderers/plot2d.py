@@ -337,6 +337,9 @@ class PublicationAxisItem(pg.AxisItem):
         return [(None, labelled), (None, [v for v in minor if round(v, 9) not in taken])]
 
 
+#: Outline width of open symbols, in points.
+OPEN_SYMBOL_WIDTH_PT = 1.0
+
 #: Quality of exported JPEG images (Qt's default is about 75).
 JPEG_QUALITY = 95
 
@@ -1315,11 +1318,10 @@ class Plot2DWidget(pg.PlotWidget):
             pen=None,
             symbol=symbol,
             symbolSize=style.symbol_size,
-            symbolPen=pg.mkPen(_color(style.color, style.opacity)),
-            symbolBrush=pg.mkBrush(_color(style.color, style.opacity)),
             connect="finite",
         )
         item.opts["legend_symbol_size"] = graph.legend.symbol_size
+        self._style_symbol(series_id, item, style)
         self._style_series_sizes(series_id, item, style)
         plot.addItem(item)
         self._curve_items[series_id] = item
@@ -1355,6 +1357,18 @@ class Plot2DWidget(pg.PlotWidget):
             ("symbol", series_id), item.setSymbolSize, style.symbol_size, on_export=False
         )
 
+    def _style_symbol(self, series_id: str, item: pg.PlotDataItem, style: SeriesStyle) -> None:
+        """Filled symbols as before; open ones as a 1 pt outline (TODO N09)."""
+        color = _color(style.color, style.opacity)
+        key = ("symbol_pen", series_id)
+        if style.symbol_filled:
+            self._device_sizes.pop(key, None)
+            item.setSymbolPen(pg.mkPen(color))
+            item.setSymbolBrush(pg.mkBrush(color))
+        else:
+            item.setSymbolBrush(pg.mkBrush(None))
+            self._scaled_pen(key, item.setSymbolPen, color, OPEN_SYMBOL_WIDTH_PT)
+
     def apply_graph(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
         """Refresh the plot for ``graph``, restyling in place where possible.
 
@@ -1372,9 +1386,8 @@ class Plot2DWidget(pg.PlotWidget):
             style = view.style
             symbol = None if style.symbol in (None, "none") else style.symbol
             item.setSymbol(symbol)
+            self._style_symbol(view.id, item, style)
             self._style_series_sizes(view.id, item, style)
-            item.setSymbolPen(pg.mkPen(_color(style.color, style.opacity)))
-            item.setSymbolBrush(pg.mkBrush(_color(style.color, style.opacity)))
             for index, error in enumerate(self._error_items.get(view.id, [])):
                 self._scaled_error_pen(view.id, index, error, style)
         # Legend swatches read the curve's pen/symbol when painted, but nothing

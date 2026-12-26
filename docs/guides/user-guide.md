@@ -223,6 +223,8 @@ is also covered there).
   unit (I₀ in the data's intensity unit, Rg in Å) and where it came from
   (the file's pyIrena Simple Fits result, the data's metadata, or entered).
   Edit a value to change it for that series only.
+- Symbols: circle, square, four triangles, diamond, pentagon, hexagon, star,
+  plus and cross; uncheck **Filled** for open symbols (a 1 pt outline).
 - With several rows selected, a style, colour, multiplier, offset or Q-range
   edit is applied to all of them as one Undo step. Only the value you change
   is set: changing the line width keeps each series' symbol and colour. The

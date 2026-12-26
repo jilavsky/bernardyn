@@ -328,3 +328,29 @@ def test_legend_offset_survives_save_and_old_documents_open(tmp_path):
     del data["legend"]["offset"]  # a document from before the field existed
     assert GraphDocument.from_dict(data).legend.offset is None
     assert LegendSpec(offset=(float("nan"), 1)).offset is None
+
+
+def test_open_symbols_and_more_shapes(window, qapp):
+    """TODO N09: open symbols (outline only) and more shapes."""
+    from dataclasses import replace
+
+    from bernardyn.gui._qt import Qt
+
+    graph_id = _window_with_curve(window)
+    inspector = window.inspector
+    assert inspector.symbol.findData("star") >= 0 and inspector.symbol.findData("x") >= 0
+    assert inspector.symbol.findData("t1") >= 0
+    inspector.symbol.setCurrentIndex(inspector.symbol.findData("star"))
+    inspector.symbol_filled.setChecked(False)
+    style = window.controller.workspace.graph(graph_id).series[0].style
+    assert style.symbol == "star" and style.symbol_filled is False
+    item = next(iter(window._current_page().renderer._curve_items.values()))
+    assert item.opts["symbol"] == "star"
+    assert item.opts["symbolBrush"].style() == Qt.BrushStyle.NoBrush
+    graph = window.controller.workspace.graph(graph_id)
+    data = graph.to_dict()
+    del data["series"][0]["style"]["symbol_filled"]  # an older document
+    assert replace(graph).series[0].style.symbol_filled is False
+    from bernardyn.core.models import GraphDocument
+
+    assert GraphDocument.from_dict(data).series[0].style.symbol_filled is True

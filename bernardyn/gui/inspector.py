@@ -457,13 +457,23 @@ class InspectorWidget(QScrollArea):
         for label, value in (
             ("Circle", "o"),
             ("Square", "s"),
-            ("Triangle", "t"),
+            ("Triangle ▼", "t"),
+            ("Triangle ▲", "t1"),
+            ("Triangle ▶", "t2"),
+            ("Triangle ◀", "t3"),
             ("Diamond", "d"),
-            ("Plus", "+"),
+            ("Pentagon", "p"),
+            ("Hexagon", "h"),
+            ("Star", "star"),
+            ("Plus +", "+"),
+            ("Cross ×", "x"),
             ("None", "none"),
         ):
             self.symbol.addItem(label, value)
         self.symbol.currentIndexChanged.connect(self._edit_style)
+        self.symbol_filled = QCheckBox("Filled", group)
+        self.symbol_filled.setToolTip("Uncheck for open symbols (outline only).")
+        self.symbol_filled.toggled.connect(self._edit_style)
         self.symbol_size = self._double(0, 50, 6)
         self.symbol_size.valueChanged.connect(lambda _: self._schedule_live_edit(self._edit_style))
         self.symbol_size.editingFinished.connect(lambda: self._finish_live_edit(self._edit_style))
@@ -533,6 +543,7 @@ class InspectorWidget(QScrollArea):
         form.addRow(
             "Symbol:", self._paired_row("Type", self.symbol, "Size", self.symbol_size, group)
         )
+        form.addRow("", self.symbol_filled)
         form.addRow("Opacity:", self.opacity)
         form.addRow(
             "Show errors:",
@@ -577,6 +588,7 @@ class InspectorWidget(QScrollArea):
             self.line_width,
             self.symbol,
             self.symbol_size,
+            self.symbol_filled,
             self.opacity,
             self.show_y_error_bars,
             self.show_x_error_bars,
@@ -882,6 +894,7 @@ class InspectorWidget(QScrollArea):
         ("line_style", "line style", lambda s: s.style.line_style),
         ("line_width", "line width", lambda s: s.style.line_width),
         ("symbol", "symbol", lambda s: s.style.symbol),
+        ("symbol_filled", "filled symbols", lambda s: s.style.symbol_filled),
         ("symbol_size", "symbol size", lambda s: s.style.symbol_size),
         ("opacity", "opacity", lambda s: s.style.opacity),
         (
@@ -1199,6 +1212,7 @@ class InspectorWidget(QScrollArea):
         self.line_width.setValue(style.line_width)
         self.symbol.setCurrentIndex(max(0, self.symbol.findData(style.symbol or "none")))
         self.symbol_size.setValue(style.symbol_size)
+        self.symbol_filled.setChecked(style.symbol_filled)
         self.opacity.setValue(style.opacity)
         self.show_y_error_bars.setChecked(style.show_error_bars and style.show_y_error_bars)
         self.show_x_error_bars.setChecked(style.show_error_bars and style.show_x_error_bars)
@@ -1355,6 +1369,7 @@ class InspectorWidget(QScrollArea):
             line_width=self.line_width.value(),
             symbol=None if self.symbol.currentData() == "none" else self.symbol.currentData(),
             symbol_size=self.symbol_size.value(),
+            symbol_filled=self.symbol_filled.isChecked(),
             opacity=self.opacity.value(),
             show_error_bars=(
                 self.show_y_error_bars.isChecked() or self.show_x_error_bars.isChecked()
