@@ -102,7 +102,7 @@ from bernardyn.gui.workers import (  # noqa: F401
     WorkerSignals,
 )
 from bernardyn.gui.workspace_lock import WorkspaceLockMixin
-from bernardyn.io.container import ensure_package_suffix, load_package
+from bernardyn.io.container import ensure_package_suffix, is_package, load_package
 from bernardyn.io.igor import export_datasets_to_h5xp
 from bernardyn.io.result_batch import ResultBatch, load_result_batch, survey_results
 from bernardyn.renderers import builtin_renderers
@@ -190,6 +190,8 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("Bernardyn")
         self.resize(1500, 900)
+        # Packages and data files can be dropped anywhere on the window.
+        self.setAcceptDrops(True)
         self.controller = ApplicationController()
         self.renderers = builtin_renderers()
         # Source files load one at a time.  h5py already serializes HDF5 calls,
@@ -1592,11 +1594,55 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             )
         return new_graph_ids, joined
 
+    @property
+    def is_pristine(self) -> bool:
+        """An unsaved, untouched window with no data: a package can open here."""
+        return (
+            self.workspace_path is None
+            and not self.controller.workspace.dirty
+            and not self.controller.workspace.datasets
+        )
+
+    def open_package_here_or_new(self, path: Path) -> None:
+        """Open a dropped or system-opened package (TODO N03).
+
+        In this window when it is pristine, otherwise in a new window (or the
+        window that already has it), so nothing unsaved is put at risk.
+        """
+        if self.is_pristine:
+            self.open_workspace(path)
+        else:
+            self.openWorkspaceRequested.emit(Path(path))
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802 - Qt API
+        urls = event.mimeData().urls() if event.mimeData().hasUrls() else []
+        paths = [Path(url.toLocalFile()) for url in urls if url.isLocalFile()]
+        if not paths:
+            super().dropEvent(event)
+            return
+        event.acceptProposedAction()
+        if event.mimeData().hasFormat(FILE_BROWSER_MIME_TYPE):
+            self._add_from_files_panel(paths)
+        else:
+            self._dropped_data_paths(paths)
+
     def _dropped_data_paths(self, dropped: list[Path]) -> None:
-        """Open dropped files/folders through the normal profile-aware importer."""
+        """Open dropped packages as workspaces; import other files and folders as data."""
         paths = [path for path in dropped if path.exists()]
         if not paths:
             self.statusBar().showMessage("No accessible files or folders were dropped.", 5000)
+            return
+        packages = [path for path in paths if is_package(path)]
+        for package in packages:
+            self.open_package_here_or_new(package)
+        paths = [path for path in paths if path not in packages]
+        if not paths:
             return
         files_by_folder: dict[Path, list[Path]] = {}
         folders: list[Path] = []

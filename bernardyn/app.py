@@ -11,9 +11,10 @@ from pathlib import Path
 
 from bernardyn import __version__
 from bernardyn.gui import raised_buttons
-from bernardyn.gui._qt import QApplication, Qt, QTimer
+from bernardyn.gui._qt import QApplication, QEvent, QObject, Qt, QTimer
 from bernardyn.gui.icon import set_app_icon
 from bernardyn.gui.main_window import MainWindow
+from bernardyn.io.container import is_package
 from bernardyn.state import user_folder
 
 __all__ = [
@@ -26,11 +27,30 @@ __all__ = [
 ]
 
 
+class _FileOpenFilter(QObject):
+    """Receives macOS "open this file" events (double-click, Open With, Dock drop)."""
+
+    def __init__(self, manager: WorkspaceWindowManager) -> None:
+        super().__init__()
+        self.manager = manager
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        if event.type() == QEvent.Type.FileOpen:
+            path = event.file() or event.url().toLocalFile()
+            if path:
+                self.manager.open_files([path])
+                return True
+        return False
+
+
 class WorkspaceWindowManager:
     """Own every top-level window in this process and route workspace opens."""
 
     def __init__(self) -> None:
         self.windows: list[MainWindow] = []
+        #: Set once a file arrives from the command line or the system, so
+        #: the last workspace is not also reopened at startup.
+        self.files_requested = False
 
     def _make_window(self) -> MainWindow:
         window = MainWindow()
@@ -55,6 +75,49 @@ class WorkspaceWindowManager:
         window = self._make_window()
         window.show()
         return window
+
+    def open_files(self, paths) -> None:
+        """Open packages and data files handed over by the system (TODO N03).
+
+        Packages open in a pristine window, the window that already has them,
+        or a new window; other files are imported into the active window like
+        a drop.
+        """
+        paths = [Path(path).expanduser() for path in paths]
+        paths = [path for path in paths if path.exists()]
+        if not paths:
+            return
+        self.files_requested = True
+        data = []
+        for path in paths:
+            if is_package(path):
+                target = path.resolve()
+                if any(window.workspace_path == target for window in self.windows):
+                    self.open_workspace(target)
+                    continue
+                pristine = next((window for window in self.windows if window.is_pristine), None)
+                if pristine is not None:
+                    self._activate(pristine)
+                    pristine.open_workspace(target)
+                else:
+                    self.open_workspace(target)
+            else:
+                data.append(path)
+        if data:
+            window = self._active_window() or self.new_window()
+            self._activate(window)
+            window._dropped_data_paths(data)
+
+    def _active_window(self) -> MainWindow | None:
+        active = QApplication.activeWindow()
+        if isinstance(active, MainWindow) and active in self.windows:
+            return active
+        return self.windows[-1] if self.windows else None
+
+    def restore_last_workspace(self, window: MainWindow) -> None:
+        """Reopen the last workspace, unless files were opened at startup."""
+        if not self.files_requested and window in self.windows:
+            window.restore_last_workspace()
 
     def open_workspace(self, path: str | Path) -> MainWindow | None:
         target = Path(path).expanduser().resolve()
@@ -178,11 +241,22 @@ def main(argv: list[str] | None = None) -> int:
     raised_buttons.install(app)  # shared raised-button look (vendored from pyIrena)
     set_app_icon(app)  # Dock / taskbar / title-bar icon for every workspace window
     windows = WorkspaceWindowManager()
+    file_open_filter = _FileOpenFilter(windows)
+    app.installEventFilter(file_open_filter)
     window = windows.new_window()
+    # Packages or data files named on the command line (or by a file
+    # association) open instead of the last workspace.
+    files = [arg for arg in args if not arg.startswith("-") and Path(arg).exists()]
+    if files:
+        QTimer.singleShot(0, lambda: windows.open_files(files))
     # Run after the window is visible so a stored dock layout can be restored
-    # along with the saved workspace.
-    QTimer.singleShot(0, window.restore_last_workspace)
-    return app.exec()
+    # along with the saved workspace.  On macOS a double-clicked package
+    # arrives as a FileOpen event just after start; wait for it briefly.
+    delay = 300 if sys.platform == "darwin" else 0
+    QTimer.singleShot(delay, lambda: windows.restore_last_workspace(window))
+    exit_code = app.exec()
+    app.removeEventFilter(file_open_filter)
+    return exit_code
 
 
 if __name__ == "__main__":

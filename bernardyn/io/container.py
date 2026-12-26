@@ -30,6 +30,7 @@ from bernardyn.core.models import (
     json_value,
     new_id,
 )
+from bernardyn.io.access import SOURCE_ACCESS_LOCK
 
 __all__ = [
     "DEFAULT_SUFFIX",
@@ -46,6 +47,7 @@ __all__ = [
     "array_checksum",
     "dataset_checksum",
     "ensure_package_suffix",
+    "is_package",
     "environment_manifest",
     "import_graphs",
     "load_package",
@@ -280,6 +282,25 @@ def _check_no_external_links(handle: h5py.File) -> None:
         raise PackageValidationError(
             "external HDF5 links are not permitted: " + ", ".join(external)
         )
+
+
+def is_package(path: str | Path) -> bool:
+    """Whether *path* is a Bernardyn graph package, by its format attribute.
+
+    Cheap enough for drops and file-open events: reads one root attribute.
+    Any read failure means "not a package" (the caller treats the file as data).
+    """
+    candidate = Path(path)
+    if not candidate.is_file() or candidate.suffix.lower() not in (".h5", ".hdf5"):
+        return False
+    try:
+        with SOURCE_ACCESS_LOCK, h5py.File(candidate, "r") as handle:
+            magic = handle.attrs.get("bernardyn_format", "")
+    except (OSError, KeyError, ValueError):
+        return False
+    if isinstance(magic, bytes):
+        magic = magic.decode("utf-8", errors="replace")
+    return magic == FORMAT_MAGIC
 
 
 def _validate_structure(handle: h5py.File) -> None:

@@ -368,6 +368,14 @@ window, or to bring its existing window to the front. **File → New window**
 opens a blank workspace, and **Open workspace in new window…** opens a chosen
 package alongside the current one.
 
+A package can also be opened by dropping it anywhere on the window, or from
+the command line (`bernardyn sample.bernardyn.h5`); on macOS also by
+double-click or **Open With** when Bernardyn is the chosen application. It
+opens in the current window when that window is new and empty, otherwise in
+its own window (or the window that already has it), so nothing unsaved is
+replaced. Dropped data files and folders are imported into the current graph
+as before. A package named at start-up opens instead of the last workspace.
+
 Several different workspace packages can be edited at once. Bernardyn locks a
 package for the lifetime of its editing window, including across separate app
 processes, so the same package cannot be silently edited and saved from two

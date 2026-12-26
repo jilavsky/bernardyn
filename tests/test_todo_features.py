@@ -51,3 +51,68 @@ def test_use_zoom_stores_the_view_as_fixed_limits(window):
     assert graph.y_axis.minimum == pytest.approx(100) and graph.y_axis.maximum == pytest.approx(1e4)
     window.undo_stack.undo()
     assert window.controller.workspace.graph(graph_id).x_axis.auto_range
+
+
+def _saved_package(tmp_path, name="ws.bernardyn.h5"):
+    from bernardyn.core.controller import ApplicationController
+
+    controller = ApplicationController()
+    controller.add_dataset(_curve(), graph_id=controller.workspace.graphs[0].id)
+    return controller.save(tmp_path / name)
+
+
+def test_is_package_reads_the_format_attribute(tmp_path):
+    import h5py
+
+    from bernardyn.io.container import is_package
+
+    package = _saved_package(tmp_path)
+    data = tmp_path / "data.h5"
+    with h5py.File(data, "w") as handle:
+        handle["q"] = [1.0, 2.0]
+    (tmp_path / "broken.h5").write_bytes(b"not hdf5")
+    assert is_package(package)
+    assert not is_package(data)
+    assert not is_package(tmp_path / "broken.h5")
+    assert not is_package(tmp_path / "missing.h5")
+
+
+def test_dropped_package_opens_in_a_pristine_window_else_a_new_one(window, tmp_path):
+    """TODO N03: a package dropped on the window opens as a workspace."""
+    package = _saved_package(tmp_path)
+    requested = []
+    window.openWorkspaceRequested.connect(requested.append)
+
+    window._dropped_data_paths([package])
+    assert window.workspace_path == package.resolve()
+    assert not requested
+
+    window.controller.workspace.dirty = True  # no longer pristine
+    other = _saved_package(tmp_path, "other.bernardyn.h5")
+    window._dropped_data_paths([other])
+    assert requested == [other]
+    assert window.workspace_path == package.resolve()
+
+
+def test_command_line_package_opens_instead_of_the_last_workspace(qapp, tmp_path, monkeypatch):
+    from bernardyn.app import WorkspaceWindowManager
+    from bernardyn.gui import main_window
+
+    for name in ("warning", "critical", "information"):
+        monkeypatch.setattr(main_window.QMessageBox, name, staticmethod(lambda *a, **k: None))
+    package = _saved_package(tmp_path)
+    manager = WorkspaceWindowManager()
+    first = manager.new_window()
+    restored = []
+    monkeypatch.setattr(first, "restore_last_workspace", lambda: restored.append(True))
+
+    manager.open_files([str(package)])
+    manager.restore_last_workspace(first)
+
+    assert first.workspace_path == package.resolve()
+    assert restored == []  # the last workspace is not reopened over it
+    manager.open_files([str(package)])  # already open: same window, no new one
+    assert len(manager.windows) == 1
+    for created in list(manager.windows):
+        created.controller.workspace.dirty = False
+        created.close()
