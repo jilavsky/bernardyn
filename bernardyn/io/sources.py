@@ -835,8 +835,8 @@ class TextSourceAdapter:
         """
         fields = line.split(delimiter) if delimiter is not None else line.split()
         values = []
-        for field in fields:
-            text = field.strip().replace("D", "E").replace("d", "e")
+        for item in fields:
+            text = item.strip().replace("D", "E").replace("d", "e")
             if delimiter == ";":
                 text = text.replace(",", ".")
             values.append(float(text))
