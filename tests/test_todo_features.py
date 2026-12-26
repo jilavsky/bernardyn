@@ -675,3 +675,30 @@ def test_one_compatibility_rule_for_add_copy_move_and_replace():
         controller.replace_series_datasets(iq_graph, [sample_view.id], [_residual("r2")])
     assert replacement_incompatibility(_curve("a"), _curve("b")) is None
     assert incompatibility(GraphDocument(), {}, [_distribution(), _curve()]) is not None
+
+
+def test_presets_colour_a_result_files_curves_alike(window):
+    """TODO §4: recolour by sample/result group (data, fit, components one colour)."""
+    from pathlib import Path
+
+    fixture = Path(__file__).parents[1] / "testData" / "Al_Mg_Si__40C_0min_0498.h5"
+    if not fixture.is_file():
+        pytest.skip("testData fixture is not available")
+    graph_id = _window_with_curve(window, _curve("plain"))
+    window._import_result_selection([fixture], {"unified_fit": ("iq",)})
+    window.wait_for_jobs()
+    graph = window.controller.workspace.graph(graph_id)
+    assert len(graph.series) >= 3  # plain curve, measured data and the fit
+
+    window._apply_series_preset("color")
+    graph = window.controller.workspace.graph(graph_id)
+    colours = [view.style.color for view in graph.series]
+    assert len(set(colours[1:])) == 1  # the file's data and fit share a colour
+    assert colours[0] != colours[1]
+
+    window._apply_series_preset("rainbow")  # a scale spans the two groups
+    from bernardyn.core.colorscales import sample_scale
+
+    graph = window.controller.workspace.graph(graph_id)
+    assert graph.series[0].style.color == sample_scale("rainbow", 2)[0]
+    assert {view.style.color for view in graph.series[1:]} == {sample_scale("rainbow", 2)[1]}

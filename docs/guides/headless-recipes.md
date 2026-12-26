@@ -70,7 +70,8 @@ Presentation(
 ```
 
 A continuous scale (`rainbow`, `turbo`, `spectral`, `viridis`) runs from the
-first input to the last, so pass an ordered series in that order.
+first input to the last, so pass an ordered series in that order. Curves of one
+saved result file (data, fit, components) share a colour.
 `ScatteringInput(..., label="40 °C")` sets one curve's legend text.
 For text data, which state no Q unit and may lack uncertainties,
 `ScatteringInput(..., q_unit="1/nm", error_fraction=0.03)` sets them per

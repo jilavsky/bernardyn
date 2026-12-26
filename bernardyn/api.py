@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from bernardyn.core.colorscales import SERIES_PRESETS, apply_series_preset
+from bernardyn.core.colorscales import SERIES_PRESETS, apply_series_preset, series_groups
 from bernardyn.core.controller import PALETTE, ApplicationController
 from bernardyn.core.models import AxisSpec, Dataset, GenericCurve, GraphDocument, PlotSeries
 from bernardyn.core.units import axis_label
@@ -673,7 +673,12 @@ class PlotService:
             }
         if presentation.series_preset is not None:
             graph = graph.replace_series(
-                apply_series_preset(graph.series, presentation.series_preset, PALETTE)
+                apply_series_preset(
+                    graph.series,
+                    presentation.series_preset,
+                    PALETTE,
+                    series_groups(graph.series, controller.workspace.datasets),
+                )
             )
         if presentation.show_legend is not None:
             graph = replace(graph, legend=replace(graph.legend, visible=presentation.show_legend))

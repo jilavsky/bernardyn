@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from bernardyn import __version__
-from bernardyn.core.colorscales import COLOR_SCALES, apply_series_preset
+from bernardyn.core.colorscales import COLOR_SCALES, apply_series_preset, series_groups
 from bernardyn.core.compatibility import fits_graph
 from bernardyn.core.controller import (
     PALETTE,
@@ -2399,7 +2399,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             return
         # Continuous scales span first to last series, so they are sampled for
         # the current series count (re-apply the preset after adding data).
-        changed = apply_series_preset(graph.series, preset, PALETTE)
+        # One colour per sample: a file's data, fit and components alike.
+        groups = series_groups(graph.series, self.controller.workspace.datasets)
+        changed = apply_series_preset(graph.series, preset, PALETTE, groups)
         after = graph.replace_series(changed)
         self._push_edit(
             GraphEditCommand(self, graph, after, False, "Apply series preset"), "Series preset"

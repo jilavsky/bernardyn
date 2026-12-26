@@ -249,6 +249,11 @@ is also covered there).
   parameters …).
 - Symbols: circle, square, four triangles, diamond, pentagon, hexagon, star,
   plus and cross; uncheck **Filled** for open symbols (a 1 pt outline).
+- **Graph → Series presets** recolours the whole graph: **Color** (eight
+  cycling colours), **Black and white** (line styles and symbols), or a
+  continuous scale (rainbow, turbo, spectral, viridis) from the first curve
+  to the last. The curves of one saved pyIrena result file (its data, fit
+  and components) get one colour, so each sample stays recognisable.
 - With several rows selected, a style, colour, multiplier, offset or Q-range
   edit is applied to all of them as one Undo step. Only the value you change
   is set: changing the line width keeps each series' symbol and colour. The

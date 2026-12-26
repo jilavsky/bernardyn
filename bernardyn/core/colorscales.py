@@ -8,12 +8,13 @@ Pure Python: no numpy, Qt or matplotlib.
 from __future__ import annotations
 
 import colorsys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
-from bernardyn.core.models import SeriesView
+from bernardyn.core.models import Dataset, GenericCurve, SeriesView
 
 __all__ = [
+    "series_groups",
     "COLOR_SCALES",
     "Color",
     "SERIES_PRESETS",
@@ -101,8 +102,33 @@ _BW_LINES = ("solid", "dash", "dot", "dash-dot")
 _BW_SYMBOLS = ("o", "s", "t", "d", "+")
 
 
+def series_groups(
+    series: Sequence[SeriesView], datasets: Mapping[str, Dataset | GenericCurve]
+) -> list[str]:
+    """A group per series, so presets colour one sample's curves alike (TODO §4).
+
+    Curves from one saved pyIrena result file (its data, fit, components and
+    residuals, which carry ``bernardyn_result`` metadata) form one group;
+    every other curve is its own group, even when several come from one file.
+    """
+    groups = []
+    for view in series:
+        dataset = datasets.get(view.dataset_id)
+        provenance = dict(getattr(dataset, "provenance", {}) or {})
+        metadata = getattr(dataset, "metadata", {}) or {}
+        source = provenance.get("source_path")
+        if source and "bernardyn_result" in metadata:
+            groups.append(f"result:{source}")
+        else:
+            groups.append(f"series:{view.id}")
+    return groups
+
+
 def apply_series_preset(
-    series: Sequence[SeriesView], preset: str, palette: Sequence[Color]
+    series: Sequence[SeriesView],
+    preset: str,
+    palette: Sequence[Color],
+    groups: Sequence[str] | None = None,
 ) -> list[SeriesView]:
     """Restyle ``series`` with one Series presets choice, in series order.
 
@@ -111,17 +137,27 @@ def apply_series_preset(
     symbol-only series stays symbol-only); a continuous scale is sampled
     over the visible series, so the visible curves span it, and must be
     re-applied after series are added or shown.  Hidden series keep their
-    colour.
+    colour.  With *groups* (one key per series, see :func:`series_groups`)
+    colours and B/W styles follow the group, not the series.
     """
     if preset not in SERIES_PRESETS:
         raise ValueError(
             f"Unknown series preset {preset!r}; use one of {', '.join(SERIES_PRESETS)}"
         )
-    shown = [view for view in series if view.visible] or list(series)
-    scale = sample_scale(preset, len(shown)) if preset in COLOR_SCALES else None
-    positions = {view.id: index for index, view in enumerate(shown)}
+    keys = list(groups) if groups is not None else [view.id for view in series]
+    if len(keys) != len(series):
+        raise ValueError("series preset groups must match the series")
+    group_of = {view.id: key for view, key in zip(series, keys, strict=True)}
+    order = list(dict.fromkeys(group_of[view.id] for view in series))
+    # Scales span the visible series' groups; hidden series keep their colour
+    # (all count when none is visible).
+    counted = [view for view in series if view.visible] or list(series)
+    shown_groups = list(dict.fromkeys(group_of[view.id] for view in counted))
+    scale = sample_scale(preset, len(shown_groups)) if preset in COLOR_SCALES else None
+    positions = {view.id: shown_groups.index(group_of[view.id]) for view in counted}
     changed = []
-    for index, view in enumerate(series):
+    for view in series:
+        index = order.index(group_of[view.id])
         if preset == "bw":
             symbol = view.style.symbol
             has_symbol = symbol not in (None, "none")

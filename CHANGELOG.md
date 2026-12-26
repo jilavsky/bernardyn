@@ -10,6 +10,9 @@ behavior changes.
 
 ### Changed
 
+- **Series presets colour by sample**: the data, fit and components of one
+  saved result file get one colour (B/W: one line style), and continuous
+  scales span the samples, not the curves.
 - **One graph-compatibility rule**: Add, Copy/Move and Add from workspace
   refuse a curve whose X axis means something else (a radius distribution
   into a Q graph), with the reason; Replace needs data of the same kind.
