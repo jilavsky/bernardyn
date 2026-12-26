@@ -839,3 +839,40 @@ def test_inspector_toggles_the_residual_panel(window):
     inspector.residual_height.setValue(40)
     inspector._finish_live_edit(inspector._edit_residual_panel)
     assert window.controller.workspace.graph(graph_id).residual_panel.height_fraction == 0.4
+
+
+def test_legend_markers_follow_the_series_size_with_a_minimum(window):
+    """The legend's markers follow each curve's symbol size (at least 4 pt)."""
+    from dataclasses import replace
+
+    from bernardyn.core.models import LEGEND_MIN_SYMBOL_PT, GraphDocument
+
+    graph_id = _window_with_curve(window, _curve("a"), _curve("b", 2.0))
+    renderer = window._current_page().renderer
+
+    def items():
+        return [
+            renderer._curve_items[v.id] for v in window.controller.workspace.graph(graph_id).series
+        ]
+
+    assert [item.opts["legend_symbol_size"] for item in items()] == [6.0, 6.0]
+
+    inspector = window.inspector
+    window.dataset_list.setCurrentRow(0)
+    inspector.symbol_size.setValue(1.0)  # the case reported: tiny data markers
+    inspector._finish_live_edit(inspector._edit_style)
+    window.dataset_list.clearSelection()
+    window.dataset_list.setCurrentRow(1)
+    inspector.symbol_size.setValue(12.0)
+    inspector._finish_live_edit(inspector._edit_style)
+    assert [item.opts["legend_symbol_size"] for item in items()] == [LEGEND_MIN_SYMBOL_PT, 12.0]
+
+    inspector.legend_symbol_mode.setCurrentIndex(inspector.legend_symbol_mode.findData("fixed"))
+    graph = window.controller.workspace.graph(graph_id)
+    assert graph.legend.symbol_size_mode == "fixed" and inspector.legend_symbol_size.isEnabled()
+    assert [item.opts["legend_symbol_size"] for item in items()] == [8.0, 8.0]
+
+    # A document from before the setting keeps its fixed legend markers.
+    data = replace(graph, legend=replace(graph.legend, symbol_size_mode="series")).to_dict()
+    del data["legend"]["symbol_size_mode"]
+    assert GraphDocument.from_dict(data).legend.symbol_size_mode == "fixed"

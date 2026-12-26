@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import fields, replace
 
-from bernardyn.core.models import Dataset, GraphDocument, PlotSeries, SeriesView
+from bernardyn.core.models import (
+    LEGEND_MIN_SYMBOL_PT,
+    Dataset,
+    GraphDocument,
+    PlotSeries,
+    SeriesView,
+)
 from bernardyn.core.transforms import TransformRegistry
 from bernardyn.core.units import format_unit
 from bernardyn.gui import raised_buttons
@@ -449,6 +455,17 @@ class InspectorWidget(QScrollArea):
         self.legend_columns.editingFinished.connect(
             lambda: self._finish_live_edit(self._edit_legend)
         )
+        # Legend markers follow each series (with a readable minimum) or use
+        # one fixed size.
+        self.legend_symbol_mode = QComboBox(legend_group)
+        self.legend_symbol_mode.addItem("Same as series", "series")
+        self.legend_symbol_mode.addItem("Fixed", "fixed")
+        self.legend_symbol_mode.setToolTip(
+            "Same as series: each legend marker has its curve's symbol size, at least "
+            f"{LEGEND_MIN_SYMBOL_PT:g} pt so tiny data markers stay readable. "
+            "Fixed: every legend marker has the size set here."
+        )
+        self.legend_symbol_mode.currentIndexChanged.connect(self._edit_legend)
         self.legend_symbol_size = self._double(1, 50, 8)
         self.legend_symbol_size.setDecimals(1)
         self.legend_symbol_size.valueChanged.connect(
@@ -471,7 +488,12 @@ class InspectorWidget(QScrollArea):
         legend_form.addRow("Position:", self.legend_position)
         legend_form.addRow("Frame:", self.legend_frame)
         legend_form.addRow("Columns:", self.legend_columns)
-        legend_form.addRow("Symbol size:", self.legend_symbol_size)
+        legend_form.addRow(
+            "Symbol size:",
+            self._paired_row(
+                "", self.legend_symbol_mode, "", self.legend_symbol_size, legend_group
+            ),
+        )
         legend_form.addRow("Font size:", self.legend_font_size)
         legend_form.addRow("Color:", QLabel("Same as axes", legend_group))
         # The legend is a page setting: placed on the Page tab (below).
@@ -784,6 +806,10 @@ class InspectorWidget(QScrollArea):
         self.legend_frame.setChecked(graph.legend.framed)
         self.legend_columns.setValue(graph.legend.columns)
         self.legend_symbol_size.setValue(graph.legend.symbol_size)
+        self.legend_symbol_mode.setCurrentIndex(
+            max(0, self.legend_symbol_mode.findData(graph.legend.symbol_size_mode))
+        )
+        self.legend_symbol_size.setEnabled(graph.legend.symbol_size_mode == "fixed")
         self.font_family.setCurrentFont(QFont(graph.typography.family))
         self.title_font_size.setValue(graph.typography.title_size)
         self.font_size.setValue(graph.typography.axis_label_size)
@@ -1095,6 +1121,7 @@ class InspectorWidget(QScrollArea):
                 framed=self.legend_frame.isChecked(),
                 columns=self.legend_columns.value(),
                 symbol_size=self.legend_symbol_size.value(),
+                symbol_size_mode=str(self.legend_symbol_mode.currentData()),
             ),
         )
         self._graph = graph

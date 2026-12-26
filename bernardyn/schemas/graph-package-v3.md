@@ -60,6 +60,7 @@ setting:
 | Object | Field | Default | Meaning |
 |---|---|---|---|
 | axis (`x_axis`, `y_axis`) | `tick_labels` | `"auto"` | `"auto"`, `"power"` (10ⁿ on log axes, a common ×10ⁿ on linear axes) or `"plain"`; unknown values draw as `"auto"` |
+| `legend` | `symbol_size_mode` | `"series"` (absent in older documents: `"fixed"`) | `"series"`: each marker has its curve's symbol size, at least 4 pt; `"fixed"`: every marker has `symbol_size` |
 | `legend` | `offset` | `null` | `[x, y]` points from the nearest plot-area corner (negative x: from the right, negative y: from the bottom); `null` uses `position` |
 | series `style` | `symbol_filled` | `true` | `false` draws an open (outline) symbol |
 | graph | `residual_panel` | `{"visible": false, "height_fraction": 0.3}` | residual curves in a linked panel under the plot; `height_fraction` 0.1–0.7 of the plot height |

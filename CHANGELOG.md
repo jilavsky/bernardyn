@@ -10,6 +10,9 @@ behavior changes.
 
 ### Changed
 
+- **Legend markers follow their curve's symbol size** (at least 4 pt so tiny
+  data markers stay readable); **Page → Legend → Symbol size → Fixed** gives
+  one size for all, as before. Graphs saved before 1.4 keep their fixed size.
 - **The Data browser is the one list of a graph's curves**, with visibility
   check boxes, Check/Uncheck selected, Move up/down, Remove, Copy/Move and
   keys (Space, Delete, Ctrl+↑/↓). The Graph inspector has no list of its

@@ -276,7 +276,10 @@ there). Opacity and the error-bar caps, width and colour are under **More**.
   place is saved with the graph and used in exports (Undo puts it back).
   Choosing a corner in **Position** returns it to that corner.
   Its text uses the Page tab's font family, its color matches the axes, and
-  its marker size can be made independent of the plotted markers.
+  each legend marker has its curve's symbol size (**Symbol size: Same as
+  series**), never smaller than 4 pt so tiny data markers stay readable;
+  choose **Fixed** for one size for every entry. Graphs saved before 1.4 keep
+  their fixed legend markers.
 - In the per-dataset **Show errors** controls, choose intensity uncertainty
   (**Y**) and Q resolution (**X**) independently. Enable **Caps** to draw
   conventional end caps on the selected error bars; **Size** controls their

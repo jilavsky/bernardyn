@@ -651,7 +651,7 @@ def test_legend_uses_graph_typography_axis_colour_and_own_symbol_size(qapp):
     graph = replace(
         original,
         x_axis=replace(original.x_axis, color=(15, 80, 150, 255)),
-        legend=LegendSpec(symbol_size=16),
+        legend=LegendSpec(symbol_size=16, symbol_size_mode="fixed"),
         typography=TypographySpec(family="Arial", legend_size=12),
     )
     widget = Plot2DWidget()

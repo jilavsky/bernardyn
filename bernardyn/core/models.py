@@ -28,6 +28,7 @@ __all__ = [
     "GenericCurve",
     "GraphDocument",
     "IndexArray",
+    "LEGEND_MIN_SYMBOL_PT",
     "LegendSpec",
     "PlotSeries",
     "RGBA",
@@ -450,13 +451,24 @@ class TypographySpec:
     extras: Mapping[str, Any] = field(default_factory=dict)
 
 
+#: Smallest legend marker, in points, when the legend follows the series:
+#: tiny data markers (1-3 pt) would be unreadable in the legend.
+LEGEND_MIN_SYMBOL_PT = 4.0
+
+
 @dataclass(frozen=True)
 class LegendSpec:
     visible: bool = True
     position: str = "top-right"
     framed: bool = True
     columns: int = 1
+    #: Legend marker size in points when ``symbol_size_mode`` is "fixed".
     symbol_size: float = 8.0
+    # "series": each entry uses its curve's symbol size, never below
+    # LEGEND_MIN_SYMBOL_PT; "fixed": every entry uses ``symbol_size``.
+    # Documents written before 1.4 have no such field and open as "fixed",
+    # so their figures do not change; new graphs follow the series.
+    symbol_size_mode: str = "series"
     # Where the legend was dragged to (TODO N08): points from the nearest
     # corner of the plot area, PyQtGraph's convention (x < 0: from the right,
     # y < 0: from the bottom).  None places it at ``position``.  Added in 1.4;
@@ -667,7 +679,7 @@ class GraphDocument:
             x_axis=axis(value.get("x_axis", {})),
             y_axis=axis(value.get("y_axis", {})),
             typography=simple(TypographySpec, value.get("typography", {})),
-            legend=simple(LegendSpec, value.get("legend", {})),
+            legend=simple(LegendSpec, {"symbol_size_mode": "fixed", **value.get("legend", {})}),
             residual_panel=simple(ResidualPanelSpec, value.get("residual_panel", {})),
             box_axes=bool(value.get("box_axes", False)),
             annotations=annotations,

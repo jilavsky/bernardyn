@@ -20,7 +20,14 @@ import pyqtgraph.exporters
 from pyqtgraph.graphicsItems.LegendItem import ItemSample
 
 from bernardyn.core.compatibility import RESIDUAL_SEMANTIC
-from bernardyn.core.models import Annotation, AnnotationKind, GraphDocument, PlotSeries, SeriesStyle
+from bernardyn.core.models import (
+    LEGEND_MIN_SYMBOL_PT,
+    Annotation,
+    AnnotationKind,
+    GraphDocument,
+    PlotSeries,
+    SeriesStyle,
+)
 from bernardyn.core.units import axis_label, format_unit
 from bernardyn.gui._qt import (
     QApplication,
@@ -660,6 +667,14 @@ def _clip_to_view_if_ascending(item: pg.PlotDataItem, x) -> None:
 def _color(value: tuple[int, int, int, int], opacity: float = 1.0) -> QColor:
     red, green, blue, alpha = value
     return QColor(red, green, blue, round(alpha * opacity))
+
+
+def _legend_symbol_size(graph: GraphDocument, style: SeriesStyle) -> float:
+    """Legend marker size in points: the series' size (at least a readable
+    minimum), or the legend's fixed size."""
+    if graph.legend.symbol_size_mode == "fixed":
+        return graph.legend.symbol_size
+    return max(style.symbol_size, LEGEND_MIN_SYMBOL_PT)
 
 
 def _has_line(style: SeriesStyle) -> bool:
@@ -1520,7 +1535,7 @@ class Plot2DWidget(pg.PlotWidget):
             symbolSize=style.symbol_size,
             connect="finite",
         )
-        item.opts["legend_symbol_size"] = graph.legend.symbol_size
+        item.opts["legend_symbol_size"] = _legend_symbol_size(graph, style)
         self._style_symbol(series_id, item, style)
         self._style_series_sizes(series_id, item, style)
         plot.addItem(item)
@@ -1586,6 +1601,7 @@ class Plot2DWidget(pg.PlotWidget):
             style = view.style
             symbol = None if style.symbol in (None, "none") else style.symbol
             item.setSymbol(symbol)
+            item.opts["legend_symbol_size"] = _legend_symbol_size(graph, style)
             self._style_symbol(view.id, item, style)
             self._style_series_sizes(view.id, item, style)
             for index, error in enumerate(self._error_items.get(view.id, [])):
