@@ -135,6 +135,8 @@ class ApplicationController:
         self.warnings: list[str] = []
         self.workspace_generation = 0
         self.new_graph()
+        # The starting graph is not a user edit: an untouched window is saved.
+        self.workspace.dirty = False
 
     def new_workspace(self, title: str = "Untitled workspace") -> None:
         self.workspace_generation += 1
@@ -148,6 +150,7 @@ class ApplicationController:
         self.package_path = None
         self.warnings.clear()
         self.new_graph()
+        self.workspace.dirty = False
 
     def new_graph(self, renderer_id: str = "plot2d", title: str | None = None) -> GraphDocument:
         # One more than the highest default-numbered title, so closing a

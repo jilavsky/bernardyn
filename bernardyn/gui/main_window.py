@@ -120,6 +120,18 @@ def _edit_error_text(exc: BaseException) -> str:
     return _UNDO_OVERRIDE_PREFIX.sub("", str(exc))
 
 
+def _same_graph(first: GraphDocument, second: GraphDocument) -> bool:
+    """Compare two graph documents; anything not comparable counts as changed.
+
+    The graph dataclasses hold no arrays, but ``renderer_config`` and
+    ``extras`` are free-form mappings and might.
+    """
+    try:
+        return bool(first == second)
+    except (TypeError, ValueError):
+        return False
+
+
 def _results_in_file(path: Path) -> dict[str, tuple[str, tuple[str, ...]]]:
     """Saved pyIrena results in one file, {analysis: (title, kinds)}, for the selector."""
     (found,) = survey_results([path]).files
@@ -956,6 +968,7 @@ class MainWindow(QMainWindow):
             self._locked_workspace_path = target
             if previous_lock is not None and previous_lock is not lock and previous_path != target:
                 previous_lock.unlock()
+        self._pending_graph_renders.clear()
         self.undo_stack.clear()
         self._mark_saved()
         self._rebuild_tabs()
@@ -1202,18 +1215,45 @@ class MainWindow(QMainWindow):
 
     def _controller_state(self):
         """Capture immutable graph/data state for dataset-import undo."""
-        return (
-            replace(
+        return self._copied_state(
+            (
                 self.controller.workspace,
-                datasets=dict(self.controller.workspace.datasets),
-                graphs=list(self.controller.workspace.graphs),
-            ),
-            {graph_id: dict(values) for graph_id, values in self.controller.snapshots.items()},
-            {graph_id: list(values) for graph_id, values in self.controller._graph_warnings.items()},
-            dict(self.controller.previews),
-            {graph_id: dict(values) for graph_id, values in self.controller.renderer_data.items()},
-            set(self.controller.read_only_graphs),
-            set(self.controller.preview_only_graphs),
+                self.controller.snapshots,
+                self.controller._graph_warnings,
+                self.controller.previews,
+                self.controller.renderer_data,
+                self.controller.read_only_graphs,
+                self.controller.preview_only_graphs,
+            )
+        )
+
+    @staticmethod
+    def _copied_state(state):
+        """Copy the mutable containers of a controller state.
+
+        Graph and dataset objects are immutable and shared, so content
+        signatures still compare by identity.  The containers must be copied
+        on capture *and* on restore: otherwise, after a Redo, the live
+        workspace would be the command's stored "after" state and the next
+        command would change it in place (code review 2026-12, H1).
+        """
+        (
+            workspace,
+            snapshots,
+            graph_warnings,
+            previews,
+            renderer_data,
+            read_only_graphs,
+            preview_only_graphs,
+        ) = state
+        return (
+            replace(workspace, datasets=dict(workspace.datasets), graphs=list(workspace.graphs)),
+            {graph_id: dict(values) for graph_id, values in snapshots.items()},
+            {graph_id: list(values) for graph_id, values in graph_warnings.items()},
+            dict(previews),
+            {graph_id: dict(values) for graph_id, values in renderer_data.items()},
+            set(read_only_graphs),
+            set(preview_only_graphs),
         )
 
     def _content_signature(self):
@@ -1278,7 +1318,7 @@ class MainWindow(QMainWindow):
             renderer_data,
             read_only_graphs,
             preview_only_graphs,
-        ) = state
+        ) = self._copied_state(state)
         self.controller.workspace = workspace
         self.controller.snapshots = snapshots
         self.controller._graph_warnings = graph_warnings
@@ -1330,6 +1370,10 @@ class MainWindow(QMainWindow):
             # series edit (Remove) may legitimately empty the graph.
             if before.series and not graph.series and not series_edit:
                 graph = replace(graph, series=before.series)
+            if _same_graph(graph, before):
+                # Leaving a field without typing: no undo step, no "unsaved"
+                # mark, no recompute (code review 2026-12, H4).
+                return
             self.controller.validate_graph_update(graph, recompute=recompute)
             self.undo_stack.push(GraphEditCommand(self, before, graph, recompute, text))
         except Exception as exc:
@@ -2122,6 +2166,7 @@ class MainWindow(QMainWindow):
                         accepted, parameters = self._ask_transform_parameters(datasets, graph_id)
                         if not accepted:
                             self.statusBar().showMessage("Data import cancelled", 3000)
+                            self._finish_idle_loading()
                             return
                         replace_ids = batch["replace_series_ids"]
                         if replace_ids:
@@ -2143,13 +2188,25 @@ class MainWindow(QMainWindow):
                         self.statusBar().showMessage(done, 5000)
                     except Exception as exc:
                         QMessageBox.warning(self, "Load error", _edit_error_text(exc))
-        if not self._workers:
-            for graph_id in self._pending_graph_renders:
-                self._render_graph(graph_id)
-            self._pending_graph_renders.clear()
-            self._refresh_dataset_list()
-            self._sync_inspector()
-            self.statusBar().showMessage("Ready", 2000)
+        self._finish_idle_loading()
+
+    def _finish_idle_loading(self) -> None:
+        """Once no load is running, render the graphs that batches changed.
+
+        The set is swapped out first, and graphs that no longer exist (closed,
+        undone, or replaced by another package during loading) are skipped, so
+        one stale id cannot make every later load fail (code review 2026-12,
+        M1).  Also reached when the parameter prompt is cancelled.
+        """
+        if self._workers:
+            return
+        pending, self._pending_graph_renders = self._pending_graph_renders, set()
+        existing = {graph.id for graph in self.controller.workspace.graphs}
+        for graph_id in pending & existing:
+            self._render_graph(graph_id)
+        self._refresh_dataset_list()
+        self._sync_inspector()
+        self.statusBar().showMessage("Ready", 2000)
 
     def _ask_transform_parameters(self, datasets, graph_id: str) -> tuple[bool, list | None]:
         """View parameters for incoming data: (accepted, per-dataset rows or None).
