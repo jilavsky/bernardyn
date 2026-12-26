@@ -266,6 +266,9 @@ Use the **Graph** tab in the right-side inspector for graph-wide settings.
   own range. **Use zoom** (or **Graph → Use current zoom as axis limits**,
   Ctrl+Shift+L) keeps it, storing the visible range as fixed limits rounded
   to four significant digits; Undo returns to the previous range.
+- While the mouse is over a 2-D plot, the right of the status bar shows the
+  cursor's X and Y and, near a data point, that point's series, source row,
+  values and uncertainty (`sampleA, row 10: q = 0.0123 Å⁻¹, Intensity = 456 ± 12 cm⁻¹`).
 - Right-click the plot and choose **View All** to see all data without
   changing the graph: it fits every visible curve on both axes, ignoring
   fixed axis limits. If limits are set, the status bar says so; they return

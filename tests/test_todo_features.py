@@ -116,3 +116,29 @@ def test_command_line_package_opens_instead_of_the_last_workspace(qapp, tmp_path
     for created in list(manager.windows):
         created.controller.workspace.dirty = False
         created.close()
+
+
+def test_cursor_readout_names_the_nearest_point(window):
+    """TODO N04: cursor X/Y and the nearest point's series, row and uncertainty."""
+    import pyqtgraph as pg
+
+    _window_with_curve(window, _curve("sampleA"))
+    window.show()
+    page = window._current_page()
+    renderer = page.renderer
+    view_box = renderer.getPlotItem().getViewBox()
+    snapshot = next(iter(renderer._snapshots.values()))
+    row = 10
+    at_point = view_box.mapViewToScene(
+        pg.Point(np.log10(snapshot.x[row]), np.log10(snapshot.y[row]))
+    )
+
+    text = renderer.cursor_readout(at_point)
+
+    assert text.startswith("X = ")
+    assert f"sampleA, row {row}:" in text
+    assert "±" in text and "Å⁻¹" in text
+    outside = view_box.sceneBoundingRect().topLeft() - pg.Point(5, 5)
+    assert renderer.cursor_readout(outside) is None
+    renderer.cursorMoved.emit(text)
+    assert window.cursor_indicator.text() == text

@@ -301,6 +301,7 @@ def print_image(printer: QPrinter, image, width_in: float, height_in: float) -> 
 class GraphPage(QWidget):
     powerLawMoved = Signal(str, str, object)
     statusMessage = Signal(str)
+    cursorMoved = Signal(object)
 
     def __init__(
         self,
@@ -349,6 +350,7 @@ class GraphPage(QWidget):
                 )
             )
             self.renderer.statusMessage.connect(self.statusMessage.emit)
+            self.renderer.cursorMoved.connect(self.cursorMoved.emit)
         self.canvas.set_graph_appearance(
             graph, constrain_aspect=isinstance(self.renderer, Plot2DWidget)
         )

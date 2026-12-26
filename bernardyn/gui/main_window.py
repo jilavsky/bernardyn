@@ -259,6 +259,10 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         self._build_docks()
         self._build_actions()
         self._build_menus()
+        # Cursor X/Y and the nearest point, while the mouse is over a plot.
+        self.cursor_indicator = QLabel(self)
+        self.cursor_indicator.setObjectName("cursorIndicator")
+        self.statusBar().addPermanentWidget(self.cursor_indicator)
         self.version_indicator = QLabel(f"Bernardyn {__version__}", self)
         self.version_indicator.setObjectName("versionIndicator")
         self.statusBar().addPermanentWidget(self.version_indicator)
@@ -925,6 +929,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                     page = GraphPage(graph, self, renderers=self.renderers)
                     page.powerLawMoved.connect(self._move_power_law)
                     page.statusMessage.connect(self.statusBar().showMessage)
+                    page.cursorMoved.connect(self._show_cursor)
                     self.tabs.addTab(page, graph.title)
                     self._render_page(page, graph)
             for index in range(self.tabs.count()):
@@ -1098,6 +1103,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 if autoscale is not None:
                     autoscale()
                 return
+
+    def _show_cursor(self, text: str | None) -> None:
+        self.cursor_indicator.setText(text or "")
 
     def _use_zoom_as_limits(self) -> None:
         """Store the zoomed view as fixed axis limits, one Undo step (TODO N02).

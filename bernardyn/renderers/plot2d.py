@@ -20,6 +20,7 @@ import pyqtgraph.exporters
 from pyqtgraph.graphicsItems.LegendItem import ItemSample
 
 from bernardyn.core.models import Annotation, AnnotationKind, GraphDocument, PlotSeries, SeriesStyle
+from bernardyn.core.units import format_unit
 from bernardyn.gui._qt import (
     QApplication,
     QBuffer,
@@ -612,6 +613,8 @@ class Plot2DWidget(pg.PlotWidget):
     powerLawMoved = Signal(str, object)
     # One-line notice for the status bar, e.g. after "View All" ignored fixed limits.
     statusMessage = Signal(str)
+    #: Cursor read-out text for the status bar, or None off the plot (TODO N04).
+    cursorMoved = Signal(object)
 
     def __init__(self, parent=None, *, output_layout: bool = False) -> None:
         super().__init__(
@@ -648,6 +651,10 @@ class Plot2DWidget(pg.PlotWidget):
         # the view's aspect; recomputed whenever the view transform changes.
         self._arrow_heads: list[tuple[pg.ArrowItem, tuple[float, float], tuple[float, float]]] = []
         self.getPlotItem().getViewBox().sigTransformChanged.connect(self._update_arrow_heads)
+        # Cursor read-out, at most 30 updates per second.
+        self._cursor_proxy = pg.SignalProxy(
+            self.scene().sigMouseMoved, rateLimit=30, slot=self._mouse_moved
+        )
         self._graph: GraphDocument | None = None
         self._snapshots: dict[str, PlotSeries] = {}
         self._legend = None
@@ -1722,6 +1729,63 @@ class Plot2DWidget(pg.PlotWidget):
         if low >= high:
             return None
         return low, high
+
+    def _mouse_moved(self, event) -> None:
+        self.cursorMoved.emit(self.cursor_readout(event[0]))
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self.cursorMoved.emit(None)
+        super().leaveEvent(event)
+
+    def cursor_readout(self, scene_position) -> str | None:
+        """Status-bar text for the cursor at *scene_position* (TODO N04).
+
+        The cursor's X and Y in data units and, within 12 screen pixels, the
+        nearest plotted point: its series, source row, values and
+        uncertainty.  None when the cursor is outside the plot area.
+        """
+        graph = self._graph
+        view_box = self.getPlotItem().getViewBox()
+        if graph is None or not view_box.sceneBoundingRect().contains(scene_position):
+            return None
+        point = view_box.mapSceneToView(scene_position)
+        vx, vy = point.x(), point.y()
+        x_log, y_log = graph.x_axis.log, graph.y_axis.log
+        x_value = 10.0**vx if x_log else vx
+        y_value = 10.0**vy if y_log else vy
+        text = f"X = {x_value:.4g}   Y = {y_value:.4g}"
+        pixel_width, pixel_height = view_box.viewPixelSize()
+        if not pixel_width or not pixel_height:
+            return text
+        visible = {view.id for view in graph.series if view.visible}
+        best = None
+        with np.errstate(invalid="ignore", divide="ignore"):
+            for series_id, snapshot in self._snapshots.items():
+                if series_id not in visible or not len(snapshot.x):
+                    continue
+                xs = np.log10(snapshot.x) if x_log else snapshot.x
+                ys = np.log10(snapshot.y) if y_log else snapshot.y
+                distance = np.hypot((xs - vx) / pixel_width, (ys - vy) / pixel_height)
+                if not np.isfinite(distance).any():
+                    continue
+                index = int(np.nanargmin(distance))
+                if best is None or distance[index] < best[0]:
+                    best = (float(distance[index]), snapshot, index)
+        if best is None or best[0] > 12:
+            return text
+        _distance, snapshot, index = best
+        x_unit = format_unit(snapshot.x_unit)
+        y_unit = format_unit(snapshot.y_unit)
+        value = f"{snapshot.y_label or 'y'} = {snapshot.y[index]:.4g}"
+        if snapshot.dy is not None and np.isfinite(snapshot.dy[index]):
+            value += f" ± {snapshot.dy[index]:.2g}"
+        if y_unit:
+            value += f" {y_unit}"
+        position = f"{snapshot.x_label or 'x'} = {snapshot.x[index]:.4g}"
+        if x_unit:
+            position += f" {x_unit}"
+        row = int(snapshot.source_indices[index])
+        return f"{text}   |   {snapshot.label or 'series'}, row {row}: {position}, {value}"
 
     def current_view_limits(self) -> tuple[tuple[float, float], tuple[float, float]]:
         """The visible X and Y ranges in data units (log axes: not log10)."""

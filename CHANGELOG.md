@@ -34,6 +34,8 @@ behavior changes.
 
 ### Added
 
+- **Cursor read-out** in the status bar: X and Y under the mouse and the
+  nearest point's series, source row, values and uncertainty.
 - **Open a package by dropping it on the window or from the command line**
   (`bernardyn sample.bernardyn.h5`; on macOS also double-click / Open With).
   It opens in an empty window, otherwise in its own window.
