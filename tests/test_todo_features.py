@@ -748,3 +748,22 @@ def test_data_browser_is_the_one_curve_list(window):
     assert labels() == ["a"]
     window.undo_stack.undo()
     assert labels() == ["b", "c", "a"]
+
+
+def test_window_fits_a_laptop_screen(window, qapp, monkeypatch):
+    """PLAN step 1: 1366 x 768 with every panel open; compact default layout."""
+    from bernardyn.gui._qt import Qt
+
+    window.COMPACT_SCREEN_WIDTH = 10**6  # as on a 1366 px screen
+    window._compact_docks_if_narrow()
+    _window_with_curve(window)
+    window.show()
+    qapp.processEvents()
+    hint = window.minimumSizeHint()
+    assert hint.width() <= 1366 and hint.height() <= 768, hint
+    assert window.dockWidgetArea(window.datasets_dock) == Qt.DockWidgetArea.RightDockWidgetArea
+    assert window.dockWidgetArea(window.inspector_dock) == Qt.DockWidgetArea.RightDockWidgetArea
+    inspector = window.inspector
+    assert [inspector.tabs.tabText(i) for i in range(3)] == ["Series", "Axes", "Page"]
+    assert inspector._more_sections and not any(t.isChecked() for t in inspector._more_sections)
+    assert inspector.opacity.isHidden() or not inspector.opacity.isVisibleTo(inspector)

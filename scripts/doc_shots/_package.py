@@ -88,7 +88,7 @@ def make_app():
     for kind in ("warning", "information", "critical", "question"):
         setattr(QMessageBox, kind, refuse(kind))
 
-    app =QApplication.instance() or QApplication(["make_doc_screenshots"])
+    app = QApplication.instance() or QApplication(["make_doc_screenshots"])
     app.setApplicationName(APP_NAME)
     app.setApplicationVersion(bernardyn.__version__)
     app.setOrganizationName(APP_NAME)
@@ -114,6 +114,9 @@ def open_main_window(ctx, size: tuple[int, int] = (1800, 1000), docks=(330, 260,
 
     from bernardyn.gui.main_window import MainWindow
 
+    # The shots show the desktop layout (File browser and Data browser side by
+    # side), whatever the screen the script runs on.
+    MainWindow.COMPACT_SCREEN_WIDTH = 0
     window = MainWindow()
     ctx.show(window, size)
     ctx.settle(60)

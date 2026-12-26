@@ -155,14 +155,24 @@ described in {ref}`window-tour-panels`.
 (user-guide-display)=
 ## Choose what is displayed
 
-The left **Data browser — active graph** controls the order in which curves are
-drawn. Its **Show** selector can narrow the list to ordinary SAS data or the
-measured, fit, component, residual, and distribution roles of saved pyIrena
-results. Filtering only changes the list; it
-does not hide or remove a curve from the graph. Drag rows within the unfiltered
-list to change drawing order, or select rows and use **Remove selected from
-graph** to hide them from that graph. Removing a row does not delete the
-canonical dataset from the workspace.
+The **Data browser — active graph** is the list of the graph's curves. Each
+row shows its number, label, kind and point count, and a check box that shows
+or hides the curve. Select rows to edit them in the Graph inspector's
+**Series** tab. Its **Show** selector can narrow the list to ordinary SAS data
+or the measured, fit, component, residual, and distribution roles of saved
+pyIrena results. Filtering only changes the list; it does not hide or remove a
+curve from the graph.
+
+- **Space** shows or hides the selected curves; **Delete** removes them from
+  the graph (the dataset stays in the workspace); **Ctrl+↑/↓** (or **Up** and
+  **Down**, or dragging rows in the unfiltered list) changes the drawing and
+  legend order.
+- Right-click a selection for **Check selected**, **Uncheck selected**, **Move
+  up/down**, **Remove from graph**, **Copy selected to…** and **Move selected
+  to…**.
+- On a screen narrower than 1600 px the Data browser opens above the Graph
+  inspector, the list over its editor, so the graph keeps most of a laptop
+  window; **View → Reset panel layout** puts the panels back to this default.
 Curves on one graph must share what the X axis shows: Q curves (data, fits,
 residuals) go together, size distributions against radius go together. Add,
 Copy, Move and Add from workspace refuse a curve that does not fit and say
@@ -226,11 +236,11 @@ one Undo step.
 
 Use **Graph → New 2D graph** or Ctrl/Cmd+Shift+N to create a 2-D graph quickly.
 
-The inspector's **Datasets** tab lists the same curves with the per-series
-and legend controls ({ref}`window-tour-panels`; a recovered or misplaced panel
-is also covered there).
+The inspector's **Series** tab edits the curves selected in the Data browser
+({ref}`window-tour-panels`; a recovered or misplaced panel is also covered
+there). Opacity and the error-bar caps, width and colour are under **More**.
 
-- Click a row to edit its style, legend label, visible Q range, multiplier,
+- Select a row to edit its style, legend label, visible Q range, multiplier,
   and offset. As in Irena, the **multiplier scales the intensity** (and its
   uncertainty) before the view is computed, so in a Guinier view it shifts
   ln(I) without changing the slope (Rg). The **offset** is added to the plotted
@@ -260,13 +270,12 @@ is also covered there).
   controls show the current row; a note below lists the values that differ
   among the selected series. The legend label is edited for the current row
   only.
-- Right-click a selected group and choose **Check selected** or **Uncheck
-  selected** to show or hide the whole selection.
-- Use the **Legend** group to show, position, frame, and arrange the legend.
+- The **Legend** group on the **Page** tab shows, positions, frames and
+  arranges the legend.
   Drag the legend with the mouse to put it anywhere in the plot area; the
   place is saved with the graph and used in exports (Undo puts it back).
   Choosing a corner in **Position** returns it to that corner.
-  Its text uses the Graph tab's font family, its color matches the axes, and
+  Its text uses the Page tab's font family, its color matches the axes, and
   its marker size can be made independent of the plotted markers.
 - In the per-dataset **Show errors** controls, choose intensity uncertainty
   (**Y**) and Q resolution (**X**) independently. Enable **Caps** to draw
@@ -287,7 +296,10 @@ is also covered there).
 (user-guide-edit)=
 ## Edit a graph
 
-Use the **Graph** tab in the right-side inspector for graph-wide settings.
+Use the **Axes** tab (view, labels, log axes, ranges, grid; tick style, box
+axes and axis colour under **More**) and the **Page** tab (title, fonts,
+legend, output size; description, notes and background under **More**) in
+the right-side inspector for graph-wide settings.
 
 - Choose 2-D, 3-D waterfall, or 3-D surface rendering. Before Bernardyn
   opens a 3-D view, it checks whether Qt can create the necessary OpenGL/GLX

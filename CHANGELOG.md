@@ -10,6 +10,15 @@ behavior changes.
 
 ### Changed
 
+- **The Data browser is the one list of a graph's curves**, with visibility
+  check boxes, Check/Uncheck selected, Move up/down, Remove, Copy/Move and
+  keys (Space, Delete, Ctrl+↑/↓). The Graph inspector has no list of its
+  own: it edits the curves selected in the Data browser.
+- **Graph inspector tabs by task**: **Series** (first), **Axes**, **Page**
+  (title, fonts, legend, output size), **Annotations**, **3D**; rarely used
+  controls are in a collapsed **More** section on each tab.
+- **Laptop screens**: below 1600 px the Data browser opens above the
+  inspector, so a 1366 × 768 window keeps most of its width for the graph.
 - **Series presets colour by sample**: the data, fit and components of one
   saved result file get one colour (B/W: one line style), and continuous
   scales span the samples, not the curves.

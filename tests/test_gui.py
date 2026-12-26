@@ -788,7 +788,7 @@ def test_legend_controls_are_grouped_with_datasets_and_autoscale_is_available(qa
     inspector = window.inspector
     assert inspector.autoscale.text() == "Autoscale"
     assert inspector.legend.parent().title() == "Legend"
-    assert inspector.legend.parent().parent().title() == "Selected series"
+    assert inspector.legend.parent().parent().title() == "Page"
     window.close()
 
 
@@ -904,7 +904,15 @@ def test_inspector_tabs_and_annotations_default_inside_data_and_render(qapp):
     window.controller.update_graph(graph, recompute=True)
     window._render_graph(graph.id)
     window._sync_inspector()
-    assert window.inspector.tabs.count() == 4
+    tabs = window.inspector.tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == [
+        "Series",
+        "Axes",
+        "Page",
+        "Annotations",
+        "3D",
+    ]
+    assert not tabs.isTabVisible(4)  # 3D only for 3-D graphs
     position, end = window.inspector._annotation_defaults()
     assert position == (15, 150)
     assert end == (17, 170)

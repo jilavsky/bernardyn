@@ -54,34 +54,35 @@ def added(ctx: Context):
     return window
 
 
-def styled(ctx: Context):
-    """Step 3: a title and box axes set in the Graph tab."""
-    window = added(ctx)
-    inspector = window.inspector
-    inspector.tabs.setCurrentIndex(0)
-    inspector.title.setText(TITLE)
-    inspector.title.editingFinished.emit()
-    ctx.settle()
-    inspector.box_axes.setChecked(True)
-    ctx.settle(100)
-    return window
-
-
 def _tab(inspector, text: str) -> int:
     return next(i for i in range(inspector.tabs.count()) if inspector.tabs.tabText(i) == text)
 
 
+def styled(ctx: Context):
+    """Step 3: a title on the Page tab, box axes on the Axes tab (More)."""
+    window = added(ctx)
+    inspector = window.inspector
+    inspector.box_axes.setChecked(True)
+    ctx.settle(100)
+    inspector.tabs.setCurrentIndex(_tab(inspector, "Page"))
+    inspector.title.setText(TITLE)
+    inspector.title.editingFinished.emit()
+    ctx.settle(100)
+    return window
+
+
 def restyled(ctx: Context):
-    """Step 4: smaller data symbols and a thicker fit line, in the Datasets tab."""
+    """Step 4: smaller data symbols and a thicker fit line, on the Series tab."""
     window = styled(ctx)
     inspector = window.inspector
-    inspector.tabs.setCurrentIndex(_tab(inspector, "Datasets"))
+    inspector.tabs.setCurrentIndex(_tab(inspector, "Series"))
     ctx.settle()
     for row, control, value in (
         (0, inspector.symbol_size, DATA_SYMBOL_SIZE),
         (1, inspector.line_width, FIT_LINE_WIDTH),
     ):
-        inspector.series_list.setCurrentRow(row)
+        window.dataset_list.clearSelection()
+        window.dataset_list.setCurrentRow(row)
         ctx.settle()
         control.setValue(value)
         control.editingFinished.emit()
@@ -97,9 +98,7 @@ def choose(ctx: Context):
     image = w.files_dock.grab()
     item = selector.file_list.currentItem()
     file_rect = selector.file_list.visualItemRect(item)
-    file_rect.moveTopLeft(
-        selector.file_list.viewport().mapTo(w.files_dock, file_rect.topLeft())
-    )
+    file_rect.moveTopLeft(selector.file_list.viewport().mapTo(w.files_dock, file_rect.topLeft()))
     result_item = selector.results_list.currentItem()
     result_rect = selector.results_list.visualItemRect(result_item)
     result_rect.moveTopLeft(
@@ -127,8 +126,7 @@ def after_style(ctx: Context):
     inspector = w.inspector
     marks = [
         (1, widget_rect(inspector.title, w), "r", (-16, 0)),
-        (2, widget_rect(inspector.box_axes, w), "l", (-16, 0)),
-        (3, widget_rect(inspector.tabs.tabBar(), w), "r", (16, 0)),
+        (2, widget_rect(inspector.tabs.tabBar(), w), "r", (16, 0)),
     ]
     return draw_callouts(image, marks)
 
@@ -140,7 +138,7 @@ def after_restyle(ctx: Context):
     inspector = w.inspector
     marks = [
         (1, widget_rect(inspector.tabs.tabBar(), w), "r", (16, 0)),
-        (2, widget_rect(inspector.series_list, w), "tr", (-30, 16)),
+        (2, widget_rect(w.dataset_list, w), "tr", (-30, 16)),
         (3, widget_rect(inspector.line_width, w), "r", (16, 0)),
         (4, widget_rect(inspector.symbol_size, w), "r", (16, 0)),
     ]

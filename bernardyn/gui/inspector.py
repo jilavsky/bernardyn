@@ -32,6 +32,7 @@ from bernardyn.gui._qt import (
     Qt,
     QTabWidget,
     QTimer,
+    QToolButton,
     QVBoxLayout,
     QWidget,
     Signal,
@@ -83,10 +84,17 @@ class InspectorWidget(QScrollArea):
         self.setWidget(content)
         layout = QVBoxLayout(content)
         self.tabs = QTabWidget(content)
-        self.tabs.addTab(self._build_graph_group(), "Graph")
-        self._three_d_tab_index = self.tabs.addTab(self._build_3d_group(), "3D")
-        self.tabs.addTab(self._build_series_group(), "Datasets")
+        # Task-oriented tabs (PLAN step 1): the selected series first, then
+        # axes and the page; rarely used controls sit in a collapsed "More".
+        self._more_sections: list[QToolButton] = []
+        axes_page, page_page = self._build_graph_group()
+        self.tabs.addTab(self._build_series_group(), "Series")
+        self._page_form.addRow(self._legend_group)
+        self._page_form.addRow(self._page_more)
+        self.tabs.addTab(axes_page, "Axes")
+        self.tabs.addTab(page_page, "Page")
         self.tabs.addTab(self._build_annotation_group(), "Annotations")
+        self._three_d_tab_index = self.tabs.addTab(self._build_3d_group(), "3D")
         layout.addWidget(self.tabs, 1)
         self.warning = QLabel(self)
         self.warning.setWordWrap(True)
@@ -95,8 +103,35 @@ class InspectorWidget(QScrollArea):
         layout.addStretch(1)
         self._wheel_guard = guard_wheel(self, content)
 
-    def _build_graph_group(self) -> QGroupBox:
-        group = QGroupBox("Graph", self)
+    def _more_section(self, parent: QWidget, title: str = "More") -> tuple[QWidget, QFormLayout]:
+        """A collapsed section for rarely used controls: (section, its form)."""
+        section = QWidget(parent)
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(0, 4, 0, 0)
+        toggle = QToolButton(section)
+        toggle.setText(title)
+        toggle.setCheckable(True)
+        toggle.setArrowType(Qt.ArrowType.RightArrow)
+        toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toggle.setAutoRaise(True)
+        content = QWidget(section)
+        form = QFormLayout(content)
+        form.setContentsMargins(0, 0, 0, 0)
+        content.setVisible(False)
+
+        def show(shown: bool) -> None:
+            content.setVisible(shown)
+            toggle.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow)
+
+        toggle.toggled.connect(show)
+        layout.addWidget(toggle)
+        layout.addWidget(content)
+        self._more_sections.append(toggle)
+        return section, form
+
+    def _build_graph_group(self) -> tuple[QWidget, QWidget]:
+        """The Axes and Page tabs: (axes page, page page)."""
+        group = QGroupBox("Axes", self)
         form = QFormLayout(group)
         self.title = QLineEdit(group)
         self.title.editingFinished.connect(self._edit_graph_text)
@@ -250,9 +285,7 @@ class InspectorWidget(QScrollArea):
         output_actions_layout.setContentsMargins(0, 0, 0, 0)
         output_actions_layout.addWidget(self.output_preview, 1)
         output_actions_layout.addWidget(self.reset_graph, 1)
-        form.addRow("Title:", self.title)
-        form.addRow("Description:", self.description)
-        form.addRow("Notes:", self.notes)
+        # Axes tab: what is plotted and how the axes run.
         form.addRow("Renderer:", self.renderer)
         form.addRow("Plot view:", self.transform)
         form.addRow("X label:", self.x_label)
@@ -272,33 +305,47 @@ class InspectorWidget(QScrollArea):
         self.axis_message.setVisible(False)
         form.addRow("", self.axis_message)
         form.addRow("Grid:", grid_row)
-        form.addRow("Box axes:", self.box_axes)
-        form.addRow("Tick labels:", self.minor_tick_labels)
-        form.addRow(
+        axes_more, more = self._more_section(group)
+        more.addRow("Box axes:", self.box_axes)
+        more.addRow("Tick labels:", self.minor_tick_labels)
+        more.addRow(
             "Tick style:",
             self._paired_row("X", self.x_tick_style, "Y", self.y_tick_style, group),
         )
-        form.addRow(
+        more.addRow(
             "Axes:", self._paired_row("Width", self.axis_thickness, "Color", self.axis_color, group)
         )
-        form.addRow("Font family:", self.font_family)
-        form.addRow(
+        self._axes_more_form = more
+        form.addRow(axes_more)
+
+        # Page tab: title, fonts, legend, output size.
+        page = QGroupBox("Page", self)
+        page_form = QFormLayout(page)
+        page_form.addRow("Title:", self.title)
+        page_form.addRow("Font family:", self.font_family)
+        page_form.addRow(
             "Font sizes:",
-            self._paired_row("Title", self.title_font_size, "Axis", self.font_size, group),
+            self._paired_row("Title", self.title_font_size, "Axis", self.font_size, page),
         )
-        form.addRow("", self._paired_row("Ticks", self.tick_font_size, "", None, group))
-        form.addRow(
+        page_form.addRow("", self._paired_row("Ticks", self.tick_font_size, "", None, page))
+        page_form.addRow(
             "Output (in):",
-            self._paired_row("Width", self.width_in, "Height", self.height_in, group),
+            self._paired_row("Width", self.width_in, "Height", self.height_in, page),
         )
-        form.addRow(
+        page_form.addRow(
             "Output (px):",
-            self._paired_row("Width", self.width_px, "Height", self.height_px, group),
+            self._paired_row("Width", self.width_px, "Height", self.height_px, page),
         )
-        form.addRow("Output DPI:", self.dpi)
-        form.addRow("Background:", background_row)
-        form.addRow("", output_actions)
-        return group
+        page_form.addRow("Output DPI:", self.dpi)
+        page_form.addRow("", output_actions)
+        self._page_form = page_form
+        self._page_group = page
+        page_more, more = self._more_section(page)
+        more.addRow("Description:", self.description)
+        more.addRow("Notes:", self.notes)
+        more.addRow("Background:", background_row)
+        self._page_more = page_more
+        return group, page
 
     def _build_3d_group(self) -> QGroupBox:
         group = QGroupBox("3D view", self)
@@ -355,7 +402,8 @@ class InspectorWidget(QScrollArea):
         self.series_details = QWidget(group)
         details_layout = QVBoxLayout(self.series_details)
         details_layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.series_details, 1)
+        layout.addWidget(self.series_details)
+        layout.addStretch(1)
         legend_group = QGroupBox("Legend", group)
         legend_form = QFormLayout(legend_group)
         self.legend = QCheckBox("Show legend", legend_group)
@@ -391,7 +439,7 @@ class InspectorWidget(QScrollArea):
         self.legend_font_size = QSpinBox(legend_group)
         self.legend_font_size.setRange(6, 144)
         self.legend_font_size.setMinimumWidth(88)
-        self.legend_font_size.setToolTip("Uses the Font family selected on the Graph tab")
+        self.legend_font_size.setToolTip("Uses the Font family on this tab")
         self.legend_font_size.valueChanged.connect(
             lambda _: self._schedule_live_edit(self._edit_typography)
         )
@@ -405,10 +453,8 @@ class InspectorWidget(QScrollArea):
         legend_form.addRow("Symbol size:", self.legend_symbol_size)
         legend_form.addRow("Font size:", self.legend_font_size)
         legend_form.addRow("Color:", QLabel("Same as axes", legend_group))
-        # Keep Legend a direct child of the Datasets group. Besides reflecting
-        # the inspector's conceptual hierarchy, it keeps the controls visible
-        # even when the splitter gives most height to a long series list.
-        layout.addWidget(legend_group)
+        # The legend is a page setting: placed on the Page tab (below).
+        self._legend_group = legend_group
         form = QFormLayout()
         self.series_label = QLineEdit(group)
         self.series_label.editingFinished.connect(self._edit_series_label)
@@ -512,16 +558,9 @@ class InspectorWidget(QScrollArea):
             "Symbol:", self._paired_row("Type", self.symbol, "Size", self.symbol_size, group)
         )
         form.addRow("", self.symbol_filled)
-        form.addRow("Opacity:", self.opacity)
         form.addRow(
             "Show errors:",
             self._paired_row("Y", self.show_y_error_bars, "X", self.show_x_error_bars, group),
-        )
-        form.addRow(
-            "", self._paired_row("Caps", self.error_caps, "Size", self.error_cap_size, group)
-        )
-        form.addRow(
-            "", self._paired_row("Width", self.error_width, "Color", self.error_color, group)
         )
         form.addRow("Multiplier:", self.multiplier)
         form.addRow("Offset:", self.offset)
@@ -556,6 +595,17 @@ class InspectorWidget(QScrollArea):
         self.parameter_details = None
         self._parameter_inputs: dict[str, ScientificSpinBox] = {}
         details_layout.addLayout(form)
+        series_more, more = self._more_section(group)
+        more.addRow("Opacity:", self.opacity)
+        more.addRow(
+            "Error caps:",
+            self._paired_row("Show", self.error_caps, "Size", self.error_cap_size, group),
+        )
+        more.addRow(
+            "Error bars:",
+            self._paired_row("Width", self.error_width, "Color", self.error_color, group),
+        )
+        details_layout.addWidget(series_more)
         self.series_controls = [
             self.series_label,
             self.color,

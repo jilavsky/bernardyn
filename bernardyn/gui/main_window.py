@@ -55,6 +55,7 @@ from bernardyn.gui._qt import (
     QVBoxLayout,
     QWidget,
     Signal,
+    qt_alive,
 )
 from bernardyn.gui.dataset_filters import (
     DATASET_FILTERS,
@@ -266,7 +267,10 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         # The Data browser is the one list of the graph's curves; the
         # inspector edits its selection (PLAN step 1).
         self.dataset_list.itemSelectionChanged.connect(self._sync_series_selection)
-        self.dataset_list.currentItemChanged.connect(lambda *_: self._sync_series_selection())
+        # Bound methods, not lambdas: Qt disconnects them when the window is
+        # destroyed, so tearing down the list cannot call into a deleted
+        # inspector (a lambda here crashed the process during cleanup).
+        self.dataset_list.currentItemChanged.connect(self._dataset_current_changed)
         self.dataset_list.itemChanged.connect(self._dataset_visibility_changed)
         self.dataset_list.toggleVisibilityRequested.connect(self._toggle_selected_visibility)
         self.dataset_list.removeRequested.connect(self._remove_datasets)
@@ -435,6 +439,25 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         # visible beside other apps (Finder, Matilda).  No effect elsewhere.
         for dock in (self.files_dock, self.datasets_dock, self.inspector_dock):
             dock.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
+        self._compact_docks_if_narrow()
+
+    #: Screens narrower than this get the compact default panel layout.
+    COMPACT_SCREEN_WIDTH = 1600
+
+    def _compact_docks_if_narrow(self) -> None:
+        """On a laptop-size screen, stack the Data browser above the inspector.
+
+        Side by side, the File browser, Data browser and inspector leave a
+        1366 px wide window about 200 px for the graph.  The list over its
+        editor in the right column leaves about 570 px.  Only the default and
+        View → Reset panel layout; a saved layout is restored as it was.
+        """
+        screen = self.screen()
+        width = screen.availableGeometry().width() if screen is not None else 1920
+        if width >= self.COMPACT_SCREEN_WIDTH:
+            return
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.datasets_dock)
+        self.splitDockWidget(self.datasets_dock, self.inspector_dock, Qt.Orientation.Vertical)
 
     def _action(self, text, slot, shortcut=None) -> QAction:
         action = QAction(text, self)
@@ -646,6 +669,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         self._reopen_dock(self.datasets_dock, Qt.DockWidgetArea.LeftDockWidgetArea)
         self._reopen_dock(self.inspector_dock, Qt.DockWidgetArea.RightDockWidgetArea)
         self._place_files_dock()
+        self._compact_docks_if_narrow()
 
     def _place_files_dock(self) -> None:
         """Dock the File browser at the left of the Data browser."""
@@ -1452,9 +1476,16 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         menu.addAction("Move selected to…", lambda: self._transfer_selected_series(move=True))
         menu.exec(self.dataset_list.mapToGlobal(position))
 
+    def _dataset_current_changed(self, *_args) -> None:
+        self._sync_series_selection()
+
     def _sync_series_selection(self) -> None:
         """Hand the Data browser's current row and selection to the inspector."""
         if getattr(self, "_refreshing_dataset_list", False) or not hasattr(self, "inspector"):
+            return
+        # The list can signal while the window is being torn down (Python's
+        # garbage collector freeing it); never touch half-deleted widgets.
+        if not (qt_alive(self.dataset_list) and qt_alive(self.inspector)):
             return
         current = self.dataset_list.currentItem()
         selected = self._selected_series_ids()
@@ -2704,6 +2735,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 job.cancelled = True
             self.files_panel.selector.cancel_reads()
             self._release_workspace_lock()
+            # The window is done: its lists must not signal into it while
+            # Qt and Python tear it down.
+            self.dataset_list.blockSignals(True)
             event.accept()
         else:
             event.ignore()

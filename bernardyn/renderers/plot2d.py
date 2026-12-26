@@ -738,10 +738,15 @@ class Plot2DWidget(pg.PlotWidget):
         # the view's aspect; recomputed whenever the view transform changes.
         self._arrow_heads: list[tuple[pg.ArrowItem, tuple[float, float], tuple[float, float]]] = []
         self.getPlotItem().getViewBox().sigTransformChanged.connect(self._update_arrow_heads)
-        # Cursor read-out, at most 30 updates per second.
-        self._cursor_proxy = pg.SignalProxy(
-            self.scene().sigMouseMoved, rateLimit=30, slot=self._mouse_moved
-        )
+        # Cursor read-out, at most 30 updates per second.  A timer owned by
+        # the widget, not a parentless pg.SignalProxy: freed later by the
+        # garbage collector, such a proxy crashed the process.
+        self._cursor_position = None
+        self._cursor_timer = QTimer(self)
+        self._cursor_timer.setSingleShot(True)
+        self._cursor_timer.setInterval(33)
+        self._cursor_timer.timeout.connect(self._emit_cursor)
+        self.scene().sigMouseMoved.connect(self._mouse_moved)
         self._graph: GraphDocument | None = None
         self._snapshots: dict[str, PlotSeries] = {}
         self._legend = None
@@ -1856,8 +1861,14 @@ class Plot2DWidget(pg.PlotWidget):
             return None
         return low, high
 
-    def _mouse_moved(self, event) -> None:
-        self.cursorMoved.emit(self.cursor_readout(event[0]))
+    def _mouse_moved(self, position) -> None:
+        self._cursor_position = position
+        if not self._cursor_timer.isActive():
+            self._cursor_timer.start()
+
+    def _emit_cursor(self) -> None:
+        if self._cursor_position is not None:
+            self.cursorMoved.emit(self.cursor_readout(self._cursor_position))
 
     def leaveEvent(self, event) -> None:  # noqa: N802 - Qt API
         self.cursorMoved.emit(None)

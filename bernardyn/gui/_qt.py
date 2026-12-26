@@ -126,6 +126,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid as qt_alive  # C++ object not yet deleted
 
 QT_BINDING = "PySide6"
 
@@ -137,6 +138,7 @@ QT_BINDING = "PySide6"
 os.environ.setdefault("PYQTGRAPH_QT_LIB", QT_BINDING)
 
 __all__ = [
+    "qt_alive",
     "QImageWriter",
     "QKeyEvent",
     "QMarginsF",

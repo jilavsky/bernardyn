@@ -107,9 +107,7 @@ def distribution_graph(ctx: Context):
     """Size Distribution · Volume distribution: a new graph of that curve."""
     w = open_main_window(ctx)
     folder = fixed_data_folder()
-    w._import_result_selection(
-        [folder / SAMPLE], {"size_distribution": ("volume_distribution",)}
-    )
+    w._import_result_selection([folder / SAMPLE], {"size_distribution": ("volume_distribution",)})
     ctx.settle(100)
     return graph_strip(w)
 

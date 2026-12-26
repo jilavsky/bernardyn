@@ -65,6 +65,15 @@ Check by hand:
 
 ## 3. Housekeeping (separate, behaviour-neutral passes)
 
+- **PySide6 teardown crashes in the screenshot script** (2026-12-26): creating
+  and closing many main windows in one process crashed when the garbage
+  collector freed wrappers of widgets Qt had already deleted (mid-run and at
+  exit). `scripts/make_doc_screenshots.py` now disables the collector and
+  ends with `os._exit`, as `tests/conftest.py` does; the root cause (which
+  object cycle) is not found. The app itself has not shown it.
+- The File browser tree in the quickstart shots shows the temporary folder,
+  not just `testData` (`show_file_browser` sets the tree root before the
+  folder model has loaded).
 - `main_window.py` is still ~2,300 lines after the split (Q04): every tab
   is rebuilt on each workspace command; graph tabs and the export/template
   actions could move out next.

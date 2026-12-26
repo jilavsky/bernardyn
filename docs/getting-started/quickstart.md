@@ -59,30 +59,32 @@ default symbol size the fit is hard to see under the data; step 4 fixes that.
 ## 3. Title and axes
 
 ```{figure} img/quickstart/quickstart-03-styled.png
-:alt: Graph inspector, Graph tab, with the title set to "Al-Mg-Si alloy, 40 °C" and "Show top and right axes" checked; the graph shows the new title and a boxed frame.
+:alt: Graph inspector, Page tab, with the title set to "Al-Mg-Si alloy, 40 °C"; the graph shows the new title and a boxed frame.
 :width: 100%
 
-The **Graph** tab of the Graph inspector (3) with a title (1) and box axes (2).
+The **Page** tab of the Graph inspector (2) with a title (1); the graph also has box axes.
 ```
 
-In the **Graph inspector**, on the **Graph** tab:
+In the **Graph inspector**:
 
-1. Type a title, for example `Al-Mg-Si alloy, 40 °C`, and press Enter.
-2. Check **Show top and right axes** to draw a boxed plot.
+1. On the **Page** tab, type a title, for example `Al-Mg-Si alloy, 40 °C`, and press Enter.
+2. On the **Axes** tab, open **More** and check **Show top and right axes** to draw a boxed
+   plot.
 
 (quickstart-datasets)=
 ## 4. Make the fit visible
 
 ```{figure} img/quickstart/quickstart-04-datasets.png
-:alt: Graph inspector, Datasets tab, with the fit curve selected and its line width set to 3; the graph shows smaller data symbols and a visible fit line.
+:alt: Data browser with the fit curve selected and the Graph inspector's Series tab with its line width set to 3; the graph shows smaller data symbols and a visible fit line.
 :width: 100%
 
-The **Datasets** tab (1): select a curve in the list (2), then change its line width (3) or
-symbol size (4).
+The **Series** tab (1): select a curve in the Data browser (2), then change its line width (3)
+or symbol size (4).
 ```
 
-Open the **Datasets** tab. Select the **Unified Fit data** row and set the symbol **Size** to
-3; then select the **Unified Fit fit** row and set the line **Width** to 3. Press Enter after
+In the **Data browser**, select the **Unified Fit data** row and, on the inspector's **Series**
+tab, set the symbol **Size** to 3; then select the **Unified Fit fit** row and set the line
+**Width** to 3. Press Enter after
 each value, or use the arrows.
 
 (quickstart-export)=
@@ -95,10 +97,10 @@ each value, or use the arrows.
 **Preview output…** shows the exact exported image: 6.5 × 4.5 in at 300 dpi, 1950 × 1350 px.
 ```
 
-Press **Preview output…** at the bottom of the **Graph** tab (or choose it in the File or Graph
+Press **Preview output…** on the **Page** tab (or choose it in the File or Graph
 menu) to see the image at its exact pixels. The graph in the window already has the same
 proportions: it shows the output page zoomed to fit. **Output (in)**, **Output (px)** and
-**Output DPI** on the **Graph** tab set its size; font sizes and line widths are true points at
+**Output DPI** on the **Page** tab set its size; font sizes and line widths are true points at
 that size.
 
 Then choose **File → Export image…** (Ctrl+E), give a name ending in `.png`, and save. JPEG,
