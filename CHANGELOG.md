@@ -6,6 +6,104 @@ behavior changes.
 
 ## Unreleased
 
+Fixes from the code review of 2026-12-24 (`planning/code-review-2026-12-24.md`).
+Output changes: log-axis error bars, tick labels and the intensity unit of
+text data (see Changed), and 3-D images (see Fixed). Saved packages are
+unchanged and open as before.
+
+### Changed
+
+- **Log-axis error bars that reach zero or below are drawn**, down to the
+  bottom of the axis, as in Igor. They were left out, so the noisiest points
+  (background-subtracted data with dI ≥ I) looked the most certain. They do
+  not widen automatic axes.
+- **Intensity without a stated unit is in arbitrary units, not cm⁻¹.** Text
+  files state no unit, and some HDF5 arrays lack a `units` attribute. Such
+  data are now labelled **arb. units** and flagged `intensity_unit_missing`
+  in their provenance, so adding them to calibrated data gives the
+  mixed-units warning. Edit the Y label if you know the data are calibrated.
+- **Log axes always have numbers.** An axis showing less than two decades
+  (a fixed 0.02–0.08 range, WAXS at q = 1.5–3 Å⁻¹, a zoom) labels 2, 3, 5 …
+  multiples, or evenly spaced values on a very narrow range; it used to show
+  no numbers at all, also in exported figures.
+- **Linear tick labels use one notation per axis** (`0, 1000, 2000`, or
+  `0, 1e4, 2e4`), never `1000` next to `2.000e+03`.
+- **Titles, axis labels and legend labels are shown as typed.** `T<100C`
+  is no longer swallowed as HTML. Paired `<sup>`, `<sub>`, `<i>`, `<b>` and
+  `<br>` still format text.
+- **A DPI override alone keeps the page size** in the Python API, CLI and
+  MCP export, as the inspector does: `dpi=600` gives a sharper image of the
+  same figure instead of a larger page with smaller text.
+- **The mouse wheel scrolls the inspector** instead of changing the combo or
+  spin box under the pointer; click a control first to use the wheel on it.
+- **Printing places the figure at its physical size**, centred, and shrinks
+  it only when it does not fit the page.
+- **Load errors are reported in one dialog per batch**, and the status bar
+  says how many files failed. Errors after **Cancel loading** are not shown.
+- **Export dialogs remember their folder** and suggest a file name made from
+  the graph title. **Save As** no longer suggests the previous workspace's
+  file name.
+- **`bernardyn-plot` refuses one `--parameter` set for several inputs**: I₀
+  and Rg belong to one sample.
+
+### Fixed
+
+- **Undo/Redo could bring back data that was undone** (Add A, Undo, Redo,
+  Add B, Undo, Undo, Redo showed A and B).
+- **Dimensionless Kratky took I₀ and Rg from any Simple Fits model.** Only a
+  Guinier fit gives both, and Debye Polymer Chain gives Rg; Guinier Sheet
+  and Rod no longer contribute. The graph note names the model. A NaN stored
+  by a failed fit counts as missing, so you are asked.
+- **Clicking through inspector fields** no longer creates empty undo steps
+  or marks a saved workspace unsaved, and a new window no longer asks to be
+  saved.
+- **Loading** no longer fails on every later load after a graph closed
+  during loading; cancelling the view-parameter prompt still renders the
+  other loads; Close then Cancel no longer stops a running load.
+- **Graph display and export:** descending-Q data no longer vanish when
+  zoomed; clicking a legend sample no longer hides a curve on screen only;
+  SVG export keeps the canvas background; one-point series get sensible
+  axes and caps; images exported at another width carry the right DPI;
+  JPEG quality is 95.
+- **3-D graphs** draw data on linear axes (they were far outside the view),
+  use the graph's background (it was always nearly black), draw surfaces
+  (they failed), export at the document's pixel size, and say when a
+  surface falls back to a waterfall.
+- **Inspector:** a font that is not installed is no longer replaced by an
+  unrelated size edit; axis limits and Q ranges keep full precision; the
+  Multiplier, Offset and Opacity arrows act at once; **Remove** removes all
+  selected series; Q-range fields refuse NaN with a message and accept a
+  decimal comma; at high DPI the pixel size no longer drifts.
+- **Annotations:** editing keeps line width 0.05, font size 4, the exact
+  slope and fields from newer versions; the selection stays after Edit;
+  range warnings consider boxes and the whole arrow.
+- **Map HDF5 arrays** preselects arrays by name, refuses Q = intensity and
+  unequal lengths, reports an unreadable file instead of stopping the batch,
+  and **Not present** really means no uncertainty or dQ.
+- **File browser:** files with equal sort keys are ordered by name on every
+  platform; hidden and `._` files are not listed; a `²` in a name no longer
+  breaks the listing; `*.h5` style filters work; the preview goes when its
+  file leaves the list; selecting thousands of files is instant; a missing
+  favourite can be removed; Windows mapped drives keep their letter.
+- **Several windows** no longer erase each other's recent workspaces and
+  File-browser settings. Opening a package another window has brings that
+  window forward.
+- **A package in a read-only folder** opens (Save asks for a new name)
+  instead of failing as "already open".
+- **Recent workspaces on an unmounted drive** are kept, and the menu no
+  longer touches the drive when it opens.
+- **Saving a graph package** no longer marks the workspace unsaved;
+  `name.h5` becomes `name.bernardyn.h5`, not `name.h5.bernardyn.h5`.
+- **Igor Text export** escapes backslashes and line breaks in labels and
+  writes `NaN`/`INF` as Igor does.
+- Importing graphs from a package is all-or-nothing; a corrupt snapshot is
+  recomputed instead of stopping the open; a case-only template rename
+  works; the B/W preset keeps symbol-only series symbol-only; colour scales
+  span the visible series; headless rendering no longer leaves
+  `QT_QPA_PLATFORM` set for child processes; `bernardyn-doctor` refuses
+  PySide6 below 6.8 and says why the runtime is incomplete; each file is
+  opened fewer times while loading.
+
 ## 1.2.1 — 2026-12-02
 
 The graph in the window now looks like the exported image. Output change:

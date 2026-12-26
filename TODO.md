@@ -7,15 +7,16 @@ specification); they are in git history before the commit that added this
 file. Finished work is recorded in [`../CHANGELOG.md`](CHANGELOG.md), not
 here. Remove an item when it ships.
 
-## 1. Testing now — branch `fix/issue-1-code-review` (issue #1)
+## 1. Hand checks still open
 
-Every finding of the 2026-11-09 review (B01–B17, D1–D5) is implemented and
-has a regression test in `tests/test_code_review_2026_11.py`. Still to check
-by hand before merging and closing #1:
+Released in 1.2.0/1.2.1 (issue #1) and on branch `fix/code-review-2026-12`
+(code review of 2026-12-24, `planning/code-review-2026-12-24.md`); automated
+tests cover the rest. Check by hand:
 
 - [ ] **Exported images on Windows** (including fractional display scaling)
       and macOS: PNG, SVG, clipboard and print look right; text size is
-      physical (12 pt = 1/6 inch), identical for any window size.
+      physical (12 pt = 1/6 inch), identical for any window size. Printing
+      now places the figure at its physical size, centred.
 - [ ] **Older-version snapshots**: open a package saved before 1.2 with a
       Dimensionless Kratky graph (or Guinier with multiplier ≠ 1). The note
       shows; Add/Replace/multiplier edits are refused with a clear message;
@@ -23,14 +24,21 @@ by hand before merging and closing #1:
 - [ ] **Guinier multiplier**: slope (Rg) unchanged by the multiplier.
 - [ ] **Small numbers**: multiplier `2.5e-9`, annotation at `3.2e-10`.
 - [ ] **SSHFS-Win drive at the beamline**: File browser, preview and loading
-      many files with the new single source-file lock; check the GUI never
-      hangs for long and no spurious "group not found" errors appear.
+      many files with the single source-file lock; the GUI never hangs for
+      long and no spurious "group not found" errors appear. Also: the path
+      box, Recent and Favorites keep the drive letter (`X:\data`), not a
+      `\\sshfs\…` path (review L12); **File → Recent workspaces** opens
+      instantly with the drive unmounted, and a missing entry is offered
+      for removal (M15).
+- [ ] **Read-only share**: a package in a folder without write access opens
+      for viewing, and Save asks for a new file (M14).
+- [ ] **3-D graphs on Windows and a Linux X session**: data on linear axes
+      fill the box, the background follows the graph, surfaces draw, and
+      **Export image** has the document's pixel size (M19).
 - [ ] **Generic HDF5**: a plain group with `q`/`intensity` loads; an unknown
-      layout opens **Map HDF5 arrays**.
+      layout opens **Map HDF5 arrays** with arrays preselected by name.
 - [ ] Uncaught errors appear in a dialog and in `~/.bernardyn/logs/bernardyn.log`
       (Windows has no console).
-- [ ] Then: bump to **1.2.0** (multiplier and image output change results),
-      merge, close #1.
 
 ## 2. Defects and partial fixes still open
 
@@ -41,9 +49,11 @@ by hand before merging and closing #1:
   one-thread pool; confirm on the real SSHFS-Win drive.
 - **Small GUI items** (Q11): a new graph from Copy/Move can get a duplicate
   default title (`main_window._transfer_selected_series` uses `len + 1`);
-  cancelling the parameter prompt skips pending renders; each import renders
-  twice; one modal dialog per failed file instead of one summary with Retry;
-  exporting an image without a suffix fails on Linux.
+  each import renders twice; the one load-error summary per batch has no
+  **Retry** button yet.
+- **3-D views in one process**: with several OpenGL widgets open, PyQtGraph
+  line items sometimes fail to draw (`glUseProgram` "invalid value", seen
+  on macOS while checking M19); a single 3-D graph draws correctly.
 - **Text reader** (Q10): zero/negative uncertainties loaded through pyIrena
   are kept and labelled measured (should be partly estimated);
   semicolon/decimal-comma CSV fails with "no numeric rows" instead of a

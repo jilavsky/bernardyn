@@ -288,7 +288,11 @@ and annotations, into a new tab that can then be edited independently.
 
 The **Templates** menu saves, applies, renames, and deletes graph templates.
 The template list shows each template's view, output size, and number of
-series styles.
+series styles. Applying a template gives the graph's series the template's
+styles in order, colour included; when the graph has more series than the
+template has styles, the styles repeat. A template saved from a one-curve
+graph therefore gives every curve the same colour: save the template from a
+graph with as many curves as you plot, or apply a series preset afterwards.
 
 (user-guide-annotations)=
 ## Add and refine annotations
