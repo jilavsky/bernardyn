@@ -4,14 +4,16 @@ The single list of what is not done yet. It replaces the earlier review and
 plan documents (1D review of 2026-11-02, review of 2026-11-09, the roadmap to
 1.0, the File browser dock plan, the 1.0 release checklist and the original
 specification); they are in git history before the commit that added this
-file. Finished work is recorded in [`../CHANGELOG.md`](CHANGELOG.md), not
-here. Remove an item when it ships.
+file. The code review of 2026-12-24 was fixed in 1.3.0 and its file removed;
+read it with `git show f2d26e1:planning/code-review-2026-12-24.md`. Finished
+work is recorded in [`../CHANGELOG.md`](CHANGELOG.md), not here. Remove an
+item when it ships.
 
 ## 1. Hand checks still open
 
-Released in 1.2.0/1.2.1 (issue #1) and on branch `fix/code-review-2026-12`
-(code review of 2026-12-24, `planning/code-review-2026-12-24.md`); automated
-tests cover the rest. Check by hand:
+Released in 1.2.0/1.2.1 (issue #1) and 1.3.0 (code review of 2026-12-24;
+the IDs in parentheses are its findings); automated tests cover the rest.
+Check by hand:
 
 - [ ] **Exported images on Windows** (including fractional display scaling)
       and macOS: PNG, SVG, clipboard and print look right; text size is
@@ -198,3 +200,29 @@ Run on macOS and Windows, with a network-drive session:
   export; older transform versions behave as documented.
 - A real session with recent USAXS/SAXS/WAXS data, fits and distributions on
   a laptop-size window, keyboard selection, repeated Add/Replace correction.
+
+## 8. Checked and found correct (2026-12-24 review)
+
+Read in full and found correct, so the next review need not repeat them:
+
+- **View formulas and uncertainties** (`core/transforms.py`): Guinier, Guinier
+  rod and sheet, Kratky, dimensionless Kratky, Porod variants, Zimm and
+  Debye–Bueche, with their dX and dY propagation. The multiplier is applied to
+  I before the formula, as in Irena.
+- **Q-unit handling:** no double conversion between pyIrena's readers and
+  `ScatteringRecord.to_dataset`; unknown units are refused, not assumed.
+- **Unit parser** (`core/units.py`): 24 spellings tried; unrecognised strings
+  are left unchanged and compared literally.
+- **Package save** (`io/container.py`): temporary file, re-validation, atomic
+  replace, checksums, external-link refusal, and preservation of fields from
+  newer versions.
+- **Result readers** (`io/results.py`): cache keyed by file size and time,
+  number-distribution unit rule, per-population curves.
+- **Stale-snapshot protection** in the controller, including Copy/Move and
+  Replace.
+- **Loading:** results arriving after New/Open are discarded correctly;
+  Replace refuses a batch with a failed file instead of mis-pairing.
+- **Renderer:** no state leaks from the export widget to the screen widget;
+  no timer fires after close; division by zero is guarded in the zoom math;
+  JPEG with a transparent background comes out white.
+- **Templates:** atomic write; older templates load with defaults.
