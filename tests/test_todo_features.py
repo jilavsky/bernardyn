@@ -429,3 +429,50 @@ def test_api_cli_per_input_q_unit_error_fraction_and_csv(qapp, tmp_path, capsys)
         )
         == 2
     )
+
+
+def test_watch_folder_lists_new_files_and_rereads_changed_ones(qapp, tmp_path):
+    """TODO N11: auto-refresh of the File browser while data are collected."""
+    import os
+
+    from bernardyn.gui._qt import Qt
+    from bernardyn.gui.file_browser_panel import FileBrowserPanel
+
+    first = tmp_path / "a.dat"
+    first.write_text("0.01 1 0.1\n", encoding="utf-8")
+    calls = []
+
+    def discover(path):
+        from bernardyn.io.sources import ScatteringLocation
+
+        calls.append(path.name)
+        return [ScatteringLocation(path=path, adapter_id="text", display_name=path.name)]
+
+    panel = FileBrowserPanel(discover, {}, {"folder": str(tmp_path)})
+    assert not panel.watch_box.isChecked()  # off by default
+    panel.start()
+    selector = panel.selector
+    selector.file_list.setCurrentItem(
+        selector.file_list.findItems("a.dat", Qt.MatchFlag.MatchExactly)[0]
+    )
+    selector.wait_for_reads()
+
+    def check():
+        assert selector.check_folder()
+        selector.wait_for_listing()
+        qapp.processEvents()
+        selector.wait_for_reads()
+
+    check()  # baseline
+    (tmp_path / "b.dat").write_text("0.01 2 0.2\n", encoding="utf-8")
+    first.write_text("0.01 1 0.1\n0.02 0.5 0.05\n", encoding="utf-8")
+    os.utime(first, ns=(first.stat().st_atime_ns, first.stat().st_mtime_ns + 10**9))
+    check()
+
+    names = [selector.file_list.item(i).text() for i in range(selector.file_list.count())]
+    assert names == ["a.dat", "b.dat"]
+    assert selector.current_path == first  # selection kept
+    assert calls.count("a.dat") == 2  # the changed current file was read again
+    assert "1 new file" in panel.message.text() and "1 changed" in panel.message.text()
+    assert panel.state()["watch"] is False
+    panel.close()

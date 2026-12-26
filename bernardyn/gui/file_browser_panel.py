@@ -76,6 +76,8 @@ class FileBrowserPanel(QWidget):
     #: Pause before previewing, so moving quickly through the list loads
     #: only the file you stop on.
     PREVIEW_DELAY_MS = 300
+    #: How often Watch folder looks for new or changed files.
+    WATCH_INTERVAL_MS = 5000
 
     def __init__(
         self,
@@ -184,6 +186,21 @@ class FileBrowserPanel(QWidget):
         self._preview_timer.setInterval(self.PREVIEW_DELAY_MS)
         self._preview_timer.timeout.connect(self._emit_preview)
         self.preview_box.toggled.connect(self._preview_toggled)
+        # Watch folder (TODO N11): off by default, as listing can be slow on
+        # network drives; checks only while the dock is visible.
+        self.watch_box = QCheckBox("Watch folder", self)
+        self.watch_box.setToolTip(
+            f"While data are collected: look for new or changed files every "
+            f"{self.WATCH_INTERVAL_MS // 1000} s while the File browser is visible. "
+            "Selection and scroll position are kept."
+        )
+        self.watch_box.setChecked(bool(stored.get("watch", False)))
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setInterval(self.WATCH_INTERVAL_MS)
+        self._watch_timer.timeout.connect(self._watch_tick)
+        self.watch_box.toggled.connect(self._watch_toggled)
+        self.selector.folderChecked.connect(self._folder_checked)
+        self._watch_toggled(self.watch_box.isChecked())
         self.selector.file_list.currentItemChanged.connect(self.schedule_preview)
         # Also when the file leaves the list without a current-item change
         # (another folder, or filtered out): the preview is then removed.
@@ -231,6 +248,7 @@ class FileBrowserPanel(QWidget):
         options_row = QHBoxLayout()
         options_row.addWidget(self.options_toggle)
         options_row.addStretch()
+        options_row.addWidget(self.watch_box)
         options_row.addWidget(self.preview_box)
         layout.addLayout(options_row)
         layout.addLayout(buttons)
@@ -256,6 +274,7 @@ class FileBrowserPanel(QWidget):
             self.splitter.splitterMoved,
             self.options_toggle.toggled,
             self.preview_box.toggled,
+            self.watch_box.toggled,
         ):
             signal.connect(self._mark_settings_changed)
         self._update_navigation()
@@ -294,6 +313,7 @@ class FileBrowserPanel(QWidget):
             "splitter": [int(size) for size in self.splitter.sizes()],
             "options_open": self.options_toggle.isChecked(),
             "preview": self.preview_box.isChecked(),
+            "watch": self.watch_box.isChecked(),
         }
 
     def show_message(self, text: str) -> None:
@@ -489,6 +509,25 @@ class FileBrowserPanel(QWidget):
         self.options_toggle.setArrowType(
             Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow
         )
+
+    def _watch_toggled(self, watching: bool) -> None:
+        if watching:
+            self._watch_timer.start()
+        else:
+            self._watch_timer.stop()
+
+    def _watch_tick(self) -> None:
+        if self.isVisible():
+            self.selector.check_folder()
+
+    def _folder_checked(self, added: int, changed: int) -> None:
+        parts = []
+        if added:
+            parts.append(f"{added} new file(s)")
+        if changed:
+            parts.append(f"{changed} changed file(s)")
+        if parts:
+            self.show_message("Watch folder: " + ", ".join(parts) + ".")
 
     def schedule_preview(self, *_args) -> None:
         """Preview the current file after a short pause (if Preview is on)."""

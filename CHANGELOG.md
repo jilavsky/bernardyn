@@ -34,6 +34,8 @@ behavior changes.
 
 ### Added
 
+- **Watch folder** in the File browser (off by default): new and changed
+  files appear every 5 s while data are collected, selection kept.
 - **Headless options**: per-input Q unit and missing-uncertainty fraction
   (`ScatteringInput(q_unit=, error_fraction=)`, `--q-unit`, `--error-percent`,
   MCP `q_units`, `error_fractions`), displayed-data CSV output (`csv_path`,

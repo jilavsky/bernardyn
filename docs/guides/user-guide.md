@@ -115,6 +115,14 @@ Kratky view), the panel says so instead. Axes left on automatic range widen
 to show the preview and return afterwards; fixed ranges are kept. Preview
 works in 2D graphs.
 
+**Watch folder** (off by default) is for data being collected: every 5 s,
+while the File browser is visible, it looks for new, removed and changed
+files in the shown folder (and its listed subfolders), keeping the
+selection and scroll position. A changed file, for example one still being
+written, is read again when it is next shown or added. The panel says how
+many files arrived. The check runs in the background, so a slow network
+drive does not freeze the window.
+
 ```{figure} img/user-guide/user-guide-02-preview.png
 :alt: Main window: the graph holds the Al-Mg-Si curve in blue; Rh1_0085.h5 is selected in the File browser with Preview in graph checked, and its curve is drawn as a grey dashed line that is not in the legend or the Data browser.
 :width: 100%

@@ -189,6 +189,43 @@ class _FileReadWorker(QRunnable):
         self.signals.finished.emit(self.generation, self.cancelled)
 
 
+class _FolderWatchSignals(QObject):
+    # (generation, {path: (size, mtime_ns)} of every listed file)
+    listed = Signal(int, object)
+
+
+class _FolderWatchWorker(QRunnable):
+    """Lists the folder (and first-level subfolders) with file sizes and times.
+
+    For "Watch folder" (TODO N11): runs on the listing pool, so a slow
+    network drive never blocks the window.
+    """
+
+    def __init__(self, generation: int, folder: Path, file_type: str, subfolders: bool) -> None:
+        super().__init__()
+        self.generation = generation
+        self.folder = folder
+        self.file_type = file_type
+        self.subfolders = subfolders
+        self.signals = _FolderWatchSignals()
+
+    def run(self) -> None:
+        paths = files_in_folder(self.folder, self.file_type)
+        if self.subfolders:
+            folders = child_folders(self.folder)
+            if len(folders) <= SUBFOLDER_LIMIT:
+                for folder in folders:
+                    paths.extend(files_in_folder(folder, self.file_type))
+        stats: dict[Path, tuple[int, int]] = {}
+        for path in paths:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            stats[path] = (info.st_size, info.st_mtime_ns)
+        self.signals.listed.emit(self.generation, stats)
+
+
 class _SubfolderListingSignals(QObject):
     # (generation, files of one subfolder)
     listed = Signal(int, object)
@@ -247,6 +284,8 @@ class DataSelectorWidget(QWidget):
     #: The file shown in the I(Q) and results lists changed (None: no file),
     #: including when it leaves the list (another folder, or filtered out).
     currentPathChanged = Signal(object)
+    #: After a Watch-folder check: (files added, files changed).
+    folderChecked = Signal(int, int)
 
     def __init__(
         self,
@@ -287,6 +326,9 @@ class DataSelectorWidget(QWidget):
         self._listing_note = ""
         self._listing_pool = QThreadPool(self)
         self._listing_pool.setMaxThreadCount(1)
+        # Watch folder (TODO N11): last seen size and time of each file.
+        self._file_stats: dict[Path, tuple[int, int]] | None = None
+        self._watching = False
         # File contents are read on their own one-thread pool (TODO B13).
         self._read_pool = QThreadPool(self)
         self._read_pool.setMaxThreadCount(1)
@@ -590,6 +632,52 @@ class DataSelectorWidget(QWidget):
         if self._listing_worker is not None:
             self._listing_worker.cancelled = True
             self._listing_worker = None
+
+    def check_folder(self) -> bool:
+        """Look for new, removed or changed files in the background (TODO N11).
+
+        Returns False when a check is already running or nothing is listed.
+        """
+        if self._watching or self._fixed_paths is None and self.folder is None:
+            return False
+        if self._fixed_paths is not None:
+            return False
+        self._watching = True
+        worker = _FolderWatchWorker(
+            self._listing_generation,
+            self.folder,
+            str(self.file_type.currentData()),
+            self.include_subfolders.isChecked(),
+        )
+        worker.signals.listed.connect(self._folder_checked)
+        self._listing_pool.start(worker)
+        return True
+
+    def _folder_checked(self, generation: int, stats: dict) -> None:
+        self._watching = False
+        if generation != self._listing_generation:
+            self._file_stats = None  # another folder or listing; start over
+            return
+        previous, self._file_stats = self._file_stats, dict(stats)
+        changed = [
+            path
+            for path, stat in stats.items()
+            if previous and path in previous and previous[path] != stat
+        ]
+        for path in changed:
+            # Still being written: read it again when it is next used.
+            self._locations.pop(path, None)
+            self._errors.pop(path, None)
+            self._results.pop(path, None)
+            self._result_errors.pop(path, None)
+        added = len(set(stats) - set(self._all_paths))
+        if set(stats) != set(self._all_paths):
+            self._all_paths = list(stats)
+            self._rebuild_file_list()
+        if self._current_path in changed:
+            self._show_reading(self._current_path)
+            self.read_files([self._current_path])
+        self.folderChecked.emit(added, len(changed))
 
     def wait_for_listing(self, msecs: int = 30000) -> bool:
         """Block until background listing ends (tests and scripted use)."""
