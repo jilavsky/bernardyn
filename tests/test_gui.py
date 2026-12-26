@@ -581,13 +581,16 @@ def test_initial_layout_refreshes_width_dependent_peak_downsampling(qapp):
 
 def test_publication_axis_uses_direct_numbers_before_scientific_notation(qapp):
     axis = PublicationAxisItem("bottom")
-    assert axis.tickStrings([0.0001, 0.1, 1000, 10000], 1.0, 0.0001) == [
+    assert axis.tickStrings([0.0001, 0.0002, 0.0003], 1.0, 0.0001) == [
         "0.0001",
-        "0.1",
-        "1000",
-        "1.000e+04",
+        "0.0002",
+        "0.0003",
     ]
     assert axis.tickStrings([10, 100, 1000], 1.0, 10) == ["10", "100", "1000"]
+    # One notation per axis, chosen from the largest tick (review 2026-12, M8).
+    assert axis.tickStrings([0, 1000, 2000], 1.0, 1000) == ["0", "1000", "2000"]
+    assert axis.tickStrings([0, 10000, 20000], 1.0, 10000) == ["0", "1e4", "2e4"]
+    assert axis.tickStrings([1e-5, 1.5e-5, 2e-5], 1.0, 5e-6) == ["1.0e-5", "1.5e-5", "2.0e-5"]
     assert not axis.autoSIPrefix
 
 

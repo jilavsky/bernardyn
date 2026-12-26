@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import csv
+import html
 import logging
 import math
 import os
+import re
 import tempfile
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
@@ -107,32 +109,64 @@ class PublicationAxisItem(pg.AxisItem):
         self.labelUnitPrefix = ""
 
     def tickStrings(self, values, scale, spacing):  # noqa: N802 - Qt/PyQtGraph API
+        """Linear tick labels in one notation per axis (review 2026-12, M8).
+
+        The notation is chosen from the largest tick, not per tick, so an
+        axis is never labelled ``1000`` next to ``2.000e+03``.
+        """
         if self.logMode:
             return super().tickStrings(values, scale, spacing)
-        scaled_spacing = abs(spacing * scale)
-        places = max(0, min(12, math.ceil(-math.log10(scaled_spacing)))) if scaled_spacing else 6
-        labels = []
-        for value in values:
-            displayed = value * scale
-            magnitude = abs(displayed)
-            if displayed == 0:
-                labels.append("0")
-            elif 1e-4 <= magnitude <= 1e3:
-                text = f"{displayed:.{places}f}"
+        displayed = [value * scale for value in values]
+        largest = max((abs(value) for value in displayed), default=0.0)
+        if largest == 0 or 1e-4 <= largest < 1e4:
+            scaled_spacing = abs(spacing * scale) if spacing else 0.0
+            places = (
+                max(0, min(12, math.ceil(-math.log10(scaled_spacing)))) if scaled_spacing else 6
+            )
+            labels = []
+            for value in displayed:
+                if value == 0:
+                    labels.append("0")
+                    continue
+                text = f"{value:.{places}f}"
                 # Do not remove significant zeroes from integer ticks:
                 # 100 must not become 1.
                 labels.append(text.rstrip("0").rstrip(".") if "." in text else text)
-            else:
-                labels.append(f"{displayed:.3e}")
-        return labels
+            return labels
+        return _compact_exponent_labels(displayed)
+
+    def logTickStrings(self, values, scale, spacing):  # noqa: N802 - PyQtGraph API
+        """Label log ticks with as few significant digits as keep them distinct.
+
+        Decades and 1–9 multiples come out exactly as PyQtGraph writes them
+        (``10⁻²``, ``2·10⁻³``, ``0.05``); the linear steps used on very narrow
+        ranges get the extra digits they need (``99.5``).
+        """
+        numbers = [float(10**value * scale) for value in values]
+        for digits in range(1, 13):
+            texts = [f"{number:.{digits}g}" for number in numbers]
+            exact = all(
+                math.isclose(float(text), number, rel_tol=1e-9)
+                for text, number in zip(texts, numbers, strict=True)
+            )
+            if exact and len(set(texts)) == len(texts):
+                break
+        return [_superscript_exponent(text) for text in texts]
 
     def logTickValues(self, minVal, maxVal, size, stdTicks):  # noqa: N802 - PyQtGraph API
-        """Keep decade labels readable when the view is narrower than a decade.
+        """Log ticks that always carry labels, however narrow the view.
 
-        PyQtGraph promotes 2–9 log ticks to its first (always-labelled) level
-        when no regular major-tick spacing is available.  That makes a zoomed
-        log axis label every minor tick despite ``maxTextLevel=0``.  Preserve
-        those ticks as an unlabelled lower level instead.
+        Whole decades are the labelled level while at least two are in view.
+        PyQtGraph would then promote the 2–9 ticks to its first
+        (always-labelled) level whenever no regular major spacing exists, so
+        a zoomed axis labelled every minor tick despite ``maxTextLevel=0``;
+        they are kept as an unlabelled lower level instead.
+
+        With fewer than two decades in view (log X fixed to 0.02–0.08, WAXS at
+        q = 1.5–3 Å⁻¹, a mouse zoom), the densest of the 1–9, 1-2-5, 1-3 and 1
+        multiples that fits the axis length is labelled, and narrower than a
+        factor of three, evenly spaced linear values are used if they give
+        more labels (review 2026-12, H2).
         """
         if self.show_minor_tick_labels:
             return super().logTickValues(minVal, maxVal, size, stdTicks)
@@ -142,8 +176,151 @@ class PublicationAxisItem(pg.AxisItem):
         minor = []
         for exponent in range(math.floor(minVal), math.ceil(maxVal)):
             minor.extend(exponent + np.log10(np.arange(2, 10)))
-        minor = [value for value in minor if minVal < value < maxVal]
-        return [(1.0, major), (None, minor)]
+        minor = [float(value) for value in minor if minVal < value < maxVal]
+        if len(major) >= 2 or not math.isfinite(minVal) or not math.isfinite(maxVal):
+            return [(1.0, major), (None, minor)]
+        most = max(2, int(size / LOG_LABEL_SPACING_PX)) if size else 5
+        labelled = major
+        for mantissas in ((2, 3, 4, 5, 6, 7, 8, 9), (2, 5), (3,), ()):
+            chosen = [
+                value for value in minor if round(10 ** (value - math.floor(value))) in mantissas
+            ]
+            labelled = sorted(major + chosen)
+            if len(labelled) <= most:
+                break
+        if len(labelled) < 3 and maxVal - minVal < math.log10(3.0):
+            linear = _linear_log_ticks(minVal, maxVal, most)
+            if len(linear) > len(labelled):
+                labelled = linear
+        taken = {round(value, 9) for value in labelled}
+        return [(None, labelled), (None, [v for v in minor if round(v, 9) not in taken])]
+
+
+#: Quality of exported JPEG images (Qt's default is about 75).
+JPEG_QUALITY = 95
+
+#: Room, in axis pixels (points in exports), allowed per label when a log
+#: axis shows less than two decades and multiples of a decade are labelled.
+LOG_LABEL_SPACING_PX = 45
+
+_SUPERSCRIPT = str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻")
+
+
+def _superscript_exponent(text: str) -> str:
+    """Write ``2e-05`` as ``2·10⁻⁵`` and ``1e+02`` as ``10²``, as PyQtGraph does."""
+    if "e" not in text:
+        return text
+    mantissa, exponent = text.split("e")
+    power = int(exponent)
+    prefix = "" if mantissa == "1" else f"{mantissa}·"
+    return f"{prefix}10{str(power).translate(_SUPERSCRIPT)}"
+
+
+def _compact_exponent_labels(values) -> list[str]:
+    """Exponent-notation labels without padded zeros: ``2.5e3``, ``1e-5``."""
+    for digits in range(0, 7):
+        texts = [f"{value:.{digits}e}" for value in values]
+        exact = all(
+            value == 0 or math.isclose(float(text), value, rel_tol=1e-9)
+            for text, value in zip(texts, values, strict=True)
+        )
+        if exact and len(set(texts)) == len(texts):
+            break
+    labels = []
+    for text, value in zip(texts, values, strict=True):
+        if value == 0:
+            labels.append("0")
+            continue
+        mantissa, exponent = text.split("e")
+        labels.append(f"{mantissa}e{int(exponent)}")
+    return labels
+
+
+#: Decades below the lowest point (or a fixed axis minimum) to which a log
+#: axis error bar that reaches zero or below is drawn: far enough to run off
+#: the bottom of any sensible view, where the ViewBox clips it.
+LOG_BAR_FLOOR_DECADES = 30.0
+
+
+def _log_bar_end(end: np.ndarray, coordinate: np.ndarray, axis) -> np.ndarray:
+    """Lower ends of log-axis error bars; ends at or below zero run off the axis.
+
+    Igor draws such a bar down to the bottom of the axis, and so does
+    Bernardyn (it used to drop the bar, so the noisiest points,
+    background-subtracted data with dI >= I, looked the most certain).  The
+    bar never changes the view: automatic ranges ignore error bars.
+    """
+    finite = coordinate[np.isfinite(coordinate)]
+    if not len(finite):
+        return end
+    floor = float(np.min(finite))
+    if axis.minimum is not None and axis.minimum > 0 and math.isfinite(axis.minimum):
+        floor = min(floor, math.log10(axis.minimum))
+    floor_value = 10.0 ** (floor - LOG_BAR_FLOOR_DECADES)
+    with np.errstate(invalid="ignore"):
+        return np.where(end > 0, end, floor_value)
+
+
+def _linear_log_ticks(minimum: float, maximum: float, most: int) -> list[float]:
+    """Evenly spaced data values (1, 2, 5 × 10ⁿ steps), as log10, for a narrow log axis."""
+    low, high = 10.0**minimum, 10.0**maximum
+    target = max(2, min(most, 6))
+    raw = (high - low) / target
+    if not raw > 0:
+        return []
+    magnitude = 10.0 ** math.floor(math.log10(raw))
+    step = next(
+        factor * magnitude for factor in (1.0, 2.0, 5.0, 10.0) if factor * magnitude >= raw
+    )
+    values = np.arange(math.ceil(low / step) * step, high + 0.5 * step, step)
+    values = values[(values >= low * (1 - 1e-12)) & (values <= high * (1 + 1e-12))]
+    return [float(value) for value in np.log10(values[values > 0])]
+
+
+#: Rich-text tags allowed in titles, axis labels and legend labels.  Qt
+#: parses those strings as HTML; everything else is shown literally, so a
+#: label such as ``T<100C & x>3`` is not swallowed (review 2026-12, M7).
+#: ``sup``, ``sub``, ``i`` and ``b`` count only when opened and closed the
+#: same number of times, so ``a<b>c`` is shown as typed.
+RICH_TEXT_TAGS = ("sup", "sub", "i", "b", "br")
+_ESCAPED_TAG = re.compile(r"&lt;(/?)(sup|sub|i|b|br)\s*(/?)&gt;", re.IGNORECASE)
+
+
+def rich_text(text: str | None) -> str:
+    """Escape a label for Qt's HTML text, keeping balanced ``RICH_TEXT_TAGS``."""
+    escaped = html.escape(text or "", quote=False)
+    tags = [(match[1], match[2].lower(), match[3]) for match in _ESCAPED_TAG.finditer(escaped)]
+    balanced = {
+        name
+        for name in RICH_TEXT_TAGS
+        if name == "br"
+        or (
+            sum(1 for closing, tag, _ in tags if tag == name and not closing)
+            == sum(1 for closing, tag, _ in tags if tag == name and closing)
+        )
+    }
+
+    def restore(match: re.Match) -> str:
+        name = match[2].lower()
+        return f"<{match[1]}{name}{match[3]}>" if name in balanced else match[0]
+
+    return _ESCAPED_TAG.sub(restore, escaped)
+
+
+def _ascending(x) -> bool:
+    """Whether the finite X values never decrease.
+
+    PyQtGraph's clip-to-view and automatic downsampling assume ascending X;
+    with descending X a zoomed or range-limited curve lost almost all of its
+    points (review 2026-12, M4).  Nothing in the readers sorts data.
+    """
+    values = np.asarray(x, dtype=float)
+    values = values[np.isfinite(values)]
+    return bool(np.all(np.diff(values) >= 0))
+
+
+def _clip_to_view_if_ascending(item: pg.PlotDataItem, x) -> None:
+    item.setClipToView(_ascending(x))
 
 
 def _color(value: tuple[int, int, int, int], opacity: float = 1.0) -> QColor:
@@ -161,6 +338,16 @@ def _coordinate(values: np.ndarray, logarithmic: bool) -> np.ndarray:
 
 class LegendSymbolSample(ItemSample):
     """Legend sample whose marker size is independent of the plotted marker."""
+
+    def mouseClickEvent(self, event) -> None:  # noqa: N802 - PyQtGraph API
+        """Do not hide the curve on a click.
+
+        PyQtGraph's sample toggles the item's visibility without touching the
+        document: the curve vanished from the window but stayed in exports,
+        copies, prints and the package preview, with its error bars (review
+        2026-12, M5).  Visibility belongs to the Data browser's check box.
+        """
+        event.ignore()
 
     def paint(self, painter, *args) -> None:  # noqa: N802 - PyQtGraph API
         if not isinstance(self.item, pg.PlotDataItem):
@@ -497,7 +684,7 @@ class Plot2DWidget(pg.PlotWidget):
         # clipped on screen (the exporter does not have this clipping).
         plot.layout.setContentsMargins(0, 0, 4 if graph.box_axes else 0, 0)
         plot.setTitle(
-            graph.title,
+            rich_text(graph.title),
             color=_color(graph.x_axis.color).name(),
             size=self._css_size(graph.typography.title_size),
             family=graph.typography.family,
@@ -509,7 +696,7 @@ class Plot2DWidget(pg.PlotWidget):
         plot.layout.setRowFixedHeight(0, title_height)
         plot.setLabel(
             "bottom",
-            graph.x_axis.label,
+            rich_text(graph.x_axis.label),
             color=_color(graph.x_axis.color).name(),
             **{
                 "font-size": self._css_size(graph.typography.axis_label_size),
@@ -518,7 +705,7 @@ class Plot2DWidget(pg.PlotWidget):
         )
         plot.setLabel(
             "left",
-            graph.y_axis.label,
+            rich_text(graph.y_axis.label),
             color=_color(graph.y_axis.color).name(),
             **{
                 "font-size": self._css_size(graph.typography.axis_label_size),
@@ -651,8 +838,9 @@ class Plot2DWidget(pg.PlotWidget):
             item = pg.PlotDataItem(snapshot.x, snapshot.y, pen=pen, connect="finite")
             item.setZValue(1000)
             plot.addItem(item)
-            item.setDownsampling(auto=True, method="peak")
-            item.setClipToView(True)
+            if _ascending(snapshot.x):
+                item.setDownsampling(auto=True, method="peak")
+            _clip_to_view_if_ascending(item, snapshot.x)
             self._preview_items.append(item)
         graph = self._graph
         if not fit_ranges or graph is None:
@@ -794,7 +982,7 @@ class Plot2DWidget(pg.PlotWidget):
         item = pg.PlotDataItem(
             snapshot.x,
             snapshot.y,
-            name=snapshot.label,
+            name=rich_text(snapshot.label),
             pen=None,
             symbol=symbol,
             symbolSize=style.symbol_size,
@@ -806,14 +994,14 @@ class Plot2DWidget(pg.PlotWidget):
         self._style_series_sizes(series_id, item, style)
         plot.addItem(item)
         self._curve_items[series_id] = item
-        if self._output_layout:
+        if self._output_layout or not _ascending(snapshot.x):
             # Automatic downsampling follows the widget width in layout units
             # (points), far coarser than the exported pixels; output keeps
-            # every point.
+            # every point.  Unsorted X is never downsampled or clipped.
             item.setDownsampling(ds=1, auto=False)
         else:
             item.setDownsampling(auto=True, method="peak")
-        item.setClipToView(True)
+        _clip_to_view_if_ascending(item, snapshot.x)
         if style.show_error_bars and (snapshot.dx is not None or snapshot.dy is not None):
             errors = self._add_error_bars(graph, series_id, snapshot, style)
             if errors:
@@ -909,20 +1097,23 @@ class Plot2DWidget(pg.PlotWidget):
         valid_coordinates = np.isfinite(x) & np.isfinite(y)
         errors: list[pg.ErrorBarItem] = []
 
-        def cap_size(values: np.ndarray) -> float:
+        def cap_size(values: np.ndarray, axis_index: int) -> float:
             if not len(values):
                 return 0.0
             span = float(np.max(values) - np.min(values))
-            fraction = style.error_cap_size / 100
-            return fraction * span if span > 0 else max(abs(float(values[0])) * fraction, 1.0)
+            if not span > 0:
+                # One point or a constant series: size the caps from the
+                # graph's extent on that axis, not a fixed 1.0 data unit.
+                reference = self._resolved_bounds(graph)[axis_index]
+                span = reference[1] - reference[0] if reference is not None else 0.0
+            return style.error_cap_size / 100 * span if span > 0 else 0.0
 
         if style.show_y_error_bars and snapshot.dy is not None:
             valid = valid_coordinates.copy()
             if graph.y_axis.log:
                 upper = snapshot.y + snapshot.dy
-                lower = snapshot.y - snapshot.dy
-                valid &= (upper > 0) & (lower > 0)
-                # Bars reaching zero or below are excluded by ``valid``.
+                lower = _log_bar_end(snapshot.y - snapshot.dy, y, graph.y_axis)
+                valid &= upper > 0
                 with np.errstate(divide="ignore", invalid="ignore"):
                     top = np.log10(upper) - y
                     bottom = y - np.log10(lower)
@@ -937,15 +1128,15 @@ class Plot2DWidget(pg.PlotWidget):
                         y=y[valid],
                         top=top[valid],
                         bottom=bottom[valid],
-                        beam=cap_size(x[valid]) if style.error_caps else 0.0,
+                        beam=cap_size(x[valid], 0) if style.error_caps else 0.0,
                     )
                 )
         if style.show_x_error_bars and snapshot.dx is not None:
             valid = valid_coordinates.copy()
             if graph.x_axis.log:
                 right = snapshot.x + snapshot.dx
-                left = snapshot.x - snapshot.dx
-                valid &= (right > 0) & (left > 0)
+                left = _log_bar_end(snapshot.x - snapshot.dx, x, graph.x_axis)
+                valid &= right > 0
                 with np.errstate(divide="ignore", invalid="ignore"):
                     right = np.log10(right) - x
                     left = x - np.log10(left)
@@ -960,12 +1151,14 @@ class Plot2DWidget(pg.PlotWidget):
                         y=y[valid],
                         right=right[valid],
                         left=left[valid],
-                        beam=cap_size(y[valid]) if style.error_caps else 0.0,
+                        beam=cap_size(y[valid], 1) if style.error_caps else 0.0,
                     )
                 )
         for index, error in enumerate(errors):
             self._scaled_error_pen(series_id, index, error, style)
-            self.getPlotItem().addItem(error)
+            # Error bars never widen the view (see ``_resolved_bounds``); a bar
+            # running to the bottom of a log axis must not stretch it.
+            self.getPlotItem().addItem(error, ignoreBounds=True)
         return errors
 
     def _add_annotations(self, graph: GraphDocument) -> None:
@@ -1370,17 +1563,20 @@ class Plot2DWidget(pg.PlotWidget):
                 x_values.append(x[valid])
                 y_values.append(y[valid])
 
-        def span(values: list[np.ndarray]) -> tuple[float, float] | None:
+        def span(values: list[np.ndarray], logarithmic: bool) -> tuple[float, float] | None:
             if not values:
                 return None
             low = min(float(np.min(value)) for value in values)
             high = max(float(np.max(value)) for value in values)
             if low == high:
-                padding = max(abs(low) * 0.01, 1.0)
+                # One point or a constant: half a decade on a log axis, 10 %
+                # of the value on a linear one (q = 0.05 must not give an
+                # X range of -0.99 to 1.09; review 2026-12, L14).
+                padding = 0.5 if logarithmic else (abs(low) * 0.1 or 1.0)
                 return (low - padding, high + padding)
             return (low, high)
 
-        return span(x_values), span(y_values)
+        return span(x_values, graph.x_axis.log), span(y_values, graph.y_axis.log)
 
     def settle_layout(self, passes: int = 3) -> None:
         """Paint and lay the widget out until axis widths and tick labels settle.
@@ -1521,6 +1717,12 @@ class Plot2DWidget(pg.PlotWidget):
                 with self._output_widget() as output:
                     source = output.getPlotItem().sceneBoundingRect()
                     scale = size.width() / (source.width() or size.width())
+                    # QGraphicsScene.render does not paint the view's
+                    # background brush: without this a dark canvas is lost
+                    # and a white one is transparent (review 2026-12, M6).
+                    painter.fillRect(
+                        QRectF(0, 0, size.width(), size.height()), output.backgroundBrush()
+                    )
                     with output._export_scale(scale, painter):
                         output.scene().render(
                             painter, QRectF(0, 0, size.width(), size.height()), source
@@ -1538,10 +1740,20 @@ class Plot2DWidget(pg.PlotWidget):
             temporary.write_bytes(bytes(data))
         else:
             image = self.capture_output_image(width)
-            dpi = self._graph.dpi if self._graph else 300
+            if self._graph is None:
+                dpi = 300.0
+            elif width is None:
+                dpi = float(self._graph.dpi)
+            else:
+                # A width override keeps the physical page: the metadata
+                # must describe that page, not the document's DPI (L15).
+                dpi = image.width() / self._graph.width_in
             image.setDotsPerMeterX(round(dpi / 0.0254))
             image.setDotsPerMeterY(round(dpi / 0.0254))
-            if not image.save(str(temporary), destination.suffix.lstrip(".").upper()):
+            image_format = destination.suffix.lstrip(".").upper()
+            # Qt's default JPEG quality (about 75) shows artefacts around text.
+            quality = JPEG_QUALITY if image_format in {"JPG", "JPEG"} else -1
+            if not image.save(str(temporary), image_format, quality):
                 discard_temporary()
                 raise OSError(f"could not write image: {destination}")
         try:

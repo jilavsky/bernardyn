@@ -227,3 +227,156 @@ def test_m20_non_finite_metadata_counts_as_missing():
     dataset = replace(_dataset(), metadata={"I0": float("nan"), "Rg": 30.0})
     assert metadata_parameter(dataset, "I0") is None
     assert metadata_parameter(dataset, "Rg") == 30.0
+
+
+# ------------------------------------------------ H2 narrow log axes
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "expected"),
+    [
+        (0.02, 0.08, ["0.03", "0.04", "0.05", "0.06", "0.07"]),
+        (1.5, 3.0, ["1.5", "2", "2.5", "3"]),
+        (99.0, 101.0, ["99", "99.5", "100", "100.5", "101"]),
+    ],
+)
+def test_h2_log_axis_narrower_than_a_decade_has_labels(qapp, low, high, expected):
+    import math
+
+    from bernardyn.renderers.plot2d import PublicationAxisItem
+
+    axis = PublicationAxisItem("bottom")
+    axis.setLogMode(True)
+    levels = axis.logTickValues(math.log10(low), math.log10(high), 400, [])
+    assert axis.logTickStrings(levels[0][1], 1.0, None) == expected
+
+
+def test_h2_decade_labels_are_unchanged(qapp):
+    from bernardyn.renderers.plot2d import PublicationAxisItem
+
+    axis = PublicationAxisItem("bottom")
+    axis.setLogMode(True)
+    levels = axis.logTickValues(-5.0, -1.0, 400, [])
+    assert levels[0][1] == [-5.0, -4.0, -3.0, -2.0, -1.0]
+    assert axis.logTickStrings(levels[0][1], 1.0, 1.0) == ["10⁻⁵", "0.0001", "0.001", "0.01", "0.1"]
+
+
+def test_h2_narrow_fixed_log_range_renders_tick_labels(qapp):
+    from bernardyn.core.models import AxisSpec, GraphDocument, SeriesView
+    from bernardyn.core.transforms import builtin_transforms, resolve_series
+    from bernardyn.renderers.plot2d import Plot2DWidget
+
+    dataset = _dataset()
+    view = SeriesView(dataset_id=dataset.id)
+    graph = GraphDocument(
+        series=(view,),
+        x_axis=AxisSpec(label="q", log=True, minimum=0.02, maximum=0.08, auto_range=False),
+    )
+    snapshot = resolve_series(dataset, view, builtin_transforms())
+    widget = Plot2DWidget(output_layout=True)
+    widget.render(graph, {view.id: snapshot})
+    widget.settle_layout()
+    axis = widget.getPlotItem().getAxis("bottom")
+    (low, high) = widget.getPlotItem().getViewBox().viewRange()[0]
+    labelled = axis.tickValues(low, high, axis.width())[0][1]
+    assert len(labelled) >= 2
+    widget.close()
+
+
+# ------------------------------------------- M3 log error bars below zero
+
+
+def test_m3_log_error_bar_reaching_zero_runs_to_the_axis_bottom(qapp):
+    from bernardyn.core.models import GraphDocument, PlotSeries, SeriesStyle, SeriesView
+    from bernardyn.renderers.plot2d import Plot2DWidget
+
+    x = np.array([0.01, 0.02, 0.03])
+    y = np.array([10.0, 0.5, 2.0])
+    dy = np.array([1.0, 0.6, 0.1])
+    style = SeriesStyle(show_error_bars=True)
+    view = SeriesView(dataset_id="1" * 32, style=style)
+    snapshot = PlotSeries(
+        series_id=view.id, dataset_id=view.dataset_id, label="s", x=x, y=y, dy=dy
+    )
+    graph = GraphDocument(series=(view,))
+    widget = Plot2DWidget(output_layout=True)
+    widget.render(graph, {view.id: snapshot})
+    (bars,) = widget._error_items[view.id]
+    assert len(bars.opts["x"]) == 3  # the y = 0.5 ± 0.6 point keeps its bar
+    assert bars.opts["bottom"][1] > 10  # down past any sensible view
+    y_range = widget.getPlotItem().getViewBox().viewRange()[1]
+    assert y_range[0] > np.log10(0.5) - 0.5  # and the view is not stretched
+    widget.close()
+
+
+# ------------------------------------------------- M4 unsorted X
+
+
+def test_m4_descending_x_is_not_clipped_to_view(qapp):
+    from bernardyn.renderers.plot2d import _ascending
+
+    assert _ascending([0.1, 0.2, np.nan, 0.3])
+    assert not _ascending([10.0, 1.0, 0.1])
+
+
+# --------------------------------------------------- M7 label escaping
+
+
+def test_m7_labels_are_shown_as_typed():
+    from bernardyn.renderers.plot2d import rich_text
+
+    assert rich_text("T<100C & x>3") == "T&lt;100C &amp; x&gt;3"
+    assert rich_text("a<b>c") == "a&lt;b&gt;c"
+    assert rich_text("I<sup>2</sup> cm<sup>-1</sup>") == "I<sup>2</sup> cm<sup>-1</sup>"
+    assert rich_text(None) == ""
+
+
+def _rendered(graph_kwargs=None, **view_kwargs):
+    from bernardyn.core.models import GraphDocument, SeriesView
+    from bernardyn.core.transforms import builtin_transforms, resolve_series
+    from bernardyn.renderers.plot2d import Plot2DWidget
+
+    dataset = _dataset()
+    view = SeriesView(dataset_id=dataset.id, **view_kwargs)
+    graph = GraphDocument(series=(view,), **(graph_kwargs or {}))
+    widget = Plot2DWidget(output_layout=True)
+    widget.render(graph, {view.id: resolve_series(dataset, view, builtin_transforms())})
+    return widget, view
+
+
+# ------------------------------------------------ M5 legend click
+
+
+def test_m5_clicking_a_legend_sample_does_not_hide_the_curve(qapp):
+    widget, view = _rendered()
+    sample, _ = widget._legend.items[0]
+
+    class Click:
+        ignored = False
+
+        def button(self):
+            from bernardyn.gui._qt import Qt
+
+            return Qt.MouseButton.LeftButton
+
+        def ignore(self):
+            self.ignored = True
+
+        def accept(self):
+            pass
+
+    event = Click()
+    sample.mouseClickEvent(event)
+    assert widget._curve_items[view.id].isVisible()
+    assert event.ignored
+    widget.close()
+
+
+# ------------------------------------------------- M6 SVG background
+
+
+def test_m6_svg_keeps_the_canvas_background(qapp, tmp_path):
+    widget, _ = _rendered({"background": (10, 20, 30, 255)})
+    path = widget.save_image(tmp_path / "dark.svg")
+    assert "#0a141e" in path.read_text(encoding="utf-8").lower()
+    widget.close()
