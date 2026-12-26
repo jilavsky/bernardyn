@@ -62,6 +62,7 @@ class InspectorWidget(QScrollArea):
     resetRequested = Signal()
     outputPreviewRequested = Signal()
     autoscaleRequested = Signal()
+    zoomLimitsRequested = Signal()
 
     def __init__(self, transforms: TransformRegistry, parent=None) -> None:
         super().__init__(parent)
@@ -139,6 +140,13 @@ class InspectorWidget(QScrollArea):
         self.autoscale.setToolTip("Enable Auto X and Auto Y, then fit the displayed data")
         self.autoscale.clicked.connect(self._autoscale_axes)
         auto_layout.addWidget(self.autoscale)
+        self.use_zoom = QPushButton("Use zoom", group)
+        self.use_zoom.setToolTip(
+            "Keep the range you zoomed to: store it as fixed X and Y limits "
+            "(saved with the graph and used in every export)."
+        )
+        self.use_zoom.clicked.connect(self.zoomLimitsRequested.emit)
+        auto_layout.addWidget(self.use_zoom)
         self.axis_x_min = QLineEdit(group)
         self.axis_x_max = QLineEdit(group)
         self.axis_y_min = QLineEdit(group)

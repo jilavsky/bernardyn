@@ -1723,6 +1723,16 @@ class Plot2DWidget(pg.PlotWidget):
             return None
         return low, high
 
+    def current_view_limits(self) -> tuple[tuple[float, float], tuple[float, float]]:
+        """The visible X and Y ranges in data units (log axes: not log10)."""
+        (x_low, x_high), (y_low, y_high) = self.getPlotItem().getViewBox().viewRange()
+        graph = self._graph
+        x_log = bool(graph and graph.x_axis.log)
+        y_log = bool(graph and graph.y_axis.log)
+        x = (10.0**x_low, 10.0**x_high) if x_log else (x_low, x_high)
+        y = (10.0**y_low, 10.0**y_high) if y_log else (y_low, y_high)
+        return (float(x[0]), float(x[1])), (float(y[0]), float(y[1]))
+
     def autoscale(self) -> None:
         """Fit the current data without requiring a document rerender."""
         if self._graph is not None:

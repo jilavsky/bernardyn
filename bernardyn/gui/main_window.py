@@ -253,6 +253,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         self.inspector.resetRequested.connect(self._reset_graph_defaults)
         self.inspector.outputPreviewRequested.connect(self._preview_output)
         self.inspector.autoscaleRequested.connect(self._autoscale_current_graph)
+        self.inspector.zoomLimitsRequested.connect(self._use_zoom_as_limits)
         self._build_docks()
         self._build_actions()
         self._build_menus()
@@ -437,6 +438,12 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         self.reset_graph_action = self._action(
             "Reset graph to defaults…", self._reset_graph_defaults
         )
+        self.use_zoom_action = self._action(
+            "Use current zoom as axis limits", self._use_zoom_as_limits, "Ctrl+Shift+L"
+        )
+        self.autoscale_action = self._action(
+            "Autoscale axes", lambda: self.inspector._autoscale_axes(), "Ctrl+Shift+A"
+        )
         self.color_preset_action = self._action(
             "Color preset", lambda: self._apply_series_preset("color")
         )
@@ -518,6 +525,8 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 self.reset_graph_action,
             ]
         )
+        graph_menu.addSeparator()
+        graph_menu.addActions([self.use_zoom_action, self.autoscale_action])
         preset_menu = graph_menu.addMenu("Series presets")
         preset_menu.addActions([self.color_preset_action, self.bw_preset_action])
         preset_menu.addSeparator()
@@ -1087,6 +1096,33 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 if autoscale is not None:
                     autoscale()
                 return
+
+    def _use_zoom_as_limits(self) -> None:
+        """Store the zoomed view as fixed axis limits, one Undo step (TODO N02).
+
+        A mouse zoom is only a view: it is lost on save and reopen and absent
+        from exports.  This keeps it.  Limits are rounded to 4 significant
+        digits so the inspector shows readable values.
+        """
+        graph = self._current_graph()
+        page = self._current_page()
+        limits = getattr(getattr(page, "renderer", None), "current_view_limits", None)
+        if graph is None or limits is None:
+            self.statusBar().showMessage("Zoom limits apply to 2-D graphs.", 5000)
+            return
+        (x_low, x_high), (y_low, y_high) = limits()
+        rounded = [float(f"{value:.4g}") for value in (x_low, x_high, y_low, y_high)]
+        after = replace(
+            graph,
+            x_axis=replace(graph.x_axis, auto_range=False, minimum=rounded[0], maximum=rounded[1]),
+            y_axis=replace(graph.y_axis, auto_range=False, minimum=rounded[2], maximum=rounded[3]),
+        )
+        if _same_graph(after, graph):
+            return
+        self._push_edit(
+            GraphEditCommand(self, graph, after, False, "Use zoom as axis limits"),
+            "Use zoom as axis limits",
+        )
 
     def _sync_inspector(self) -> None:
         graph = self._current_graph()

@@ -259,8 +259,13 @@ Use the **Graph** tab in the right-side inspector for graph-wide settings.
   the range fields. Numeric arrow controls redraw while they are used,
   at no more than five updates per second; pressing Enter applies immediately.
 - **Autoscale** enables both automatic axes and immediately fits the displayed
-  data. Presentation-only choices such as grid, legend, or tick-label settings
-  preserve an interactive zoom instead of refitting the graph.
+  data (also **Graph → Autoscale axes**, Ctrl+Shift+A). Presentation-only
+  choices such as grid, legend, or tick-label settings preserve an
+  interactive zoom instead of refitting the graph.
+- A mouse zoom is only a view: it is not saved and exports show the graph's
+  own range. **Use zoom** (or **Graph → Use current zoom as axis limits**,
+  Ctrl+Shift+L) keeps it, storing the visible range as fixed limits rounded
+  to four significant digits; Undo returns to the previous range.
 - Right-click the plot and choose **View All** to see all data without
   changing the graph: it fits every visible curve on both axes, ignoring
   fixed axis limits. If limits are set, the status bar says so; they return

@@ -34,6 +34,9 @@ behavior changes.
 
 ### Added
 
+- **Use zoom**: store a mouse zoom as the graph's fixed axis limits (inspector
+  button, **Graph → Use current zoom as axis limits**, Ctrl+Shift+L), so it
+  is saved and exported; **Graph → Autoscale axes** (Ctrl+Shift+A) resets.
 - **PDF and TIFF export.** PDF is vector, on a page of exactly the figure's
   output size; TIFF is LZW-compressed at the graph's DPI (3-D graphs: TIFF,
   not PDF). Also in the Python API, `bernardyn-plot` and the MCP tools.
