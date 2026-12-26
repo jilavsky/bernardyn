@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -77,6 +78,9 @@ class FormulaTransform:
         for spec in self.parameters:
             if spec.required and spec.id not in params:
                 raise ValueError(f"{self.name} requires {spec.label}")
+            # NaN passes every "< minimum" check; refuse it explicitly.
+            if spec.id in params and not math.isfinite(params[spec.id]):
+                raise ValueError(f"{spec.label} must be a finite number")
             if spec.id in params and spec.minimum is not None and params[spec.id] < spec.minimum:
                 raise ValueError(f"{spec.label} must be at least {spec.minimum}")
 

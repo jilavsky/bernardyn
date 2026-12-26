@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -101,7 +102,25 @@ def _q_unit_metadata(path: Path, internal_path: str | None) -> dict[str, Any]:
         return {}
 
 
+#: pyIrena Simple Fits models whose fitted parameters *are* the Guinier I0
+#: and Rg used by the Dimensionless Kratky view.  Other models reuse the names
+#: for different quantities: Guinier Sheet's I0 is the prefactor of I·Q² and
+#: its Rg the sheet parameter, Guinier Rod's I0 the prefactor of I·Q.  Debye
+#: Polymer Chain has a true Rg but no I0 (its "Scale" is not I(0)).
+SIMPLE_FIT_VIEW_PARAMETERS: dict[str, tuple[str, ...]] = {
+    "Guinier": ("I0", "Rg"),
+    "Debye Polymer Chain": ("Rg",),
+}
+
+
 def _pyirena_fit_metadata(path: Path, variant: str) -> dict[str, Any]:
+    """View parameters from the file's pyIrena Simple Fits result.
+
+    Only models listed in ``SIMPLE_FIT_VIEW_PARAMETERS`` contribute, and only
+    the parameters listed there.  The result belongs to the file, not to one
+    curve, so every (non slit-smeared) curve of the file receives it; the
+    graph note names the model so this stays visible.
+    """
     if variant == "slit-smeared":
         return {}
     try:
@@ -112,21 +131,23 @@ def _pyirena_fit_metadata(path: Path, variant: str) -> dict[str, Any]:
         return {}
     if not result or not result.get("found", True):
         return {}
+    model = result.get("model")
+    accepted = SIMPLE_FIT_VIEW_PARAMETERS.get(str(model or ""), ())
     params = result.get("params", {}) or {}
-    derived = result.get("derived", {}) or {}
     values: dict[str, float] = {}
-    for key in ("I0", "Rg"):
-        value = params.get(key, derived.get(key))
+    for key in accepted:
         try:
-            values[key] = float(value)
+            value = float(params.get(key))
         except (TypeError, ValueError):
-            pass
+            continue
+        if math.isfinite(value):
+            values[key] = value
     if not values:
         return {}
     return {
         **values,
         "pyirena_simple_fit": {
-            "model": result.get("model"),
+            "model": model,
             "params": values,
             "timestamp": result.get("timestamp"),
         },

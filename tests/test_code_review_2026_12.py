@@ -155,3 +155,75 @@ def test_m2_untouched_window_and_new_workspace_are_saved(window, monkeypatch):
     assert window.controller.workspace.dirty
     window.undo_stack.undo()
     assert not window.controller.workspace.dirty
+
+
+# ------------------------------------------- H3 Simple Fits model check
+
+
+@pytest.mark.parametrize(
+    ("model", "params", "expected"),
+    [
+        ("Guinier", {"I0": 5.0, "Rg": 30.0}, {"I0": 5.0, "Rg": 30.0}),
+        ("Guinier Sheet", {"I0": 5.0, "Rg": 30.0}, {}),
+        ("Guinier Rod", {"I0": 5.0, "Rc": 30.0}, {}),
+        ("Debye Polymer Chain", {"Scale": 5.0, "Rg": 30.0}, {"Rg": 30.0}),
+        ("Guinier", {"I0": float("nan"), "Rg": 30.0}, {"Rg": 30.0}),
+    ],
+)
+def test_h3_simple_fit_parameters_only_from_matching_models(
+    monkeypatch, tmp_path, model, params, expected
+):
+    pytest.importorskip("pyirena.io.nxcansas_simple_fits")
+    import pyirena.io.nxcansas_simple_fits as simple_fits
+
+    from bernardyn.io import sources
+
+    monkeypatch.setattr(
+        simple_fits,
+        "load_simple_fit_results",
+        lambda path: {"model": model, "params": dict(params), "derived": {"I0": 7.0}},
+    )
+    metadata = sources._pyirena_fit_metadata(tmp_path / "x.h5", "")
+    assert {key: metadata[key] for key in ("I0", "Rg") if key in metadata} == expected
+    if expected:
+        assert metadata["pyirena_simple_fit"]["model"] == model
+    else:
+        assert metadata == {}
+
+
+def test_h3_note_names_the_fitted_model():
+    controller = ApplicationController()
+    graph_id = controller.workspace.active_graph_id
+    controller.set_transform(graph_id, "dimensionless_kratky")
+    dataset = replace(
+        _dataset(),
+        metadata={"I0": 100.0, "Rg": 30.0, "pyirena_simple_fit": {"model": "Guinier"}},
+    )
+    controller.add_dataset(dataset, graph_id=graph_id)
+    (note,) = controller.parameter_source_notes(graph_id)
+    assert "Simple Fits Guinier result" in note
+
+
+# ---------------------------------------------- M20 non-finite parameters
+
+
+def test_m20_non_finite_parameter_is_refused():
+    from bernardyn.core.models import SeriesView
+    from bernardyn.core.transforms import builtin_transforms
+
+    transform = builtin_transforms().get("dimensionless_kratky")
+    dataset = _dataset()
+    view = SeriesView(dataset_id=dataset.id, transform_id=transform.id)
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="finite"):
+            transform.apply(
+                dataset, replace(view, transform_parameters={"I0": bad, "Rg": 30.0})
+            )
+
+
+def test_m20_non_finite_metadata_counts_as_missing():
+    from bernardyn.core.controller import metadata_parameter
+
+    dataset = replace(_dataset(), metadata={"I0": float("nan"), "Rg": 30.0})
+    assert metadata_parameter(dataset, "I0") is None
+    assert metadata_parameter(dataset, "Rg") == 30.0

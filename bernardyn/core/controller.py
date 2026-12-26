@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
@@ -61,9 +62,12 @@ def metadata_parameter(dataset: Dataset | GenericCurve, key: str) -> float | Non
     for name, value in dataset.metadata.items():
         if str(name).lower() == key.lower() and not isinstance(value, (Mapping, list, tuple)):
             try:
-                return float(value)
+                number = float(value)
             except (TypeError, ValueError):
                 return None
+            # A failed fit can store NaN; treat it as missing so the user is
+            # asked instead of every point becoming non-finite (review M20).
+            return number if math.isfinite(number) else None
     return None
 
 
@@ -1201,11 +1205,16 @@ class ApplicationController:
             }
             used = {key: float(value) for key, value in view.transform_parameters.items()}
             if all(stored.get(key) == value for key, value in used.items()):
-                origin = (
-                    "its pyIrena Simple Fits result"
-                    if "pyirena_simple_fit" in dataset.metadata
-                    else "its metadata"
-                )
+                fit = dataset.metadata.get("pyirena_simple_fit")
+                if isinstance(fit, Mapping):
+                    model = fit.get("model")
+                    origin = (
+                        f"its file's pyIrena Simple Fits {model} result"
+                        if model
+                        else "its file's pyIrena Simple Fits result"
+                    )
+                else:
+                    origin = "its metadata"
                 values = ", ".join(f"{key} = {value:g}" for key, value in used.items())
                 notes.append(f"{view.legend_label or dataset.label}: {values} taken from {origin}")
         return notes

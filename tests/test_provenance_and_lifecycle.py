@@ -91,7 +91,7 @@ def test_parameters_taken_from_metadata_are_reported():
     )
     controller.add_dataset(dataset, graph_id=graph_id)
     assert controller.parameter_source_notes(graph_id) == [
-        "guinier sample: I0 = 2, Rg = 10 taken from its pyIrena Simple Fits result"
+        "guinier sample: I0 = 2, Rg = 10 taken from its file's pyIrena Simple Fits Guinier result"
     ]
     controller.add_dataset(
         replace(Dataset(q=[0.01], intensity=[1.0], label="explicit"), metadata={}),
