@@ -1167,6 +1167,7 @@ class ChecklistDialog(QDialog):
         items: list[tuple[str, str]],
         *,
         checked: bool = False,
+        checked_ids=None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -1175,7 +1176,8 @@ class ChecklistDialog(QDialog):
         for item_id, label in items:
             item = QListWidgetItem(label)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            on = item_id in checked_ids if checked_ids is not None else checked
+            item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
             item.setData(Qt.ItemDataRole.UserRole, item_id)
             self.list.addItem(item)
         buttons = QDialogButtonBox(

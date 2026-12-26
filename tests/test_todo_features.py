@@ -476,3 +476,67 @@ def test_watch_folder_lists_new_files_and_rereads_changed_ones(qapp, tmp_path):
     assert "1 new file" in panel.message.text() and "1 changed" in panel.message.text()
     assert panel.state()["watch"] is False
     panel.close()
+
+
+def test_apply_only_a_templates_style(window, tmp_path, monkeypatch):
+    """TODO N12: apply a template's style without its title, labels, view or notes."""
+    from dataclasses import replace
+
+    from bernardyn.core.controller import ApplicationController
+    from bernardyn.core.models import Annotation, AnnotationKind
+    from bernardyn.gui import main_window
+    from bernardyn.template.graph_templates import (
+        STYLE_PARTS,
+        apply_template,
+        save_template,
+        template_document,
+    )
+
+    source = ApplicationController()
+    source.add_dataset(_curve("t"), graph_id=source.workspace.graphs[0].id)
+    source.set_transform(source.workspace.graphs[0].id, "kratky")
+    styled = source.workspace.graphs[0]
+    styled = replace(
+        styled,
+        title="Template title",
+        notes="template notes",
+        annotations=(Annotation(kind=AnnotationKind.TEXT, position=(0.1, 1.0), text="hi"),),
+        series=(
+            replace(styled.series[0], style=replace(styled.series[0].style, color=(1, 2, 3, 255))),
+        ),
+        x_axis=replace(styled.x_axis, grid_minor=True, label="kratky x"),
+        typography=replace(styled.typography, title_size=30),
+    )
+    document = template_document(styled, "style")
+
+    graph_id = _window_with_curve(window, _curve("mine"))
+    graph = window.controller.workspace.graph(graph_id)
+    after = apply_template(graph, document, STYLE_PARTS)
+
+    assert after.series[0].style.color == (1, 2, 3, 255)
+    assert after.x_axis.grid_minor and after.typography.title_size == 30
+    assert after.title == graph.title and after.notes == graph.notes
+    assert after.annotations == graph.annotations
+    assert after.view_transform_id == graph.view_transform_id == "raw"
+    assert after.x_axis.label == graph.x_axis.label and after.x_axis.log == graph.x_axis.log
+
+    path = save_template(tmp_path / "style", styled, "style")
+    monkeypatch.setattr(window, "_choose_template", lambda title: path)
+
+    class Dialog:
+        DialogCode = main_window.ChecklistDialog.DialogCode
+
+        def __init__(self, *args, checked_ids=None, **kwargs):
+            self.ids = sorted(checked_ids)
+
+        def exec(self):
+            return self.DialogCode.Accepted
+
+        def selected_ids(self):
+            return self.ids
+
+    monkeypatch.setattr(main_window, "ChecklistDialog", Dialog)
+    window._apply_template_parts()
+    applied = window.controller.workspace.graph(graph_id)
+    assert applied.series[0].style.color == (1, 2, 3, 255)
+    assert applied.title == graph.title

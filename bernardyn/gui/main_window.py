@@ -108,6 +108,8 @@ from bernardyn.io.result_batch import ResultBatch, load_result_batch, survey_res
 from bernardyn.renderers import builtin_renderers
 from bernardyn.state import UserState
 from bernardyn.template.graph_templates import (
+    STYLE_PARTS,
+    TEMPLATE_PARTS,
     TEMPLATE_SUFFIX,
     apply_template,
     load_template,
@@ -463,6 +465,9 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         }
         self.save_template_action = self._action("Save graph template…", self._save_template)
         self.apply_template_action = self._action("Apply graph template…", self._apply_template)
+        self.apply_template_parts_action = self._action(
+            "Apply template, choose parts…", self._apply_template_parts
+        )
         self.rename_template_action = self._action("Rename graph template…", self._rename_template)
         self.delete_template_action = self._action("Delete graph template…", self._delete_template)
         self.undo_action = self.undo_stack.createUndoAction(self, "Undo")
@@ -543,6 +548,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             [
                 self.save_template_action,
                 self.apply_template_action,
+                self.apply_template_parts_action,
                 self.rename_template_action,
                 self.delete_template_action,
             ]
@@ -2386,6 +2392,33 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             return
         self._push_edit(
             GraphEditCommand(self, graph, after, True, "Apply graph template"), "Apply template"
+        )
+
+    def _apply_template_parts(self) -> None:
+        """Apply chosen parts of a template, by default its style (TODO N12)."""
+        graph = self._current_graph()
+        path = self._choose_template("Apply template, choose parts")
+        if graph is None or path is None:
+            return
+        dialog = ChecklistDialog(
+            "Apply template",
+            f"Parts of {path.name} to apply (the style parts are checked):",
+            list(TEMPLATE_PARTS.items()),
+            checked_ids=STYLE_PARTS,
+            parent=self,
+        )
+        if dialog.exec() != dialog.DialogCode.Accepted or not dialog.selected_ids():
+            return
+        parts = set(dialog.selected_ids())
+        try:
+            after = apply_template(graph, load_template(path), parts)
+        except Exception as exc:
+            log_failure("Apply template", exc)
+            QMessageBox.warning(self, "Apply template", f"{path.name}: {exc}")
+            return
+        self._push_edit(
+            GraphEditCommand(self, graph, after, "view" in parts, "Apply template parts"),
+            "Apply template",
         )
 
     def _rename_template(self) -> None:

@@ -22,6 +22,8 @@ from bernardyn.core.models import (
 from bernardyn.state import user_folder
 
 __all__ = [
+    "STYLE_PARTS",
+    "TEMPLATE_PARTS",
     "MIGRATION_MARKER",
     "TEMPLATE_FORMAT",
     "TEMPLATE_SUFFIX",
@@ -198,7 +200,41 @@ def load_template(path: str | Path) -> dict[str, Any]:
     return document
 
 
-def apply_template(graph: GraphDocument, document: dict[str, Any]) -> GraphDocument:
+#: Parts of a template that can be applied on their own (TODO N12), with
+#: the names shown to the user.
+TEMPLATE_PARTS = {
+    "series_styles": "Series styles (colours, lines, symbols, error bars)",
+    "axes": "Axis appearance (grid, colour, width, tick labels, box axes)",
+    "page": "Page (fonts, legend, background, output size)",
+    "view": "View (transform, log/linear axes, ranges, 3-D settings)",
+    "text": "Title, axis label text, description and notes",
+    "annotations": "Annotations",
+}
+#: "Apply template style": what a figure looks like, not what it shows.
+STYLE_PARTS = frozenset({"series_styles", "axes", "page"})
+
+#: AxisSpec fields that are appearance; the rest (log, range, label) come
+#: with the view or the text.
+_AXIS_APPEARANCE = (
+    "grid_major",
+    "grid_minor",
+    "minor_tick_labels",
+    "color",
+    "thickness",
+    "tick_labels",
+)
+
+
+def apply_template(
+    graph: GraphDocument, document: dict[str, Any], parts=frozenset(TEMPLATE_PARTS)
+) -> GraphDocument:
+    """Apply a template's *parts* (default: all of it) to *graph*."""
+    parts = frozenset(parts)
+    unknown = parts - set(TEMPLATE_PARTS)
+    if unknown:
+        raise ValueError(f"unknown template parts: {', '.join(sorted(unknown))}")
+    if parts != frozenset(TEMPLATE_PARTS):
+        return _apply_template_parts(graph, document, parts)
     template = GraphDocument.from_dict(document["graph"])
     styles = []
     for value in document.get("series_styles", []):
@@ -243,3 +279,79 @@ def apply_template(graph: GraphDocument, document: dict[str, Any]) -> GraphDocum
         description=template.description,
         notes=template.notes,
     )
+
+
+def _template_styles(document: dict[str, Any]) -> list[SeriesStyle]:
+    styles = []
+    for value in document.get("series_styles", []):
+        known, extras = split_known_fields(SeriesStyle, value)
+        known["color"] = tuple(known.get("color", (31, 119, 180, 255)))
+        known["error_color"] = tuple(known.get("error_color", (90, 90, 90, 180)))
+        styles.append(SeriesStyle(**known, extras=extras))
+    return styles
+
+
+def _apply_template_parts(
+    graph: GraphDocument, document: dict[str, Any], parts: frozenset
+) -> GraphDocument:
+    """Apply only some parts of a template (TODO N12)."""
+    template = GraphDocument.from_dict(document["graph"])
+    changes: dict[str, Any] = {}
+    series = list(graph.series)
+    if "series_styles" in parts and (styles := _template_styles(document)):
+        series = [
+            replace(view, style=styles[index % len(styles)]) for index, view in enumerate(series)
+        ]
+    if "view" in parts:
+        transform_id = str(document.get("transform_id", "raw"))
+        series = [
+            replace(
+                view,
+                transform_id=transform_id,
+                transform_parameters=dict(view.transform_parameters),
+            )
+            for view in series
+        ]
+        changes.update(
+            renderer_id=template.renderer_id,
+            view_transform_id=transform_id,
+            renderer_config=template.renderer_config,
+        )
+    changes["series"] = tuple(series)
+    axes = {"x_axis": graph.x_axis, "y_axis": graph.y_axis}
+    for name in axes:
+        source = getattr(template, name)
+        axis = axes[name]
+        if "axes" in parts:
+            axis = replace(axis, **{field: getattr(source, field) for field in _AXIS_APPEARANCE})
+        if "view" in parts:
+            axis = replace(
+                axis,
+                log=source.log,
+                minimum=source.minimum,
+                maximum=source.maximum,
+                auto_range=source.auto_range,
+            )
+        if "text" in parts:
+            axis = replace(axis, label=source.label)
+        axes[name] = axis
+    changes.update(axes)
+    if "axes" in parts:
+        changes["box_axes"] = template.box_axes
+    if "page" in parts:
+        changes.update(
+            typography=template.typography,
+            legend=template.legend,
+            background=template.background,
+            background_scope=template.background_scope,
+            width_px=template.width_px,
+            height_px=template.height_px,
+            width_in=template.width_in,
+            height_in=template.height_in,
+            dpi=template.dpi,
+        )
+    if "text" in parts:
+        changes.update(title=template.title, description=template.description, notes=template.notes)
+    if "annotations" in parts:
+        changes["annotations"] = template.annotations
+    return replace(graph, **changes)

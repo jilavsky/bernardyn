@@ -338,6 +338,10 @@ styles in order, colour included; when the graph has more series than the
 template has styles, the styles repeat. A template saved from a one-curve
 graph therefore gives every curve the same colour: save the template from a
 graph with as many curves as you plot, or apply a series preset afterwards.
+**Templates → Apply template, choose parts…** applies only what you check:
+series styles, axis appearance and page (checked by default: the template's
+look), view, title and label text, annotations. Without **View** each axis
+keeps its log/linear choice, range and label.
 Templates are files in `~/.bernardyn/templates` (on Windows
 `C:\Users\<you>\.bernardyn\templates`), next to Bernardyn's settings and log.
 Templates saved by versions before 1.4 are copied there once; the old folder

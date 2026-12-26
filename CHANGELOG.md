@@ -34,6 +34,9 @@ behavior changes.
 
 ### Added
 
+- **Apply template, choose parts…**: apply only a template's style (series
+  styles, axis appearance, page) or any chosen parts, keeping the graph's
+  title, labels, view and annotations.
 - **Watch folder** in the File browser (off by default): new and changed
   files appear every 5 s while data are collected, selection kept.
 - **Headless options**: per-input Q unit and missing-uncertainty fraction
