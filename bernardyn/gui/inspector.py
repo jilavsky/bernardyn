@@ -151,11 +151,15 @@ class InspectorWidget(QScrollArea):
         self.y_grid = QCheckBox("Y grid", group)
         self.x_grid.toggled.connect(self._edit_axes)
         self.y_grid.toggled.connect(self._edit_axes)
+        self.minor_grid = QCheckBox("Minor lines", group)
+        self.minor_grid.setToolTip("Also draw grid lines at the minor ticks.")
+        self.minor_grid.toggled.connect(self._edit_axes)
         grid_row = QWidget(group)
         grid_layout = QHBoxLayout(grid_row)
         grid_layout.setContentsMargins(0, 0, 0, 0)
         grid_layout.addWidget(self.x_grid)
         grid_layout.addWidget(self.y_grid)
+        grid_layout.addWidget(self.minor_grid)
         self.box_axes = QCheckBox("Show top and right axes", group)
         self.box_axes.toggled.connect(self._edit_axes)
         self.minor_tick_labels = QCheckBox("Show minor tick labels", group)
@@ -634,6 +638,7 @@ class InspectorWidget(QScrollArea):
         )
         self.x_grid.setChecked(graph.x_axis.grid_major)
         self.y_grid.setChecked(graph.y_axis.grid_major)
+        self.minor_grid.setChecked(graph.x_axis.grid_minor or graph.y_axis.grid_minor)
         self.box_axes.setChecked(graph.box_axes)
         self.minor_tick_labels.setChecked(graph.x_axis.minor_tick_labels)
         self.axis_thickness.setValue(graph.x_axis.thickness)
@@ -841,6 +846,7 @@ class InspectorWidget(QScrollArea):
                 maximum=self._optional_float(self.axis_x_max),
                 auto_range=self.x_auto.isChecked(),
                 grid_major=self.x_grid.isChecked(),
+                grid_minor=self.minor_grid.isChecked(),
                 minor_tick_labels=self.minor_tick_labels.isChecked(),
                 thickness=self.axis_thickness.value(),
             )
@@ -851,6 +857,7 @@ class InspectorWidget(QScrollArea):
                 maximum=self._optional_float(self.axis_y_max),
                 auto_range=self.y_auto.isChecked(),
                 grid_major=self.y_grid.isChecked(),
+                grid_minor=self.minor_grid.isChecked(),
                 minor_tick_labels=self.minor_tick_labels.isChecked(),
                 thickness=self.axis_thickness.value(),
             )

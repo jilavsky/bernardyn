@@ -30,7 +30,9 @@ from bernardyn.gui._qt import (
     QGraphicsRectItem,
     QIODevice,
     QPainter,
+    QPen,
     QPicture,
+    QPointF,
     QRect,
     QRectF,
     QSize,
@@ -93,6 +95,82 @@ class PublicationAxisItem(pg.AxisItem):
         super().__init__(orientation, **kwargs)
         self.disable_auto_si_prefix()
         self.show_minor_tick_labels = False
+        # AxisSpec.grid_minor: with the grid on, PyQtGraph stretches the ticks
+        # of every level across the plot.  Unless this is set, ticks below the
+        # major level stay ordinary tick marks (see generateDrawSpecs).
+        self.grid_minor = False
+        self._last_tick_levels = None
+
+    def tickValues(self, minVal, maxVal, size):  # noqa: N802 - Qt/PyQtGraph API
+        levels = super().tickValues(minVal, maxVal, size)
+        self._last_tick_levels = levels
+        return levels
+
+    def generateDrawSpecs(self, p):  # noqa: N802 - Qt/PyQtGraph API
+        self._last_tick_levels = None
+        specs = super().generateDrawSpecs(p)
+        if specs is None or self.grid is False or self.grid_minor:
+            return specs
+        levels = self._last_tick_levels
+        if not levels or len(levels) < 2 or self._tickLevels is not None:
+            return specs
+        return self._without_minor_grid(specs, levels)
+
+    def _without_minor_grid(self, specs, levels):
+        """Turn grid lines of tick levels below the first back into tick marks.
+
+        Replays PyQtGraph 0.14's ``generateDrawSpecs`` bookkeeping: tick specs
+        are appended level by level, skipping ticks outside the axis range, so
+        the position of each spec gives its level.
+        """
+        axis_spec, tick_specs, text_specs = specs
+        bounds = self.mapRectFromParent(self.geometry())
+        across = 0 if self.orientation in ("left", "right") else 1
+        difference = self.range[1] - self.range[0]
+        if difference == 0:
+            scale, offset = 1.0, 0.0
+        elif across == 0:
+            scale = -bounds.height() / difference
+            offset = self.range[0] * scale - bounds.height()
+        else:
+            scale = bounds.width() / difference
+            offset = self.range[0] * scale
+        span = sorted(value * scale - offset for value in self.range)
+        stop = {
+            "left": bounds.right(),
+            "right": bounds.left(),
+            "top": bounds.bottom(),
+            "bottom": bounds.top(),
+        }[self.orientation]
+        direction = -1 if self.orientation in ("left", "top") else 1
+        levels_of_specs = [
+            index
+            for index, (_spacing, values) in enumerate(levels)
+            for value in values
+            if span[0] <= value * scale - offset <= span[1]
+        ]
+        if len(levels_of_specs) != len(tick_specs):
+            return specs  # PyQtGraph changed its bookkeeping; keep its drawing.
+        changed = []
+        for level, (pen, start, end) in zip(levels_of_specs, tick_specs, strict=True):
+            if level == 0:
+                changed.append((pen, start, end))
+                continue
+            length = self.style["tickLength"] / (level * 0.5 + 1.0)
+            tick_pen = QPen(pen)
+            color = QColor(tick_pen.color())
+            color.setAlpha(int(255 / (level + 1)))
+            tick_pen.setColor(color)
+            first = QPointF(start)
+            second = QPointF(end)
+            if across == 0:
+                first.setX(stop)
+                second.setX(stop + length * direction)
+            else:
+                first.setY(stop)
+                second.setY(stop + length * direction)
+            changed.append((tick_pen, first, second))
+        return axis_spec, changed, text_specs
 
     def disable_auto_si_prefix(self) -> None:
         """Disable and fully clear PyQtGraph's persisted SI tick scaling.
@@ -717,6 +795,7 @@ class Plot2DWidget(pg.PlotWidget):
             axis.disable_auto_si_prefix()
             axis.setTickFont(tick_font)
             axis.show_minor_tick_labels = spec.minor_tick_labels
+            axis.grid_minor = spec.grid_minor
             self._scaled_pen(("axis", axis_name), axis.setPen, _color(spec.color), spec.thickness)
             axis.setTextPen(pg.mkPen(_color(spec.color)))
             # AxisItem uses rendered font metrics and available axis length
@@ -737,6 +816,7 @@ class Plot2DWidget(pg.PlotWidget):
             self._scaled_pen(("axis", axis_name), axis.setPen, _color(spec.color), spec.thickness)
             axis.setTextPen(pg.mkPen(_color(spec.color)))
             axis.setStyle(showValues=False)
+            axis.grid_minor = spec.grid_minor
             plot.showAxis(axis_name, graph.box_axes)
         plot.showGrid(
             x=graph.x_axis.grid_major,
