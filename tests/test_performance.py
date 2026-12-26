@@ -26,7 +26,7 @@ def test_twenty_large_curves_initial_render_and_style_update_targets(qapp):
 
     started = time.perf_counter()
     snapshots = controller.recompute_graph(graph.id)
-    widget.render(graph, snapshots)
+    widget.render_graph(graph, snapshots)
     qapp.processEvents()
     initial_elapsed = time.perf_counter() - started
 
@@ -75,7 +75,7 @@ def test_waterfall_preparation_target(qapp):
     snapshots = controller.recompute_graph(graph.id)
     widget = OpenGLPlotWidget()
     started = time.perf_counter()
-    widget.render(graph, snapshots)
+    widget.render_graph(graph, snapshots)
     qapp.processEvents()
     elapsed = time.perf_counter() - started
     data = widget.renderer_data()

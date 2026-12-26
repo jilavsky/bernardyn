@@ -341,7 +341,7 @@ class GraphPage(QWidget):
             graph, constrain_aspect=isinstance(self.renderer, Plot2DWidget)
         )
 
-    def render(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
+    def render_graph(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
         self._graph = graph
         self._snapshots = dict(snapshots)
         if graph.renderer_id != self._renderer_id:
@@ -358,7 +358,7 @@ class GraphPage(QWidget):
             }
         # ``apply_graph``, never ``update``: QWidget.update is Qt's repaint
         # slot and every widget has one, so getattr would silently find it.
-        refresh = getattr(self.renderer, "apply_graph", None) or self.renderer.render
+        refresh = getattr(self.renderer, "apply_graph", None) or self.renderer.render_graph
         refresh(graph, rendered_snapshots)
         self.canvas.set_graph_appearance(
             graph, constrain_aspect=isinstance(self.renderer, Plot2DWidget)

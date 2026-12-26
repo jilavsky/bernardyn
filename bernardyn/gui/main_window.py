@@ -1265,7 +1265,7 @@ class MainWindow(QMainWindow):
         self._sync_inspector()
 
     def _render_page(self, page: GraphPage, graph: GraphDocument) -> None:
-        page.render(graph, self.controller.snapshots.get(graph.id, {}))
+        page.render_graph(graph, self.controller.snapshots.get(graph.id, {}))
         messages: list[str] = []
         if page.fallback_reason:
             messages.append(f"OpenGL unavailable; showing 2D fallback: {page.fallback_reason}")

@@ -149,7 +149,7 @@ class OpenGLPlotWidget(QWidget):
         self._renderer_data: dict[str, np.ndarray] = {}
         self.render_warnings: list[str] = []
 
-    def render(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
+    def render_graph(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
         self._graph = graph
         self._snapshots = dict(snapshots)
         # The 3D renderers draw no annotations.  Say so rather than dropping
@@ -209,7 +209,7 @@ class OpenGLPlotWidget(QWidget):
             self._add_axes(len(visible), graph.x_axis.color)
 
     # Deliberately not named ``update``: that is Qt's own repaint slot.
-    apply_graph = render
+    apply_graph = render_graph
 
     def _display_coordinates(
         self, graph: GraphDocument, snapshot: PlotSeries

@@ -131,7 +131,7 @@ def test_2d_canvas_previews_output_aspect_with_canvas_coloured_right_standoff(qa
     page = GraphPage(graph)
     page.resize(800, 400)
     page.show()
-    page.render(graph, {})
+    page.render_graph(graph, {})
     qapp.processEvents()
     assert page.renderer.geometry().right() < page.canvas.width() - 1
     assert page.canvas.palette().color(page.canvas.backgroundRole()).getRgb() == (220, 230, 240, 255)
@@ -400,9 +400,9 @@ def test_folder_selector_uses_pyirena_style_type_filter_and_sort(qapp, tmp_path)
     dialog = DataFileSelectorDialog(tmp_path, discover)
     dialog.filter.setText("20C")
     visible = [
-        dialog.list.item(index).text()
-        for index in range(dialog.list.count())
-        if not dialog.list.item(index).isHidden()
+        dialog.file_list.item(index).text()
+        for index in range(dialog.file_list.count())
+        if not dialog.file_list.item(index).isHidden()
     ]
     assert visible == ["sample_20C_01.h5"]
     dialog._select_all_visible()
@@ -548,7 +548,7 @@ def test_initial_layout_refreshes_width_dependent_peak_downsampling(qapp):
     widget = Plot2DWidget()
     widget.resize(80, 400)
     widget.show()
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     qapp.processEvents()
 
     # A fresh GraphPage is initially this narrow until its tab has been laid
@@ -601,8 +601,8 @@ def test_log_axis_labels_do_not_keep_stale_si_scaling_after_rerender(qapp):
     widget = Plot2DWidget()
     # The second render previously reused the first view's SI scale, causing
     # x labels 1000x too large and y labels 1e-9 too small.
-    widget.render(graph, controller.snapshots[graph.id])
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     x_axis = widget.getPlotItem().getAxis("bottom")
     y_axis = widget.getPlotItem().getAxis("left")
     assert x_axis.autoSIPrefixScale == 1.0
@@ -642,7 +642,7 @@ def test_legend_uses_graph_typography_axis_colour_and_own_symbol_size(qapp):
         typography=TypographySpec(family="Arial", legend_size=12),
     )
     widget = Plot2DWidget()
-    widget.render(graph, controller.snapshots[original.id])
+    widget.render_graph(graph, controller.snapshots[original.id])
     legend = widget._legend
     assert legend is not None
     sample, label = legend.items[0]
@@ -666,7 +666,7 @@ def test_restyling_a_curve_in_place_repaints_the_legend_swatch(qapp):
     graph = replace(original, legend=LegendSpec(visible=True))
     snapshots = controller.snapshots[original.id]
     widget = Plot2DWidget()
-    widget.render(graph, snapshots)
+    widget.render_graph(graph, snapshots)
     sample, _ = widget._legend.items[0]
     repaints = []
     sample.update = lambda *args: repaints.append(1)
@@ -683,11 +683,11 @@ def test_presentation_change_does_not_reset_the_interactive_view_range(qapp):
     controller.add_dataset(Dataset(q=[1, 2, 3, 4], intensity=[1, 4, 9, 16]))
     graph = controller.workspace.graphs[0]
     widget = Plot2DWidget()
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     widget.getPlotItem().vb.setRange(xRange=(1.5, 2.5), yRange=(3, 6), padding=0)
     before = widget.getPlotItem().vb.viewRange()
     changed = replace(graph, x_axis=replace(graph.x_axis, minor_tick_labels=True))
-    widget.render(changed, controller.snapshots[graph.id])
+    widget.render_graph(changed, controller.snapshots[graph.id])
     after = widget.getPlotItem().vb.viewRange()
     assert after[0] == pytest.approx(before[0])
     assert after[1] == pytest.approx(before[1])
@@ -727,7 +727,7 @@ def test_error_bars_can_independently_show_x_y_and_caps(qapp):
         ),
     ))
     widget = Plot2DWidget()
-    widget.render(graph, controller.snapshots[original.id])
+    widget.render_graph(graph, controller.snapshots[original.id])
     errors = widget._error_items[series.id]
     assert len(errors) == 2
     assert any(error.opts["top"] is not None and error.opts["beam"] > 0 for error in errors)
@@ -743,7 +743,7 @@ def test_error_bars_can_independently_show_x_y_and_caps(qapp):
             ),
         ),
     ))
-    widget.render(y_only, controller.snapshots[original.id])
+    widget.render_graph(y_only, controller.snapshots[original.id])
     assert len(widget._error_items[series.id]) == 1
     assert widget._error_items[series.id][0].opts["top"] is not None
     widget.close()
@@ -933,7 +933,7 @@ def test_2d_update_replaces_recomputed_snapshot_data(qapp):
     graph = window.controller.workspace.graphs[0]
     snapshot = window.controller.snapshots[graph.id][graph.series[0].id]
     widget = Plot2DWidget()
-    widget.render(graph, {snapshot.series_id: snapshot})
+    widget.render_graph(graph, {snapshot.series_id: snapshot})
     replacement = replace(snapshot, y=np.array([30.0, 40.0]))
     widget.apply_graph(graph, {snapshot.series_id: replacement})
     np.testing.assert_allclose(widget._curve_items[snapshot.series_id].yData, [30, 40])
@@ -950,7 +950,7 @@ def test_opengl_page_falls_back_without_eager_failure(qapp):
     )
     window.controller.update_graph(graph)
     page = GraphPage(graph, renderers=window.renderers)
-    page.render(graph, {})
+    page.render_graph(graph, {})
     assert page.renderer is not None
     page.close()
     window.controller.workspace.dirty = False
@@ -964,7 +964,7 @@ def test_opengl_context_failure_uses_safe_2d_fallback(qapp, monkeypatch):
     )
     graph = GraphDocument(renderer_id="opengl_waterfall")
     page = GraphPage(graph)
-    page.render(graph, {})
+    page.render_graph(graph, {})
     assert isinstance(page.renderer, Plot2DWidget)
     assert page.fallback_reason == "Qt could not create a usable OpenGL/GLX context"
     page.close()
@@ -996,7 +996,7 @@ def test_opengl_surface_uses_common_non_extrapolated_grid(qapp):
     )
     window.controller.update_graph(graph, recompute=True)
     renderer = OpenGLPlotWidget()
-    renderer.render(graph, window.controller.snapshots[graph.id])
+    renderer.render_graph(graph, window.controller.snapshots[graph.id])
     data = renderer.renderer_data()
     assert data["surface_z"].shape == (32, 2)
     assert data["surface_colors"].shape == (32, 2, 4)
@@ -1022,7 +1022,7 @@ def test_opengl_framebuffer_capture_when_context_is_available(qapp, tmp_path):
         renderer_id="opengl_waterfall",
         renderer_config={"mode": "waterfall", "show_grid": True, "camera": {}},
     )
-    renderer.render(graph, {})
+    renderer.render_graph(graph, {})
     qapp.processEvents()
     preview = renderer.capture_preview(640)
     assert preview.startswith(b"\x89PNG")
@@ -1104,7 +1104,7 @@ def test_every_annotation_kind_reaches_the_canvas(qapp):
 def test_power_law_annotation_is_a_one_decade_draggable_reference_guide(qapp):
     annotation = Annotation(AnnotationKind.POWER_LAW, (0.1, 100), slope=4)
     widget = Plot2DWidget()
-    widget.render(GraphDocument(annotations=(annotation,)), {})
+    widget.render_graph(GraphDocument(annotations=(annotation,)), {})
     guide = next(
         item for item in widget.getPlotItem().items if isinstance(item, DraggablePowerLawGuide)
     )

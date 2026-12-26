@@ -334,7 +334,7 @@ def test_b06_output_does_not_depend_on_window_size(qapp):
         widget = Plot2DWidget()
         widget.resize(width, height)
         widget.show()
-        widget.render(graph, controller.snapshots[graph.id])
+        widget.render_graph(graph, controller.snapshots[graph.id])
         qapp.processEvents()
         images.append(widget.capture_output_image())
         widget.close()
@@ -350,7 +350,7 @@ def test_d2_font_points_are_physical_in_output(qapp):
     graph = controller.workspace.graphs[0]
     widget = Plot2DWidget()
     widget.resize(700, 500)
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     with widget._output_widget() as output:
         assert (output.width(), output.height()) == (468, 324)  # 6.5 x 4.5 in, in points
         title_html = output.getPlotItem().titleLabel.item.toHtml()
@@ -377,7 +377,7 @@ def test_b07_arrow_head_follows_the_shaft_on_screen(qapp):
     widget = Plot2DWidget()
     widget.resize(900, 400)
     widget.show()
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     widget.settle_layout()
     (arrow, start, end), = widget._arrow_heads
     view_box = widget.getPlotItem().getViewBox()

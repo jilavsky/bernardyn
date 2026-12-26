@@ -611,7 +611,7 @@ def render_2d_image(
     # until axis widths and tick labels stop changing) before export.
     widget = Plot2DWidget(output_layout=True)
     try:
-        widget.render(graph, snapshots)
+        widget.render_graph(graph, snapshots)
         return widget.save_image(destination)
     finally:
         widget.close()

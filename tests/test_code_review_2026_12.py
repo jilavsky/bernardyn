@@ -276,7 +276,7 @@ def test_h2_narrow_fixed_log_range_renders_tick_labels(qapp):
     )
     snapshot = resolve_series(dataset, view, builtin_transforms())
     widget = Plot2DWidget(output_layout=True)
-    widget.render(graph, {view.id: snapshot})
+    widget.render_graph(graph, {view.id: snapshot})
     widget.settle_layout()
     axis = widget.getPlotItem().getAxis("bottom")
     (low, high) = widget.getPlotItem().getViewBox().viewRange()[0]
@@ -302,7 +302,7 @@ def test_m3_log_error_bar_reaching_zero_runs_to_the_axis_bottom(qapp):
     )
     graph = GraphDocument(series=(view,))
     widget = Plot2DWidget(output_layout=True)
-    widget.render(graph, {view.id: snapshot})
+    widget.render_graph(graph, {view.id: snapshot})
     (bars,) = widget._error_items[view.id]
     assert len(bars.opts["x"]) == 3  # the y = 0.5 ± 0.6 point keeps its bar
     assert bars.opts["bottom"][1] > 10  # down past any sensible view
@@ -342,7 +342,7 @@ def _rendered(graph_kwargs=None, **view_kwargs):
     view = SeriesView(dataset_id=dataset.id, **view_kwargs)
     graph = GraphDocument(series=(view,), **(graph_kwargs or {}))
     widget = Plot2DWidget(output_layout=True)
-    widget.render(graph, {view.id: resolve_series(dataset, view, builtin_transforms())})
+    widget.render_graph(graph, {view.id: resolve_series(dataset, view, builtin_transforms())})
     return widget, view
 
 

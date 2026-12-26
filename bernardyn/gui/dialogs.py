@@ -464,8 +464,6 @@ class DataSelectorWidget(QWidget):
             if current is not None or self.file_list.currentItem() is None:
                 self._file_selected(None)
 
-    # Kept for small integrations written before the widget existed.
-    _refresh = refresh
 
     def _apply_filter(self) -> None:
         matches = make_file_matcher(self.filter.text())
@@ -758,8 +756,6 @@ class DataFileSelectorDialog(QDialog):
             "results_list", "results_status", "q_unit", "error_fraction",
         ):
             setattr(self, name, getattr(self.selector, name))
-        # Kept as an alias for small integrations written during beta development.
-        self.list = self.file_list
         self.setWindowTitle(f"Select data — {self.folder.name}")
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, parent=self)
         self.add_button = buttons.addButton("Add selected", QDialogButtonBox.ButtonRole.AcceptRole)
@@ -780,9 +776,6 @@ class DataFileSelectorDialog(QDialog):
         layout.addWidget(self.selector, 1)
         layout.addWidget(buttons)
         self.resize(1040, 580)
-
-    def _refresh(self) -> None:
-        self.selector.refresh()
 
     def _apply_filter(self) -> None:
         self.selector._apply_filter()

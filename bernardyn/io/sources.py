@@ -33,30 +33,10 @@ from bernardyn.io.access import serialized
 
 log = logging.getLogger(__name__)
 
-Q_UNIT_SCALE = {
-    "1/A": 1.0,
-    "1/angstrom": 1.0,
-    "1/Å": 1.0,
-    "1/nm": 0.1,
-    "1/pm": 100.0,
-    "1/um": 1e-4,
-    "1/mm": 1e-7,
-    "a^-1": 1.0,
-    "angstrom^-1": 1.0,
-    "å^-1": 1.0,
-    "nm^-1": 0.1,
-    "pm^-1": 100.0,
-    "um^-1": 1e-4,
-    "µm^-1": 1e-4,
-    "mm^-1": 1e-7,
-}
-
 
 def q_unit_scale(unit: str | None) -> float | None:
     """Factor converting Q in *unit* to Å⁻¹, or None for an unrecognised unit."""
-    text = "" if unit is None else str(unit).strip()
-    scale = Q_UNIT_SCALE.get(text, Q_UNIT_SCALE.get(text.lower()))
-    return scale if scale is not None else inverse_angstrom_scale(text)
+    return inverse_angstrom_scale("" if unit is None else str(unit).strip())
 
 
 def _location_id(path: Path, internal_path: str | None) -> str:

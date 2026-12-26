@@ -524,7 +524,7 @@ def test_renderer_preview_is_temporary_and_never_exported(qapp):
     controller.add_datasets([_dataset("real")])
     graph = controller.workspace.graphs[0]
     widget = Plot2DWidget()
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     preview = controller.preview_series(graph.id, [_dataset("candidate", 2.0)])
     widget.set_preview(preview)
     assert widget.preview_labels == ["candidate"]
@@ -532,7 +532,7 @@ def test_renderer_preview_is_temporary_and_never_exported(qapp):
     # Never in the legend.
     assert [label.text for _, label in widget._legend.items] == ["real"]
     # A full re-render (any graph edit) keeps the preview.
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     assert len(widget._preview_items) == 1
     assert widget._preview_items[0] in widget.getPlotItem().items
     with widget._preview_hidden():
@@ -630,7 +630,7 @@ def test_preview_widens_automatic_axes_and_restores_them(qapp):
     controller.add_datasets([_dataset("real")])
     graph = controller.workspace.graphs[0]
     widget = Plot2DWidget()
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     view_box = widget.getPlotItem().getViewBox()
     original = view_box.viewRange()
     wide = Dataset(q=[0.001, 0.5, 2.0], intensity=[1e6, 1.0, 1e-3], label="WAXS-like")
@@ -645,7 +645,7 @@ def test_preview_widens_automatic_axes_and_restores_them(qapp):
     # A fixed range is the user's choice and is kept.
     fixed = replace(graph, x_axis=replace(graph.x_axis, auto_range=False, minimum=0.01, maximum=0.03))
     controller.update_graph(fixed)
-    widget.render(fixed, controller.snapshots[graph.id])
+    widget.render_graph(fixed, controller.snapshots[graph.id])
     before = view_box.viewRange()[0]
     widget.set_preview(controller.preview_series(graph.id, [wide]))
     assert view_box.viewRange()[0] == pytest.approx(before)

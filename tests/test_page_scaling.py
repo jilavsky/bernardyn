@@ -112,7 +112,7 @@ def _screen_image(qapp, graph, snapshots, size):
 
     widget = Plot2DWidget()
     widget.resize(*size)
-    widget.render(graph, snapshots)
+    widget.render_graph(graph, snapshots)
     widget.settle_layout()
     image = widget.grab().toImage()
     zoom = widget.zoom
@@ -125,7 +125,7 @@ def test_screen_shows_the_output_proportions_at_any_window_size(qapp):
 
     graph, snapshots = _graph()
     output = Plot2DWidget(output_layout=True)
-    output.render(graph, snapshots)
+    output.render_graph(graph, snapshots)
     exported = _measure(output.capture_output_image())
     output.close()
     page_width = round(graph.width_in * 72)
@@ -149,7 +149,7 @@ def test_exported_line_widths_are_points_at_any_dpi(qapp):
             dpi=dpi, width_px=round(6.5 * dpi), height_px=round(4.5 * dpi)
         )
         widget = Plot2DWidget(output_layout=True)
-        widget.render(graph, snapshots)
+        widget.render_graph(graph, snapshots)
         image = widget.capture_output_image()
         widget.close()
         assert image.width() == round(6.5 * dpi)
@@ -170,7 +170,7 @@ def test_restyling_a_zoomed_plot_keeps_sizes_in_points(qapp):
 
     widget = Plot2DWidget()
     widget.resize(936, 648)  # zoom 2 on the 468 x 324 pt page
-    widget.render(graph, snapshots)
+    widget.render_graph(graph, snapshots)
     widget.settle_layout()
     assert widget.zoom == pytest.approx(2.0, rel=0.01)
     view = graph.series[0]
@@ -197,7 +197,7 @@ def test_svg_has_the_png_proportions_and_physical_size(qapp, tmp_path):
 
     graph, snapshots = _graph()
     widget = Plot2DWidget(output_layout=True)
-    widget.render(graph, snapshots)
+    widget.render_graph(graph, snapshots)
     png = widget.capture_output_image()
     path = widget.save_image(tmp_path / "graph.svg")
     widget.close()
@@ -263,7 +263,7 @@ def test_resizing_restyles_once_the_zoom_settles(qapp):
     )
     widget = Plot2DWidget()
     widget.resize(468, 324)  # zoom 1
-    widget.render(graph, snapshots)
+    widget.render_graph(graph, snapshots)
     widget.settle_layout()
     item = widget._curve_items[view.id]
     assert item.opts["pen"].widthF() == pytest.approx(2.0, rel=0.01)
@@ -295,7 +295,7 @@ def test_closing_during_a_resize_drops_the_pending_restyle(qapp):
     graph, snapshots = _graph()
     widget = Plot2DWidget()
     widget.resize(468, 324)
-    widget.render(graph, snapshots)
+    widget.render_graph(graph, snapshots)
     widget.settle_layout()
     widget.resize(936, 648)
     qapp.processEvents()

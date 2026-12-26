@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import html
 import logging
 import math
@@ -639,7 +638,7 @@ class Plot2DWidget(pg.PlotWidget):
                 item.setExportMode(False)
             self._apply_device_scale(self._device_scale)
 
-    def render(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
+    def render_graph(self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> None:
         page = self.output_layout_size(graph)
         self._device_sizes = {}
         if self._output_layout:
@@ -1032,7 +1031,7 @@ class Plot2DWidget(pg.PlotWidget):
         caller that schedules a repaint the normal way.
         """
         if not self._can_update_style_only(graph, snapshots):
-            self.render(graph, snapshots)
+            self.render_graph(graph, snapshots)
             return
         self._graph = graph
         self._snapshots = dict(snapshots)
@@ -1633,7 +1632,7 @@ class Plot2DWidget(pg.PlotWidget):
             view_range = self.getPlotItem().getViewBox().viewRange()
         output = Plot2DWidget(output_layout=True)
         try:
-            output.render(self._graph, self._snapshots)
+            output.render_graph(self._graph, self._snapshots)
             output.settle_layout(passes=1)
             output.getPlotItem().getViewBox().setRange(
                 xRange=view_range[0], yRange=view_range[1], padding=0
@@ -1781,21 +1780,3 @@ class Plot2DWidget(pg.PlotWidget):
 
     def copy_to_clipboard(self) -> None:
         QApplication.clipboard().setImage(self.capture_output_image())
-
-    def export_csv(self, path: str | Path) -> Path:
-        destination = Path(path)
-        with destination.open("w", newline="", encoding="utf-8") as handle:
-            writer = csv.writer(handle)
-            writer.writerow(["series", "x", "y", "dx", "dy"])
-            for snapshot in self._snapshots.values():
-                for index, (x, y) in enumerate(zip(snapshot.x, snapshot.y, strict=True)):
-                    writer.writerow(
-                        [
-                            snapshot.label,
-                            f"{x:.17g}",
-                            f"{y:.17g}",
-                            "" if snapshot.dx is None else f"{snapshot.dx[index]:.17g}",
-                            "" if snapshot.dy is None else f"{snapshot.dy[index]:.17g}",
-                        ]
-                    )
-        return destination

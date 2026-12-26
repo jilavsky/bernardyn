@@ -222,7 +222,7 @@ def _rendered(qapp, graph_changes=None, dataset=None):
         graph = controller.workspace.graph(graph.id)
     widget = Plot2DWidget()
     widget.resize(600, 400)
-    widget.render(graph, controller.snapshots[graph.id])
+    widget.render_graph(graph, controller.snapshots[graph.id])
     qapp.processEvents()
     return widget, graph, controller
 
