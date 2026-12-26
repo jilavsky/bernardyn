@@ -315,6 +315,27 @@ class InspectorWidget(QScrollArea):
         more.addRow(
             "Axes:", self._paired_row("Width", self.axis_thickness, "Color", self.axis_color, group)
         )
+        # Residual curves in a linked panel under the plot (PLAN step 2).
+        self.residual_panel = QCheckBox("Residuals in a panel below", group)
+        self.residual_panel.setToolTip(
+            "Draw residual curves in a panel under the graph, sharing its X axis; "
+            "one figure on screen and in every export."
+        )
+        self.residual_panel.toggled.connect(self._edit_residual_panel)
+        self.residual_height = QSpinBox(group)
+        self.residual_height.setRange(10, 70)
+        self.residual_height.setSuffix(" %")
+        self.residual_height.setToolTip("The panel's share of the plot height")
+        self.residual_height.valueChanged.connect(
+            lambda _: self._schedule_live_edit(self._edit_residual_panel)
+        )
+        self.residual_height.editingFinished.connect(
+            lambda: self._finish_live_edit(self._edit_residual_panel)
+        )
+        more.addRow(
+            "Residuals:",
+            self._paired_row("", self.residual_panel, "Height", self.residual_height, group),
+        )
         self._axes_more_form = more
         form.addRow(axes_more)
 
@@ -747,6 +768,9 @@ class InspectorWidget(QScrollArea):
         self.x_grid.setChecked(graph.x_axis.grid_major)
         self.y_grid.setChecked(graph.y_axis.grid_major)
         self.minor_grid.setChecked(graph.x_axis.grid_minor or graph.y_axis.grid_minor)
+        self.residual_panel.setChecked(graph.residual_panel.visible)
+        self.residual_height.setValue(round(graph.residual_panel.height_fraction * 100))
+        self.residual_height.setEnabled(graph.residual_panel.visible)
         self.box_axes.setChecked(graph.box_axes)
         self.minor_tick_labels.setChecked(graph.x_axis.minor_tick_labels)
         for combo, axis in ((self.x_tick_style, graph.x_axis), (self.y_tick_style, graph.y_axis)):
@@ -1036,6 +1060,22 @@ class InspectorWidget(QScrollArea):
             self.autoscaleRequested.emit()
             return
         self._edit_axes()
+
+    def _edit_residual_panel(self) -> None:
+        if self._syncing or self._graph is None:
+            return
+        visible = self.residual_panel.isChecked()
+        self.residual_height.setEnabled(visible)
+        graph = replace(
+            self._graph,
+            residual_panel=replace(
+                self._graph.residual_panel,
+                visible=visible,
+                height_fraction=self.residual_height.value() / 100.0,
+            ),
+        )
+        self._graph = graph
+        self.graphChanged.emit(graph, False, "Change residual panel")
 
     def _edit_legend(self) -> None:
         if self._syncing or self._graph is None:

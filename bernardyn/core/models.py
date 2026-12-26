@@ -32,6 +32,7 @@ __all__ = [
     "PlotSeries",
     "RGBA",
     "SeriesStyle",
+    "ResidualPanelSpec",
     "SeriesView",
     "TICK_LABEL_STYLES",
     "TypographySpec",
@@ -482,6 +483,27 @@ class LegendSpec:
 
 
 @dataclass(frozen=True)
+class ResidualPanelSpec:
+    """Residual curves in a linked panel under the main plot (PLAN step 2).
+
+    Added in 1.4; older versions keep it as an extra and draw residuals in
+    the main plot.
+    """
+
+    visible: bool = False
+    #: The panel's share of the plot area's height.
+    height_fraction: float = 0.3
+    extras: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        fraction = float(self.height_fraction)
+        if not math.isfinite(fraction):
+            fraction = 0.3
+        object.__setattr__(self, "height_fraction", min(0.7, max(0.1, fraction)))
+        object.__setattr__(self, "visible", bool(self.visible))
+
+
+@dataclass(frozen=True)
 class Annotation:
     kind: AnnotationKind
     position: tuple[float, float]
@@ -532,6 +554,7 @@ class GraphDocument:
     y_axis: AxisSpec = field(default_factory=lambda: AxisSpec(label="Intensity [cm⁻¹]", log=True))
     typography: TypographySpec = field(default_factory=TypographySpec)
     legend: LegendSpec = field(default_factory=LegendSpec)
+    residual_panel: ResidualPanelSpec = field(default_factory=ResidualPanelSpec)
     box_axes: bool = False
     annotations: tuple[Annotation, ...] = ()
     background: RGBA = (255, 255, 255, 255)
@@ -574,6 +597,7 @@ class GraphDocument:
             document[axis] = merge_extras(getattr(self, axis), document[axis])
         document["typography"] = merge_extras(self.typography, document["typography"])
         document["legend"] = merge_extras(self.legend, document["legend"])
+        document["residual_panel"] = merge_extras(self.residual_panel, document["residual_panel"])
         document["series"] = [
             {**merge_extras(series, item), "style": merge_extras(series.style, item["style"])}
             for series, item in zip(self.series, document["series"], strict=True)
@@ -644,6 +668,7 @@ class GraphDocument:
             y_axis=axis(value.get("y_axis", {})),
             typography=simple(TypographySpec, value.get("typography", {})),
             legend=simple(LegendSpec, value.get("legend", {})),
+            residual_panel=simple(ResidualPanelSpec, value.get("residual_panel", {})),
             box_axes=bool(value.get("box_axes", False)),
             annotations=annotations,
             background=tuple(value.get("background", (255, 255, 255, 255))),
@@ -717,6 +742,10 @@ class PlotSeries:
     transform_version: str = "1.0"
     warnings: tuple[str, ...] = ()
     archived: bool = False
+    #: What Y means for a generic curve (``"normalised_residual"``, ...);
+    #: empty for scattering data.  The renderer puts residuals in the
+    #: residual panel (PLAN step 2).
+    y_semantic: str = ""
 
     def __post_init__(self) -> None:
         x = _array(self.x, name="x")

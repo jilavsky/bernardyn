@@ -966,6 +966,7 @@ class ApplicationController:
             transform_id="raw",
             transform_version="1.0",
             warnings=tuple(warnings),
+            y_semantic=curve.y_semantic,
         )
 
     def _clear_recompute_warnings(self, graph_id: str) -> None:

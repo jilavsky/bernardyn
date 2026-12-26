@@ -75,7 +75,9 @@ saved result file (data, fit, components) share a colour.
 `ScatteringInput(..., label="40 °C")` sets one curve's legend text.
 For text data, which state no Q unit and may lack uncertainties,
 `ScatteringInput(..., q_unit="1/nm", error_fraction=0.03)` sets them per
-input (defaults `1/A` and 0.05). `PlotRequest(..., csv_path="shown.csv")`
+input (defaults `1/A` and 0.05). `Presentation(residual_panel=True)` on a
+`*_data_fit` recipe adds the file's residuals in a linked panel under the data
+and fit (`--residual-panel` on the command line). `PlotRequest(..., csv_path="shown.csv")`
 also writes the displayed data as CSV, as **Export displayed data as CSV** does.
 
 Use `list_recipes()` to enumerate stable recipe IDs and `inspect_data(path)` to

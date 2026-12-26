@@ -257,6 +257,7 @@ def _write_snapshot(parent: h5py.Group, snapshot: PlotSeries) -> None:
             "y_unit": snapshot.y_unit,
             "warnings": snapshot.warnings,
             "archived": True,
+            "y_semantic": snapshot.y_semantic,
         },
     )
 
@@ -604,6 +605,7 @@ def _snapshot_from(group: h5py.Group, x, y, dx, dy, indices) -> PlotSeries:
         transform_version=str(group.attrs.get("transform_version", "1.0")),
         warnings=tuple(metadata.get("warnings", [])),
         archived=True,
+        y_semantic=str(metadata.get("y_semantic", "")),
     )
 
 

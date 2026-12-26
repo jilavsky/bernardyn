@@ -147,6 +147,7 @@ def create_plot_artifact(
     q_units: list[str] | None = None,
     error_fractions: list[float] | None = None,
     csv_output: bool = False,
+    residual_panel: bool | None = None,
 ) -> dict[str, Any]:
     """Create group: make one validated package plus PNG/JPEG/TIFF/SVG/PDF preview.
 
@@ -209,6 +210,7 @@ def create_plot_artifact(
             dpi=dpi,
             series_preset=series_preset,
             show_legend=show_legend,
+            residual_panel=residual_panel,
             x_range=_axis_range("x_range", x_range),
             y_range=_axis_range("y_range", y_range),
         ),

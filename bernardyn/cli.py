@@ -75,6 +75,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Series colouring, as Graph > Series presets",
     )
     create.add_argument("--no-legend", action="store_true", help="Hide the legend")
+    create.add_argument(
+        "--residual-panel",
+        action="store_true",
+        help="Residuals in a panel under the graph (data_fit recipes add them)",
+    )
     create.add_argument("--x-range", type=float, nargs=2, metavar=("MIN", "MAX"))
     create.add_argument("--y-range", type=float, nargs=2, metavar=("MIN", "MAX"))
     create.add_argument("--overwrite", action="store_true")
@@ -175,6 +180,7 @@ def _request_from_args(args: argparse.Namespace) -> PlotRequest:
             template_path=args.template,
             series_preset=args.series_preset,
             show_legend=False if args.no_legend else None,
+            residual_panel=True if args.residual_panel else None,
             x_range=tuple(args.x_range) if args.x_range else None,
             y_range=tuple(args.y_range) if args.y_range else None,
         ),

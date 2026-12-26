@@ -20,7 +20,7 @@ import pyqtgraph.exporters
 from pyqtgraph.graphicsItems.LegendItem import ItemSample
 
 from bernardyn.core.models import Annotation, AnnotationKind, GraphDocument, PlotSeries, SeriesStyle
-from bernardyn.core.units import format_unit
+from bernardyn.core.units import axis_label, format_unit
 from bernardyn.gui._qt import (
     QApplication,
     QBuffer,
@@ -48,6 +48,7 @@ from bernardyn.gui._qt import (
     QTimer,
     QTransform,
     Signal,
+    qt_alive,
 )
 
 __all__ = [
@@ -203,6 +204,36 @@ class PublicationAxisItem(pg.AxisItem):
             changed.append((tick_pen, first, second))
         return axis_spec, changed, text_specs
 
+    def _natural_width(self) -> float:
+        """PyQtGraph 0.14's own width for this axis (see ``_updateWidth``)."""
+        if not self.isVisible():
+            return 0.0
+        if self.fixedWidth is not None:
+            return float(self.fixedWidth)
+        if not self.style["showValues"]:
+            width = 0.0
+        elif self.style["autoExpandTextSpace"]:
+            width = float(self.textWidth)
+        else:
+            width = float(self.style["tickTextWidth"])
+        width += self.style["tickTextOffset"][0] if self.style["showValues"] else 0
+        width += max(0, self.style["tickLength"])
+        if self.label.isVisible():
+            width += self.label.boundingRect().height() * 0.8
+        return width
+
+    def _updateWidth(self):  # noqa: N802 - PyQtGraph API
+        """Left axes of stacked panels share the larger width, so plots align."""
+        peers = [axis for axis in getattr(self, "width_peers", ()) if qt_alive(axis)]
+        if not peers:
+            super()._updateWidth()
+            return
+        width = max(axis._natural_width() for axis in (self, *peers))
+        for axis in (self, *peers):
+            axis.setMaximumWidth(width)
+            axis.setMinimumWidth(width)
+            axis.picture = None
+
     def disable_auto_si_prefix(self) -> None:
         """Disable and fully clear PyQtGraph's persisted SI tick scaling.
 
@@ -336,6 +367,9 @@ class PublicationAxisItem(pg.AxisItem):
         taken = {round(value, 9) for value in labelled}
         return [(None, labelled), (None, [v for v in minor if round(v, 9) not in taken])]
 
+
+#: Generic curves with this Y meaning go to the residual panel (PLAN step 2).
+RESIDUAL_SEMANTIC = "normalised_residual"
 
 #: Outline width of open symbols, in points.
 OPEN_SYMBOL_WIDTH_PT = 1.0
@@ -715,6 +749,16 @@ class Plot2DWidget(pg.PlotWidget):
             },
         )
         self.setAntialiasing(True)
+        # The page: the main plot, and under it a residual panel when the
+        # graph asks for one (PLAN step 2).  A layout without margins or
+        # spacing, so with one plot the page is exactly the main plot.
+        self._panels = pg.GraphicsLayout()
+        self._panels.layout.setContentsMargins(0, 0, 0, 0)
+        self._panels.layout.setSpacing(0)
+        self.setCentralItem(self._panels)
+        self._panels.addItem(self.plotItem, row=0, col=0)
+        self._residual_plot: pg.PlotItem | None = None
+        self._panel_ids: set = set()
         self._restrict_context_menu()
         # True for the offscreen widget that lays out exported images: it is
         # sized to the page in points (zoom 1) and never downsampled.  False
@@ -969,6 +1013,8 @@ class Plot2DWidget(pg.PlotWidget):
         self._graph = graph
         self._snapshots = dict(snapshots)
         self.render_warnings = []
+        # Residual curves go to the panel under the main plot (PLAN step 2).
+        self._panel_ids = self._residual_panel_ids(graph, snapshots)
         # PlotDataItem clipping/downsampling is view-dependent. Leaving
         # PyQtGraph's persistent auto-range enabled makes the view rescale
         # against its newly clipped bounds, which can visibly oscillate.
@@ -1028,6 +1074,8 @@ class Plot2DWidget(pg.PlotWidget):
             axis = plot.getAxis(axis_name)
             axis.disable_auto_si_prefix()
             axis.setTickFont(tick_font)
+            axis.setStyle(showValues=True)
+            axis.showLabel(True)
             axis.show_minor_tick_labels = spec.minor_tick_labels
             axis.set_tick_style(spec.tick_labels)
             axis.grid_minor = spec.grid_minor
@@ -1093,12 +1141,17 @@ class Plot2DWidget(pg.PlotWidget):
                 self._legend.setBrush(pg.mkBrush(255, 255, 255, 220))
                 self._scaled_pen(("legend",), self._legend.setPen, QColor(90, 90, 90), 1.0)
 
+        residual_plot = self._configure_residual_panel(graph, snapshots, tick_font)
+        panel_graph = self._panel_graph(graph)
         for view in graph.series:
             if not view.visible or view.id not in snapshots:
                 continue
             snapshot = snapshots[view.id]
             try:
-                self._add_series(plot, graph, view.id, snapshot, view.style)
+                if view.id in self._panel_ids:
+                    self._add_series(residual_plot, panel_graph, view.id, snapshot, view.style)
+                else:
+                    self._add_series(plot, graph, view.id, snapshot, view.style)
             except Exception as exc:  # pragma: no cover - depends on Qt/PyQtGraph
                 # A curve that cannot be drawn must not take the annotations
                 # and the axis ranges down with it: those are drawn after this
@@ -1118,6 +1171,7 @@ class Plot2DWidget(pg.PlotWidget):
                 plot.getViewBox().setRange(
                     xRange=previous_range[0], yRange=previous_range[1], padding=0
                 )
+            self._apply_panel_range(graph)
         except Exception as exc:  # pragma: no cover - depends on Qt/PyQtGraph
             log.exception("Could not apply axis ranges")
             self.render_warnings.append(f"Could not apply axis ranges: {exc}")
@@ -1130,6 +1184,143 @@ class Plot2DWidget(pg.PlotWidget):
         self._preview_items = []
         self._draw_preview(fit_ranges=reset_ranges)
         self._schedule_view_dependent_refresh()
+
+    # -- residual panel (PLAN step 2) ----------------------------------------
+
+    @staticmethod
+    def _residual_panel_ids(graph: GraphDocument, snapshots: Mapping[str, PlotSeries]) -> set:
+        """Series drawn in the residual panel: shown residuals beside other curves."""
+        if not graph.residual_panel.visible:
+            return set()
+        shown = [view.id for view in graph.series if view.visible and view.id in snapshots]
+        residual = {
+            series_id for series_id in shown if snapshots[series_id].y_semantic == RESIDUAL_SEMANTIC
+        }
+        # All residuals and nothing else: the main plot shows them.
+        return residual if residual and len(residual) < len(shown) else set()
+
+    @staticmethod
+    def _panel_graph(graph: GraphDocument) -> GraphDocument:
+        """The graph as the residual panel uses it: linear, automatic Y."""
+        return replace(
+            graph,
+            y_axis=replace(graph.y_axis, log=False, minimum=None, maximum=None, auto_range=True),
+        )
+
+    def _configure_residual_panel(
+        self, graph: GraphDocument, snapshots: Mapping[str, PlotSeries], tick_font: QFont
+    ) -> pg.PlotItem | None:
+        """Add, style or remove the panel under the main plot; return it or None."""
+        main = self.getPlotItem()
+        if not self._panel_ids:
+            if self._residual_plot is not None:
+                main.getAxis("left").width_peers = []
+                self._panels.removeItem(self._residual_plot)
+                self._residual_plot = None
+                main.getAxis("left")._updateWidth()
+            return None
+        if self._residual_plot is None:
+            panel = pg.PlotItem(
+                axisItems={
+                    name: PublicationAxisItem(name) for name in ("bottom", "left", "top", "right")
+                }
+            )
+            panel.setMenuEnabled(enableMenu=False, enableViewBoxMenu=False)
+            panel.hideButtons()
+            panel.setXLink(main)
+            self._panels.addItem(panel, row=1, col=0)
+            self._residual_plot = panel
+        panel = self._residual_plot
+        fraction = graph.residual_panel.height_fraction
+        self._panels.layout.setRowStretchFactor(0, round((1 - fraction) * 100))
+        self._panels.layout.setRowStretchFactor(1, round(fraction * 100))
+        panel.clear()
+        panel.setTitle(None)
+        panel.layout.setContentsMargins(0, 0, 4 if graph.box_axes else 0, 0)
+        panel.vb.setBackgroundColor(
+            _color(graph.background) if graph.background_scope == "plot" else QColor(0, 0, 0, 0)
+        )
+        # Main plot: no X numbers or label; they sit under the panel.
+        main_bottom = main.getAxis("bottom")
+        main_bottom.setStyle(showValues=False)
+        main_bottom.showLabel(False)
+        residuals = [snapshots[view.id] for view in graph.series if view.id in self._panel_ids]
+        first = residuals[0]
+        label_style = {
+            "font-size": self._css_size(graph.typography.axis_label_size),
+            "font-family": graph.typography.family,
+        }
+        panel.setLabel(
+            "bottom",
+            rich_text(graph.x_axis.label),
+            color=_color(graph.x_axis.color).name(),
+            **label_style,
+        )
+        panel.setLabel(
+            "left",
+            rich_text(axis_label(first.y_label or "Residual", first.y_unit)),
+            color=_color(graph.y_axis.color).name(),
+            **label_style,
+        )
+        for axis_name, spec in (
+            ("bottom", graph.x_axis),
+            ("left", graph.y_axis),
+            ("top", graph.x_axis),
+            ("right", graph.y_axis),
+        ):
+            axis = panel.getAxis(axis_name)
+            axis.disable_auto_si_prefix()
+            axis.setTickFont(tick_font)
+            self._scaled_pen(
+                ("panel_axis", axis_name), axis.setPen, _color(spec.color), spec.thickness
+            )
+            axis.setTextPen(pg.mkPen(_color(spec.color)))
+            if axis_name in ("top", "right"):
+                axis.setStyle(showValues=False)
+                panel.showAxis(axis_name, graph.box_axes)
+            else:
+                axis.set_tick_style(spec.tick_labels if axis_name == "bottom" else "auto")
+                axis.grid_minor = spec.grid_minor
+                axis.setStyle(
+                    hideOverlappingLabels=True,
+                    textFillLimits=[(0, 0.55), (2, 0.45), (4, 0.35), (6, 0.25)],
+                )
+        panel.showGrid(x=graph.x_axis.grid_major, y=graph.y_axis.grid_major, alpha=0.25)
+        panel.setLogMode(x=graph.x_axis.log, y=False)
+        zero = pg.InfiniteLine(pos=0, angle=0, movable=False)
+        self._scaled_pen(
+            ("panel_zero",),
+            zero.setPen,
+            _color(graph.y_axis.color, 0.6),
+            1.0,
+            Qt.PenStyle.DashLine,
+        )
+        panel.addItem(zero, ignoreBounds=True)
+        # Both left axes take the wider one's width, so the plots line up.
+        main_left, panel_left = main.getAxis("left"), panel.getAxis("left")
+        main_left.width_peers = [panel_left]
+        panel_left.width_peers = [main_left]
+        main_left._updateWidth()
+        return panel
+
+    def _apply_panel_range(self, graph: GraphDocument) -> None:
+        """Fit the residual panel's Y to its curves (X follows the main plot)."""
+        panel = self._residual_plot
+        if panel is None or not self._panel_ids:
+            return
+        values = [
+            snapshot.y[np.isfinite(snapshot.y)]
+            for series_id in self._panel_ids
+            if (snapshot := self._snapshots.get(series_id)) is not None
+        ]
+        values = [value for value in values if value.size]
+        if not values:
+            return
+        low = min(float(np.min(value)) for value in values)
+        high = max(float(np.max(value)) for value in values)
+        # Symmetric about zero reads naturally for normalised residuals.
+        bound = max(abs(low), abs(high)) or 1.0
+        panel.getViewBox().setYRange(-bound, bound, padding=0.05)
 
     def set_preview(self, snapshots, solid=()) -> None:
         """Show temporary grey preview curves; an empty sequence removes them.
@@ -1339,7 +1530,7 @@ class Plot2DWidget(pg.PlotWidget):
             item.setDownsampling(auto=True, method="peak")
         _clip_to_view_if_ascending(item, snapshot.x)
         if style.show_error_bars and (snapshot.dx is not None or snapshot.dy is not None):
-            errors = self._add_error_bars(graph, series_id, snapshot, style)
+            errors = self._add_error_bars(graph, series_id, snapshot, style, plot)
             if errors:
                 self._error_items[series_id] = errors
 
@@ -1439,7 +1630,12 @@ class Plot2DWidget(pg.PlotWidget):
         )
 
     def _add_error_bars(
-        self, graph: GraphDocument, series_id: str, snapshot: PlotSeries, style: SeriesStyle
+        self,
+        graph: GraphDocument,
+        series_id: str,
+        snapshot: PlotSeries,
+        style: SeriesStyle,
+        plot: pg.PlotItem | None = None,
     ) -> list[pg.ErrorBarItem]:
         x = _coordinate(snapshot.x, graph.x_axis.log)
         y = _coordinate(snapshot.y, graph.y_axis.log)
@@ -1507,7 +1703,7 @@ class Plot2DWidget(pg.PlotWidget):
             self._scaled_error_pen(series_id, index, error, style)
             # Error bars never widen the view (see ``_resolved_bounds``); a bar
             # running to the bottom of a log axis must not stretch it.
-            self.getPlotItem().addItem(error, ignoreBounds=True)
+            (plot or self.getPlotItem()).addItem(error, ignoreBounds=True)
         return errors
 
     def _add_annotations(self, graph: GraphDocument) -> None:
@@ -1882,19 +2078,30 @@ class Plot2DWidget(pg.PlotWidget):
         uncertainty.  None when the cursor is outside the plot area.
         """
         graph = self._graph
-        view_box = self.getPlotItem().getViewBox()
-        if graph is None or not view_box.sceneBoundingRect().contains(scene_position):
+        if graph is None:
             return None
+        # The main plot, or the residual panel (linear Y, its own curves).
+        view_box = self.getPlotItem().getViewBox()
+        in_panel = False
+        if not view_box.sceneBoundingRect().contains(scene_position):
+            panel = self._residual_plot
+            if panel is None or not panel.getViewBox().sceneBoundingRect().contains(scene_position):
+                return None
+            view_box, in_panel = panel.getViewBox(), True
         point = view_box.mapSceneToView(scene_position)
         vx, vy = point.x(), point.y()
-        x_log, y_log = graph.x_axis.log, graph.y_axis.log
+        x_log, y_log = graph.x_axis.log, graph.y_axis.log and not in_panel
         x_value = 10.0**vx if x_log else vx
         y_value = 10.0**vy if y_log else vy
         text = f"X = {x_value:.4g}   Y = {y_value:.4g}"
         pixel_width, pixel_height = view_box.viewPixelSize()
         if not pixel_width or not pixel_height:
             return text
-        visible = {view.id for view in graph.series if view.visible}
+        visible = {
+            view.id
+            for view in graph.series
+            if view.visible and (view.id in self._panel_ids) == in_panel
+        }
         best = None
         with np.errstate(invalid="ignore", divide="ignore"):
             for series_id, snapshot in self._snapshots.items():
@@ -1938,6 +2145,7 @@ class Plot2DWidget(pg.PlotWidget):
         """Fit the current data without requiring a document rerender."""
         if self._graph is not None:
             self._apply_ranges(self._graph, include_preview=bool(self._preview_snapshots))
+            self._apply_panel_range(self._graph)
 
     def view_all(self) -> None:
         """Right-click "View All": fit all data on both axes, fixed or not.
@@ -1984,7 +2192,9 @@ class Plot2DWidget(pg.PlotWidget):
         shown: list[PlotSeries] = [
             snapshot
             for view in graph.series
-            if view.visible and (snapshot := self._snapshots.get(view.id)) is not None
+            if view.visible
+            and view.id not in self._panel_ids  # the residual panel fits its own Y
+            and (snapshot := self._snapshots.get(view.id)) is not None
         ]
         if include_preview:
             shown.extend(self._preview_snapshots)
@@ -2076,9 +2286,9 @@ class Plot2DWidget(pg.PlotWidget):
 
     def _export_raster(self, image_width: int, image_height: int):
         """Scale this (output-layout) scene to an exact raster size."""
-        layout_width = self.getPlotItem().sceneBoundingRect().width() or image_width
+        layout_width = self._panels.sceneBoundingRect().width() or image_width
         with self._export_scale(image_width / layout_width):
-            exporter = pyqtgraph.exporters.ImageExporter(self.getPlotItem())
+            exporter = pyqtgraph.exporters.ImageExporter(self._panels)
             exporter.parameters()["width"] = image_width
             # ImageExporter normally derives height from the widget's aspect;
             # a graph's output size is an explicit export size instead.
@@ -2181,7 +2391,7 @@ class Plot2DWidget(pg.PlotWidget):
     def _paint_vector(self, painter: QPainter, size: QSize) -> None:
         """Paint the output page onto a vector device of *size* device units."""
         with self._output_widget() as output:
-            source = output.getPlotItem().sceneBoundingRect()
+            source = output._panels.sceneBoundingRect()
             scale = size.width() / (source.width() or size.width())
             # QGraphicsScene.render does not paint the view's background
             # brush: without this a dark canvas is lost and a white one is

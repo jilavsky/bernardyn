@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -767,3 +769,69 @@ def test_window_fits_a_laptop_screen(window, qapp, monkeypatch):
     assert [inspector.tabs.tabText(i) for i in range(3)] == ["Series", "Axes", "Page"]
     assert inspector._more_sections and not any(t.isChecked() for t in inspector._more_sections)
     assert inspector.opacity.isHidden() or not inspector.opacity.isVisibleTo(inspector)
+
+
+RESULT_FIXTURE = Path(__file__).parents[1] / "testData" / "Al_Mg_Si__40C_0min_0498.h5"
+
+
+def test_residual_panel_headless_render_and_package(qapp, tmp_path):
+    """PLAN step 2: residuals in a linked panel under the graph."""
+    from dataclasses import replace
+
+    from bernardyn.api import PlotRequest, Presentation, ResultInput, create_plot
+    from bernardyn.io.container import load_package
+    from bernardyn.renderers.plot2d import Plot2DWidget
+
+    if not RESULT_FIXTURE.is_file():
+        pytest.skip("testData fixture is not available")
+    result = create_plot(
+        PlotRequest(
+            "unified_fit_data_fit",
+            result=ResultInput(RESULT_FIXTURE, "unified_fit"),
+            presentation=Presentation(residual_panel=True),
+            package_path=tmp_path / "panel",
+            image_path=tmp_path / "panel.png",
+        )
+    )
+    graph = result.graph
+    snapshots = result.controller.snapshots[graph.id]
+    assert graph.residual_panel.visible
+    residual_ids = {
+        sid for sid, snapshot in snapshots.items() if snapshot.y_semantic == "normalised_residual"
+    }
+    assert len(residual_ids) == 1 and len(graph.series) == 3
+
+    widget = Plot2DWidget(output_layout=True)
+    widget.render_graph(graph, snapshots)
+    widget.settle_layout()
+    assert widget._panel_ids == residual_ids
+    panel = widget._residual_plot
+    assert panel is not None
+    residual_item = widget._curve_items[next(iter(residual_ids))]
+    assert residual_item in panel.listDataItems()
+    main, lower = widget.getPlotItem().getAxis("left"), panel.getAxis("left")
+    assert main.width() == pytest.approx(lower.width())  # plots line up
+    assert not widget.getPlotItem().getAxis("bottom").style["showValues"]
+    assert panel.getViewBox().linkedView(0) is widget.getPlotItem().getViewBox()
+
+    off = replace(graph, residual_panel=replace(graph.residual_panel, visible=False))
+    widget.render_graph(off, snapshots)
+    assert widget._residual_plot is None and widget._panel_ids == set()
+    assert widget.getPlotItem().getAxis("bottom").style["showValues"]
+    widget.close()
+
+    loaded = load_package(result.package_path)
+    reopened = loaded.workspace.graphs[0]
+    assert reopened.residual_panel.visible
+    archived = loaded.snapshots[reopened.id]
+    assert {s.y_semantic for s in archived.values()} >= {"normalised_residual"}
+
+
+def test_inspector_toggles_the_residual_panel(window):
+    graph_id = _window_with_curve(window)
+    inspector = window.inspector
+    inspector.residual_panel.setChecked(True)
+    assert window.controller.workspace.graph(graph_id).residual_panel.visible
+    inspector.residual_height.setValue(40)
+    inspector._finish_live_edit(inspector._edit_residual_panel)
+    assert window.controller.workspace.graph(graph_id).residual_panel.height_fraction == 0.4

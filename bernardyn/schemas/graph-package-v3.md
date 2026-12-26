@@ -62,6 +62,8 @@ setting:
 | axis (`x_axis`, `y_axis`) | `tick_labels` | `"auto"` | `"auto"`, `"power"` (10ⁿ on log axes, a common ×10ⁿ on linear axes) or `"plain"`; unknown values draw as `"auto"` |
 | `legend` | `offset` | `null` | `[x, y]` points from the nearest plot-area corner (negative x: from the right, negative y: from the bottom); `null` uses `position` |
 | series `style` | `symbol_filled` | `true` | `false` draws an open (outline) symbol |
+| graph | `residual_panel` | `{"visible": false, "height_fraction": 0.3}` | residual curves in a linked panel under the plot; `height_fraction` 0.1–0.7 of the plot height |
+| snapshot `metadata` | `y_semantic` | `""` | what Y means for a generic curve (`"normalised_residual"` puts it in the residual panel) |
 
 Curves from saved pyIrena results also carry `key_values` (a few named
 numbers and strings, such as `"L1 Rg"`) in their `bernardyn_result`

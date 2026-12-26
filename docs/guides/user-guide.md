@@ -297,7 +297,7 @@ there). Opacity and the error-bar caps, width and colour are under **More**.
 ## Edit a graph
 
 Use the **Axes** tab (view, labels, log axes, ranges, grid; tick style, box
-axes and axis colour under **More**) and the **Page** tab (title, fonts,
+axes, axis colour and the residual panel under **More**) and the **Page** tab (title, fonts,
 legend, output size; description, notes and background under **More**) in
 the right-side inspector for graph-wide settings.
 
@@ -381,6 +381,22 @@ Templates are files in `~/.bernardyn/templates` (on Windows
 `C:\Users\<you>\.bernardyn\templates`), next to Bernardyn's settings and log.
 Templates saved by versions before 1.4 are copied there once; the old folder
 is left as it was.
+
+### Residuals in a panel below the graph
+
+A graph that shows a fit and its residuals can draw the residuals in a panel
+under the main plot: **Axes → More → Residuals in a panel below**. Both share
+one X axis, zoom together and line up exactly; the X numbers and label sit
+under the panel, the residual axis is linear with a zero line, and **Height**
+sets the panel's share of the plot (10–70 %, default 30 %). The legend and
+annotations belong to the main plot. Screen, PNG/JPEG/TIFF, PDF/SVG,
+clipboard and print show the two panels as one figure at the page size.
+
+To get the residuals onto the data's graph, check **Data + fit** and
+**Residuals** for the file when adding it, then **Copy selected to…** the
+residual curve into the data graph (or use **Add from workspace…**). Headless
+recipes do this for you: `Presentation(residual_panel=True)` on a
+`*_data_fit` recipe, `--residual-panel`, or MCP `residual_panel: true`.
 
 (user-guide-annotations)=
 ## Add and refine annotations

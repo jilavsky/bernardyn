@@ -101,6 +101,10 @@ class Presentation:
     the pixel count, so ``dpi=600`` gives a sharper image of the same figure.
     ``width_px``/``height_px`` set the pixels, and the page becomes
     ``pixels / dpi`` inches (text then looks smaller on a larger page).
+
+    ``residual_panel=True`` draws residual curves in a panel under the graph
+    sharing its X axis; on a ``*_data_fit`` recipe it also adds the file's
+    residuals (PLAN step 2).
     """
 
     title: str | None = None
@@ -112,6 +116,7 @@ class Presentation:
     show_legend: bool | None = None
     x_range: tuple[float, float] | None = None
     y_range: tuple[float, float] | None = None
+    residual_panel: bool | None = None
 
     def __post_init__(self) -> None:
         for name, value in (
@@ -615,6 +620,14 @@ class PlotService:
                 graph_id=graph.id,
                 series_styles=styles,
             )
+            if request.presentation.residual_panel:
+                residuals = load_result_curves(descriptor, "residuals")
+                if not residuals:
+                    raise ValueError(
+                        f"residual_panel: {descriptor.path.name} stores no "
+                        f"{bundle.descriptor.title} residuals"
+                    )
+                controller.add_datasets(tuple(item.curve for item in residuals), graph_id=graph.id)
             return controller.workspace.graph(graph.id)
         # Tagged with each file's position so one file keeps one colour.
         tagged = []
@@ -682,6 +695,11 @@ class PlotService:
             )
         if presentation.show_legend is not None:
             graph = replace(graph, legend=replace(graph.legend, visible=presentation.show_legend))
+        if presentation.residual_panel is not None:
+            graph = replace(
+                graph,
+                residual_panel=replace(graph.residual_panel, visible=presentation.residual_panel),
+            )
         for name, value in (("x_axis", presentation.x_range), ("y_axis", presentation.y_range)):
             if value is None:
                 continue

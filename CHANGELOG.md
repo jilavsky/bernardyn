@@ -52,6 +52,11 @@ behavior changes.
 
 ### Added
 
+- **Residuals in a panel below the graph** (Axes → More): residual curves in a
+  linked panel sharing the X axis, aligned with the main plot, with a zero
+  line and adjustable height; one figure on screen and in every export.
+  Headless: `Presentation(residual_panel=True)` (data_fit recipes add the
+  residuals), `--residual-panel`, MCP `residual_panel`.
 - **What Add and Replace will do** is shown above the File browser buttons:
   file and data counts, the target graph, and Replace's file → series pairing.
 - **Result summary in the inspector** for curves from saved pyIrena results:

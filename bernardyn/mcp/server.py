@@ -74,6 +74,7 @@ def bernardyn_create_plot(
     q_units: list[str] | None = None,
     error_fractions: list[float] | None = None,
     csv_output: bool = False,
+    residual_panel: bool | None = None,
 ) -> dict[str, Any]:
     """Create: write one portable package and matching 2-D preview image.
 
@@ -87,6 +88,8 @@ def bernardyn_create_plot(
     q_units/error_fractions: for text data without a Q unit or uncertainty
     ('1/A', '1/nm'; 0.05 = 5 %), one value for all inputs or one per input.
     csv_output: also write the displayed data as CSV (csv_path in the reply).
+    residual_panel: true draws residuals in a panel under the graph sharing its
+    X axis; *_data_fit recipes then also add the file's residuals.
     """
     return tools.run_tool(
         tools.create_plot_artifact,
@@ -111,6 +114,7 @@ def bernardyn_create_plot(
         q_units=q_units,
         error_fractions=error_fractions,
         csv_output=csv_output,
+        residual_panel=residual_panel,
     )
 
 
