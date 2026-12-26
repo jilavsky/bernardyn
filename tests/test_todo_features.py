@@ -142,3 +142,66 @@ def test_cursor_readout_names_the_nearest_point(window):
     assert renderer.cursor_readout(outside) is None
     renderer.cursorMoved.emit(text)
     assert window.cursor_indicator.text() == text
+
+
+def test_tick_label_styles_per_axis(qapp):
+    """TODO N05: 10ⁿ on log axes, a common ×10ⁿ on linear axes, or plain numbers."""
+    from dataclasses import replace
+
+    from bernardyn.renderers.plot2d import Plot2DWidget
+
+    from bernardyn.core.models import GraphDocument
+
+    graph = GraphDocument()
+    graph = replace(
+        graph,
+        x_axis=replace(
+            graph.x_axis,
+            log=True,
+            auto_range=False,
+            minimum=0.001,
+            maximum=1.0,
+            tick_labels="power",
+        ),
+        y_axis=replace(
+            graph.y_axis,
+            log=False,
+            auto_range=False,
+            minimum=0.0,
+            maximum=50000.0,
+            tick_labels="power",
+        ),
+    )
+    widget = Plot2DWidget()
+    widget.resize(640, 480)
+    widget.render_graph(graph, {})
+    x_axis = widget.getPlotItem().getAxis("bottom")
+    y_axis = widget.getPlotItem().getAxis("left")
+
+    assert x_axis.logTickStrings([-2.0, -1.0, 0.0], 1.0, 1.0) == ["10⁻²", "10⁻¹", "10⁰"]
+    assert y_axis._common_exponent == 4
+    assert "×10⁴" in y_axis.labelString()
+    assert y_axis.tickStrings([0.0, 10000.0, 20000.0], 1.0, 10000.0) == ["0", "1", "2"]
+
+    plain = replace(
+        graph,
+        x_axis=replace(graph.x_axis, tick_labels="plain"),
+        y_axis=replace(graph.y_axis, tick_labels="plain"),
+    )
+    widget.render_graph(plain, {})
+    assert x_axis.logTickStrings([-3.0, 0.0, 4.0], 1.0, 1.0) == ["0.001", "1", "10000"]
+    assert y_axis.tickStrings([0.0, 20000.0], 1.0, 20000.0) == ["0", "20000"]
+    assert "×10" not in y_axis.labelString()
+    auto = replace(graph, x_axis=replace(graph.x_axis, tick_labels="something-newer"))
+    widget.render_graph(auto, {})
+    assert x_axis.tick_style == "auto"
+    widget.close()
+
+
+def test_inspector_tick_style_edits_the_axis(window):
+    graph_id = _window_with_curve(window)
+    inspector = window.inspector
+    inspector.y_tick_style.setCurrentIndex(inspector.y_tick_style.findData("plain"))
+    graph = window.controller.workspace.graph(graph_id)
+    assert graph.y_axis.tick_labels == "plain"
+    assert graph.x_axis.tick_labels == "auto"

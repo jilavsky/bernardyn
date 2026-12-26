@@ -266,6 +266,10 @@ Use the **Graph** tab in the right-side inspector for graph-wide settings.
   own range. **Use zoom** (or **Graph → Use current zoom as axis limits**,
   Ctrl+Shift+L) keeps it, storing the visible range as fixed limits rounded
   to four significant digits; Undo returns to the previous range.
+- **Tick style** per axis: **Auto** chooses the notation from the range
+  (`0.01`, `0.1` but `10³`, `10⁴` on log axes); **10ⁿ / ×10ⁿ** labels every
+  log tick as a power of ten and gives a linear axis a common `×10ⁿ` after
+  its label (`0, 1, 2 … (×10⁴)`); **Plain** writes decimal numbers.
 - While the mouse is over a 2-D plot, the right of the status bar shows the
   cursor's X and Y and, near a data point, that point's series, source row,
   values and uncertainty (`sampleA, row 10: q = 0.0123 Å⁻¹, Intensity = 456 ± 12 cm⁻¹`).

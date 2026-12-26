@@ -122,6 +122,10 @@ class PublicationAxisItem(pg.AxisItem):
         super().__init__(orientation, **kwargs)
         self.disable_auto_si_prefix()
         self.show_minor_tick_labels = False
+        # AxisSpec.tick_labels (TODO N05) and, for "power" on a linear axis,
+        # the common exponent shown after the axis label.
+        self.tick_style = "auto"
+        self._common_exponent = 0
         # AxisSpec.grid_minor: with the grid on, PyQtGraph stretches the ticks
         # of every level across the plot.  Unless this is set, ticks below the
         # major level stay ordinary tick marks (see generateDrawSpecs).
@@ -212,31 +216,60 @@ class PublicationAxisItem(pg.AxisItem):
         self.autoSIPrefixScale = 1.0
         self.labelUnitPrefix = ""
 
+    def set_tick_style(self, style: str) -> None:
+        """Apply ``AxisSpec.tick_labels``; unknown styles draw as "auto"."""
+        self.tick_style = style if style in ("power", "plain") else "auto"
+        self._update_common_exponent()
+        self.picture = None
+        self.update()
+
+    def setRange(self, mn, mx):  # noqa: N802 - PyQtGraph API
+        super().setRange(mn, mx)
+        # Also called from PyQtGraph's constructor, before our attributes exist.
+        if hasattr(self, "tick_style"):
+            self._update_common_exponent()
+
+    def _update_common_exponent(self) -> None:
+        """The ×10ⁿ of a "power" linear axis, from the larger end of its range.
+
+        Ranges between 0.01 and 1000 need none.  The axis label is redrawn
+        when the exponent changes (zoom).
+        """
+        exponent = 0
+        if self.tick_style == "power" and not self.logMode:
+            largest = max(abs(self.range[0]), abs(self.range[1])) * self.scale
+            if largest and math.isfinite(largest) and not 1e-2 <= largest < 1e3:
+                exponent = math.floor(math.log10(largest))
+        if exponent != self._common_exponent:
+            self._common_exponent = exponent
+            self._updateLabel()
+
+    def labelString(self):  # noqa: N802 - PyQtGraph API
+        text = super().labelString()
+        if not getattr(self, "_common_exponent", 0):
+            return text
+        head, closing, tail = text.rpartition("</span>")
+        exponent = str(self._common_exponent).translate(_SUPERSCRIPT)
+        return f"{head} (×10{exponent}){closing}{tail}" if closing else text
+
     def tickStrings(self, values, scale, spacing):  # noqa: N802 - Qt/PyQtGraph API
         """Linear tick labels in one notation per axis (review 2026-12, M8).
 
         The notation is chosen from the largest tick, not per tick, so an
-        axis is never labelled ``1000`` next to ``2.000e+03``.
+        axis is never labelled ``1000`` next to ``2.000e+03``.  "plain" always
+        writes decimals; "power" divides by the common 10ⁿ shown after the
+        axis label (TODO N05).
         """
         if self.logMode:
             return super().tickStrings(values, scale, spacing)
         displayed = [value * scale for value in values]
+        scaled_spacing = abs(spacing * scale) if spacing else 0.0
+        if self.tick_style == "power" and self._common_exponent:
+            factor = 10.0**self._common_exponent
+            return _decimal_labels([value / factor for value in displayed], scaled_spacing / factor)
         largest = max((abs(value) for value in displayed), default=0.0)
-        if largest == 0 or 1e-4 <= largest < 1e4:
-            scaled_spacing = abs(spacing * scale) if spacing else 0.0
-            places = (
-                max(0, min(12, math.ceil(-math.log10(scaled_spacing)))) if scaled_spacing else 6
-            )
-            labels = []
-            for value in displayed:
-                if value == 0:
-                    labels.append("0")
-                    continue
-                text = f"{value:.{places}f}"
-                # Do not remove significant zeroes from integer ticks:
-                # 100 must not become 1.
-                labels.append(text.rstrip("0").rstrip(".") if "." in text else text)
-            return labels
+        if self.tick_style in ("plain", "power") or largest == 0 or 1e-4 <= largest < 1e4:
+            return _decimal_labels(displayed, scaled_spacing)
         return _compact_exponent_labels(displayed)
 
     def logTickStrings(self, values, scale, spacing):  # noqa: N802 - PyQtGraph API
@@ -247,6 +280,10 @@ class PublicationAxisItem(pg.AxisItem):
         ranges get the extra digits they need (``99.5``).
         """
         numbers = [float(10**value * scale) for value in values]
+        if self.tick_style == "power":
+            return _power_labels(numbers)
+        if self.tick_style == "plain":
+            return _plain_labels(numbers)
         for digits in range(1, 13):
             texts = [f"{number:.{digits}g}" for number in numbers]
             exact = all(
@@ -318,6 +355,51 @@ def _superscript_exponent(text: str) -> str:
     power = int(exponent)
     prefix = "" if mantissa == "1" else f"{mantissa}·"
     return f"{prefix}10{str(power).translate(_SUPERSCRIPT)}"
+
+
+def _decimal_labels(values, spacing: float) -> list[str]:
+    """Decimal labels with as many places as the tick spacing needs."""
+    places = max(0, min(12, math.ceil(-math.log10(spacing)))) if spacing else 6
+    labels = []
+    for value in values:
+        if value == 0:
+            labels.append("0")
+            continue
+        text = f"{value:.{places}f}"
+        # Do not remove significant zeroes from integer ticks: 100 must not become 1.
+        labels.append(text.rstrip("0").rstrip(".") if "." in text else text)
+    return labels
+
+
+def _distinct_digits(numbers, render) -> list[str]:
+    """Fewest significant digits (1-12) that keep every label exact and distinct."""
+    for digits in range(1, 13):
+        texts = [render(number, digits) for number in numbers]
+        if len(set(texts)) == len(texts):
+            break
+    return texts
+
+
+def _power_labels(numbers) -> list[str]:
+    """Log labels all as powers of ten: ``10⁻²``, ``5·10⁻²``, ``10³``."""
+
+    def render(number: float, digits: int) -> str:
+        mantissa, exponent = f"{number:.{digits - 1}e}".split("e")
+        if "." in mantissa:
+            mantissa = mantissa.rstrip("0").rstrip(".")
+        return _superscript_exponent(f"{mantissa}e{int(exponent)}")
+
+    return _distinct_digits(numbers, render)
+
+
+def _plain_labels(numbers) -> list[str]:
+    """Log labels all as decimals: ``0.001``, ``0.05``, ``1000``, ``20000``."""
+    return _distinct_digits(
+        numbers,
+        lambda number, digits: np.format_float_positional(
+            number, precision=digits, unique=False, fractional=False, trim="-"
+        ),
+    )
 
 
 def _compact_exponent_labels(values) -> list[str]:
@@ -937,6 +1019,7 @@ class Plot2DWidget(pg.PlotWidget):
             axis.disable_auto_si_prefix()
             axis.setTickFont(tick_font)
             axis.show_minor_tick_labels = spec.minor_tick_labels
+            axis.set_tick_style(spec.tick_labels)
             axis.grid_minor = spec.grid_minor
             self._scaled_pen(("axis", axis_name), axis.setPen, _color(spec.color), spec.thickness)
             axis.setTextPen(pg.mkPen(_color(spec.color)))

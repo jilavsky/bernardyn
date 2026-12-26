@@ -33,6 +33,7 @@ __all__ = [
     "RGBA",
     "SeriesStyle",
     "SeriesView",
+    "TICK_LABEL_STYLES",
     "TypographySpec",
     "UNCERTAINTY_ESTIMATED",
     "UNCERTAINTY_MEASURED",
@@ -384,6 +385,10 @@ class SeriesView:
             raise ValueError("q_range minimum cannot exceed maximum")
 
 
+#: Tick-label styles of ``AxisSpec.tick_labels``.
+TICK_LABEL_STYLES = ("auto", "power", "plain")
+
+
 @dataclass(frozen=True)
 class AxisSpec:
     label: str = ""
@@ -396,6 +401,11 @@ class AxisSpec:
     minor_tick_labels: bool = False
     color: RGBA = (30, 30, 30, 255)
     thickness: float = 1.0
+    # Tick-label style (TICK_LABEL_STYLES): "auto" (notation chosen from the
+    # range), "power" (10ⁿ on log axes, a common ×10ⁿ on linear axes) or
+    # "plain" (decimal numbers).  Unknown values draw as "auto".  Added in
+    # 1.4; older versions keep it as an extra.
+    tick_labels: str = "auto"
     # Fields written by a newer Bernardyn that this version does not know.
     # They are kept, and written back unchanged, so an older reader never
     # strips a newer reader's settings.  See ``split_known_fields``.

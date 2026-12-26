@@ -176,6 +176,18 @@ class InspectorWidget(QScrollArea):
         self.box_axes.toggled.connect(self._edit_axes)
         self.minor_tick_labels = QCheckBox("Show minor tick labels", group)
         self.minor_tick_labels.toggled.connect(self._edit_axes)
+        # AxisSpec.tick_labels per axis (TODO N05).
+        self.x_tick_style = QComboBox(group)
+        self.y_tick_style = QComboBox(group)
+        for combo in (self.x_tick_style, self.y_tick_style):
+            combo.addItem("Auto", "auto")
+            combo.addItem("10ⁿ / ×10ⁿ", "power")
+            combo.addItem("Plain", "plain")
+            combo.setToolTip(
+                "Auto: notation chosen from the range. 10ⁿ: powers of ten on a log axis, "
+                "a common ×10ⁿ after the label on a linear axis. Plain: decimal numbers."
+            )
+            combo.currentIndexChanged.connect(lambda _index: self._edit_axes())
         self.axis_thickness = self._double(0.1, 10, 1)
         self.axis_thickness.valueChanged.connect(
             lambda _: self._schedule_live_edit(self._edit_axes)
@@ -262,6 +274,10 @@ class InspectorWidget(QScrollArea):
         form.addRow("Grid:", grid_row)
         form.addRow("Box axes:", self.box_axes)
         form.addRow("Tick labels:", self.minor_tick_labels)
+        form.addRow(
+            "Tick style:",
+            self._paired_row("X", self.x_tick_style, "Y", self.y_tick_style, group),
+        )
         form.addRow(
             "Axes:", self._paired_row("Width", self.axis_thickness, "Color", self.axis_color, group)
         )
@@ -678,6 +694,8 @@ class InspectorWidget(QScrollArea):
         self.minor_grid.setChecked(graph.x_axis.grid_minor or graph.y_axis.grid_minor)
         self.box_axes.setChecked(graph.box_axes)
         self.minor_tick_labels.setChecked(graph.x_axis.minor_tick_labels)
+        for combo, axis in ((self.x_tick_style, graph.x_axis), (self.y_tick_style, graph.y_axis)):
+            combo.setCurrentIndex(max(0, combo.findData(axis.tick_labels)))
         self.axis_thickness.setValue(graph.x_axis.thickness)
         self.axis_color.setStyleSheet(color_swatch_qss(graph.x_axis.color))
         self.legend.setChecked(graph.legend.visible)
@@ -885,6 +903,7 @@ class InspectorWidget(QScrollArea):
                 grid_major=self.x_grid.isChecked(),
                 grid_minor=self.minor_grid.isChecked(),
                 minor_tick_labels=self.minor_tick_labels.isChecked(),
+                tick_labels=str(self.x_tick_style.currentData()),
                 thickness=self.axis_thickness.value(),
             )
             y_axis = replace(
@@ -896,6 +915,7 @@ class InspectorWidget(QScrollArea):
                 grid_major=self.y_grid.isChecked(),
                 grid_minor=self.minor_grid.isChecked(),
                 minor_tick_labels=self.minor_tick_labels.isChecked(),
+                tick_labels=str(self.y_tick_style.currentData()),
                 thickness=self.axis_thickness.value(),
             )
             graph = replace(

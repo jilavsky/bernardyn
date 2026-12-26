@@ -34,6 +34,8 @@ behavior changes.
 
 ### Added
 
+- **Tick style per axis** (Auto, 10ⁿ / ×10ⁿ, Plain): powers of ten on log axes
+  or a common ×10ⁿ after a linear axis label. Auto keeps today's labels.
 - **Cursor read-out** in the status bar: X and Y under the mouse and the
   nearest point's series, source row, values and uncertainty.
 - **Open a package by dropping it on the window or from the command line**
