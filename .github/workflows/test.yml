@@ -30,6 +30,7 @@ jobs:
       # hardware, not reliable gates on variable shared CI runners.
       - run: python -m pytest -p no:cacheprovider -m "not performance"
       - run: python -m ruff check bernardyn tests
+      - run: python -m ruff format --check bernardyn tests
 
   build:
     runs-on: ubuntu-latest

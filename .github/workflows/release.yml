@@ -30,6 +30,8 @@ jobs:
         run: python -m pytest -p no:cacheprovider -m "not performance"
       - name: Lint
         run: python -m ruff check bernardyn tests
+      - name: Format
+        run: python -m ruff format --check bernardyn tests
 
   build:
     name: Build release distributions
