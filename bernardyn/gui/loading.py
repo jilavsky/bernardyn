@@ -27,6 +27,7 @@ from bernardyn.gui.undo_commands import (
 )
 from bernardyn.gui.window_support import (
     _edit_error_text,
+    log_failure,
 )
 from bernardyn.gui.workers import (
     BackgroundJob,
@@ -265,6 +266,7 @@ class LoadingMixin:
             self.undo_stack.push(command)
             return done + failed_note
         except Exception as exc:
+            log_failure("Load error", exc)
             QMessageBox.warning(self, "Load error", _edit_error_text(exc))
             return None
 

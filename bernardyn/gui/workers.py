@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from bernardyn.gui._qt import (
@@ -10,6 +11,8 @@ from bernardyn.gui._qt import (
     Signal,
 )
 from bernardyn.io.result_batch import load_result_batch, survey_results
+
+log = logging.getLogger(__name__)
 
 
 class WorkerSignals(QObject):
@@ -48,6 +51,7 @@ class SourceLoadWorker(QRunnable):
             if not self.cancelled:
                 self.signals.loaded.emit(record, self)
         except Exception as exc:
+            log.warning("Could not load %s", self.location.display_name, exc_info=True)
             self.signals.failed.emit(f"{self.location.display_name}: {exc}")
         finally:
             self.signals.finished.emit(self)
@@ -84,6 +88,7 @@ class BackgroundJob(QRunnable):
         try:
             result = self.work(lambda: self.cancelled)
         except Exception as exc:
+            log.warning("%s failed", self.label, exc_info=True)
             self.signals.failed.emit(self, str(exc) or type(exc).__name__)
             return
         self.signals.done.emit(self, result)
@@ -145,6 +150,7 @@ class PreviewLoadWorker(QRunnable):
                     for curves in batch.curves.values():
                         items.extend((bundle.curve, False) for _, bundle in curves)
         except Exception as exc:
+            log.debug("Could not preview %s", self.path, exc_info=True)
             self.signals.failed.emit(self.token, str(exc) or type(exc).__name__)
             return
         self.signals.loaded.emit(self.token, items)

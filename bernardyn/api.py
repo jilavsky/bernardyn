@@ -7,6 +7,7 @@ not fit or modify scientific source files.
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -27,6 +28,8 @@ from bernardyn.io.results import (
 )
 from bernardyn.io.sources import ScatteringLocation
 from bernardyn.template.graph_templates import apply_template, load_template
+
+log = logging.getLogger(__name__)
 
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".svg"})
 
@@ -310,11 +313,13 @@ def inspect_data(path: str | Path) -> dict[str, object]:
     try:
         locations = controller.sources.discover_path(source)
     except Exception as exc:
+        log.debug("Scattering discovery failed for %s", path, exc_info=True)
         locations = []
         warnings.append(f"scattering discovery: {exc}")
     try:
         results = discover_results(source)
     except Exception as exc:
+        log.debug("Result discovery failed for %s", path, exc_info=True)
         results = []
         warnings.append(f"result discovery: {exc}")
     return {
@@ -339,6 +344,7 @@ def _describe_result(descriptor: ResultDescriptor, warnings: list[str]) -> dict[
     try:
         kinds = ("data_fit", *available_curve_kinds(descriptor))
     except Exception as exc:
+        log.debug("%s curve discovery failed", descriptor.analysis, exc_info=True)
         warnings.append(f"{descriptor.analysis} curve discovery: {exc}")
         kinds = ("data_fit",)
     return {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -41,6 +42,8 @@ from bernardyn.renderers import (
     opengl_available,
 )
 from bernardyn.renderers.plot2d import OUTPUT_LAYOUT_DPI
+
+log = logging.getLogger(__name__)
 
 
 class GraphCanvas(QWidget):
@@ -326,6 +329,7 @@ class GraphPage(QWidget):
             self.renderer = self.renderers.get(graph.renderer_id).create(self.canvas)
             self._renderer_id = graph.renderer_id
         except Exception as exc:
+            log.warning("OpenGL renderer unavailable; using the 2-D fallback", exc_info=True)
             self.fallback_reason = str(exc)
             self.renderer = Plot2DWidget(self.canvas)
             self._renderer_id = graph.renderer_id

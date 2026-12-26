@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 
@@ -73,3 +74,18 @@ def _skipped_text(skipped) -> str:
     if len(skipped) > 12:
         lines.append(f"… and {len(skipped) - 12} more")
     return "\n".join(lines)
+
+
+_failure_log = logging.getLogger("bernardyn.gui")
+
+
+def log_failure(action: str, exc: BaseException) -> None:
+    """Write a failure that a dialog reports, with its traceback, to the log.
+
+    The dialog shows only the message.  On Windows the GUI has no console, so
+    the log file (``~/.bernardyn/logs``) is the only record of where it came
+    from (TODO Q06).
+    """
+    _failure_log.warning(
+        "%s failed: %s", action, exc, exc_info=(type(exc), exc, exc.__traceback__)
+    )

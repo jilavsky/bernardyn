@@ -8,6 +8,7 @@ one comparison graph instead of one graph per file.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,6 +22,8 @@ from bernardyn.io.results import (
     load_result_bundle,
     load_result_curves,
 )
+
+log = logging.getLogger(__name__)
 
 IQ_KIND = "iq"
 KIND_LABELS = {
@@ -101,6 +104,7 @@ def survey_results(paths: list[str | Path]) -> ResultSurvey:
                 descriptors={item.analysis: item for item in descriptors},
             ))
         except Exception as exc:
+            log.debug("Could not survey results in %s", path, exc_info=True)
             files.append(FileResults(path=path, error=str(exc) or type(exc).__name__))
     return ResultSurvey(tuple(files))
 
@@ -146,6 +150,7 @@ def load_result_batch(survey: ResultSurvey, analysis: str, kinds: tuple[str, ...
                 if kind in item.kinds[analysis]
             }
         except Exception as exc:
+            log.debug("Could not read results from %s", item.path, exc_info=True)
             skipped.append((item.path, str(exc) or type(exc).__name__))
             continue
         if loaded_iq is not None:

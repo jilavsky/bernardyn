@@ -78,8 +78,7 @@ from bernardyn.gui.undo_commands import (  # noqa: F401
     GraphEditCommand,
     WorkspaceEditCommand,
 )
-from bernardyn.gui.window_support import (  # noqa: F401
-    _UNDO_OVERRIDE_PREFIX,
+from bernardyn.gui.window_support import (
     DATA_SELECTOR_KEY,
     FILES_PANEL_KEY,
     LAST_EXPORT_FOLDER_KEY,
@@ -92,6 +91,7 @@ from bernardyn.gui.window_support import (  # noqa: F401
     _safe_file_stem,
     _same_graph,
     _skipped_text,
+    log_failure,
 )
 from bernardyn.gui.workers import (  # noqa: F401
     BackgroundJob,
@@ -1094,6 +1094,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             self.controller.validate_graph_update(graph, recompute=recompute)
             self.undo_stack.push(GraphEditCommand(self, before, graph, recompute, text))
         except Exception as exc:
+            log_failure("Graph change", exc)
             QMessageBox.warning(self, "Graph change", _edit_error_text(exc))
             self._sync_inspector()
 
@@ -1106,6 +1107,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         try:
             self.undo_stack.push(command)
         except Exception as exc:
+            log_failure(title, exc)
             QMessageBox.warning(self, title, _edit_error_text(exc))
             self._sync_inspector()
             return False
@@ -1163,6 +1165,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             self.controller.validate_graph_update(after, recompute=True)
             self.undo_stack.push(GraphEditCommand(self, before, after, True, f"Set {transform.name} view"))
         except Exception as exc:
+            log_failure("Graph change", exc)
             QMessageBox.warning(self, "Graph change", _edit_error_text(exc))
             self._sync_inspector()
 
@@ -1235,6 +1238,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             self.controller.validate_add_datasets(datasets, graph_id=graph.id)
             self.undo_stack.push(DatasetImportCommand(self, datasets, graph.id))
         except Exception as exc:
+            log_failure("Add from workspace", exc)
             QMessageBox.warning(self, "Add from workspace", _edit_error_text(exc))
 
     def _duplicate_graph(self) -> None:
@@ -1326,6 +1330,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                     )
             self.undo_stack.push(WorkspaceEditCommand(self, f"{verb} datasets", action))
         except Exception as exc:
+            log_failure(f"{verb} datasets", exc)
             QMessageBox.warning(self, f"{verb} datasets", _edit_error_text(exc))
 
     def _import_result_selection(
@@ -1792,6 +1797,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             if not selected:
                 return
         except Exception as exc:
+            log_failure("Import graph", exc)
             QMessageBox.critical(self, "Import graph", str(exc))
             return
         # Catalog, snapshots, warnings and archival status are all part of
@@ -1984,6 +1990,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             try:
                 page.save_image(path)
             except Exception as exc:
+                log_failure("Export image", exc)
                 QMessageBox.critical(self, "Export image", str(exc))
 
     def _copy_graph(self) -> None:
@@ -2000,6 +2007,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         try:
             image = page.output_preview_image()
         except Exception as exc:
+            log_failure("Preview output", exc)
             QMessageBox.critical(self, "Preview output", str(exc))
             return
         dialog = OutputPreviewDialog(image, graph.title, self, dpi=graph.dpi)
@@ -2023,6 +2031,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         try:
             page.print_to(printer)
         except Exception as exc:
+            log_failure("Print graph", exc)
             QMessageBox.critical(self, "Print graph", str(exc))
 
     def _reset_graph_defaults(self) -> None:
@@ -2082,6 +2091,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                     path, uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id)
                 )
             except Exception as exc:
+                log_failure("Export data", exc)
                 QMessageBox.critical(self, "Export data", str(exc))
 
     def _export_itx(self) -> None:
@@ -2099,6 +2109,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                     path, uncertainty_notes=self.controller.estimated_uncertainty_notes(page.graph_id)
                 )
             except Exception as exc:
+                log_failure("Export data", exc)
                 QMessageBox.critical(self, "Export data", str(exc))
 
     def _export_h5xp(self) -> None:
@@ -2112,6 +2123,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
             try:
                 export_datasets_to_h5xp(path, self.controller.workspace)
             except Exception as exc:
+                log_failure("Igor export", exc)
                 QMessageBox.critical(self, "Igor export", str(exc))
 
     def _recompute_graph(self) -> None:
@@ -2176,6 +2188,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
                 document = load_template(path)
                 labels.append(f"{document.get('name') or path.name} — {template_summary(document)}")
             except Exception as exc:
+                log.debug("Could not read template %s", path, exc_info=True)
                 labels.append(f"{path.name} — unreadable ({exc})")
         selected, ok = QInputDialog.getItem(self, title, "Template:", labels, 0, False)
         if not ok:
@@ -2190,6 +2203,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         try:
             after = apply_template(graph, load_template(path))
         except Exception as exc:
+            log_failure("Apply template", exc)
             QMessageBox.warning(self, "Apply template", f"{path.name}: {exc}")
             return
         self._push_edit(GraphEditCommand(self, graph, after, True, "Apply graph template"), "Apply template")
@@ -2201,6 +2215,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         try:
             current = str(load_template(path).get("name") or path.name)
         except Exception as exc:
+            log_failure("Rename template", exc)
             QMessageBox.warning(self, "Rename template", f"{path.name}: {exc}")
             return
         name, ok = QInputDialog.getText(self, "Rename template", "New name:", text=current)
@@ -2209,6 +2224,7 @@ class MainWindow(WorkspaceLockMixin, LoadingMixin, PreviewMixin, QMainWindow):
         try:
             rename_template(path, name)
         except Exception as exc:
+            log_failure("Rename template", exc)
             QMessageBox.warning(self, "Rename template", str(exc))
 
     def _delete_template(self) -> None:

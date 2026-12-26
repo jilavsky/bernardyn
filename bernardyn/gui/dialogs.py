@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -65,6 +66,8 @@ from bernardyn.io.file_browser import (
 from bernardyn.io.result_batch import IQ_KIND, kind_label
 from bernardyn.io.sources import ScatteringLocation
 
+log = logging.getLogger(__name__)
+
 
 class StatusLabel(QLabel):
     """A status line whose text never resizes the panel around it.
@@ -122,8 +125,9 @@ HDF_SUFFIXES = (".h5", ".hdf5", ".hdf", ".nxs")
 
 
 class _FileReadSignals(QObject):
-    # (generation, path, locations or None, error text, results or None)
-    read = Signal(int, object, object, str, object)
+    # (generation, path, locations or None, error text, results or None,
+    #  results error text)
+    read = Signal(int, object, object, str, object, str)
     # (generation, cancelled)
     finished = Signal(int, bool)
 
@@ -155,14 +159,16 @@ class _FileReadWorker(QRunnable):
             try:
                 locations = list(self.discover(path))
             except Exception as exc:
+                log.debug("Could not discover data in %s", path, exc_info=True)
                 error = str(exc) or type(exc).__name__
-            results = None
+            results, results_error = None, ""
             if self.discover_results is not None and path.suffix.lower() in HDF_SUFFIXES:
                 try:
                     results = dict(self.discover_results(path))
-                except Exception:
-                    results = {}
-            self.signals.read.emit(self.generation, path, locations, error, results)
+                except Exception as exc:
+                    log.warning("Could not read saved results in %s", path, exc_info=True)
+                    results, results_error = {}, str(exc) or type(exc).__name__
+            self.signals.read.emit(self.generation, path, locations, error, results, results_error)
         self.signals.finished.emit(self.generation, self.cancelled)
 
 
@@ -243,6 +249,9 @@ class DataSelectorWidget(QWidget):
         # path -> {analysis: (title, available curve kinds)}
         self._discover_results = discover_results
         self._results: dict[Path, Mapping[str, tuple[str, tuple[str, ...]]]] = {}
+        # Why a file's saved results could not be read (shown, not hidden as
+        # "no saved results", TODO Q06).
+        self._result_errors: dict[Path, str] = {}
         self._iq_results_allowed = iq_results_allowed
         self._fixed_paths = [Path(path) for path in paths] if paths is not None else None
         stored = dict(preferences or {})
@@ -440,6 +449,7 @@ class DataSelectorWidget(QWidget):
         self._locations.clear()
         self._errors.clear()
         self._results.clear()
+        self._result_errors.clear()
 
     def _is_read(self, path: Path) -> bool:
         if path not in self._locations and path not in self._errors:
@@ -504,7 +514,9 @@ class DataSelectorWidget(QWidget):
             remaining -= 20
         return not self._read_jobs
 
-    def _file_read(self, generation: int, path: Path, locations, error: str, results) -> None:
+    def _file_read(
+        self, generation: int, path: Path, locations, error: str, results, results_error: str = ""
+    ) -> None:
         if generation not in self._read_jobs:
             return  # cancelled, or the cache was cleared meanwhile
         if path not in self._locations and path not in self._errors:
@@ -514,6 +526,8 @@ class DataSelectorWidget(QWidget):
                 self._locations[path] = locations
         if results is not None and path not in self._results:
             self._results[path] = results
+            if results_error:
+                self._result_errors[path] = results_error
         if path == self._current_path:
             self._populate_data_list()
             self._populate_results_list()
@@ -684,6 +698,7 @@ class DataSelectorWidget(QWidget):
             try:
                 self._locations[path] = self._discover(path)
             except Exception as exc:
+                log.debug("Could not discover data in %s", path, exc_info=True)
                 self._errors[path] = str(exc)
         return self._locations.get(path, [])
 
@@ -755,8 +770,10 @@ class DataSelectorWidget(QWidget):
         if path not in self._results:
             try:
                 self._results[path] = dict(self._discover_results(path))
-            except Exception:
+            except Exception as exc:
+                log.warning("Could not read saved results in %s", path, exc_info=True)
                 self._results[path] = {}
+                self._result_errors[path] = str(exc) or type(exc).__name__
         return self._results[path]
 
     def _populate_results_list(self) -> None:
@@ -783,6 +800,10 @@ class DataSelectorWidget(QWidget):
                 self.results_list.addItem(item)
         if path is None:
             self.results_status.setText("Select a file to see its saved results.")
+        elif path in self._result_errors:
+            self.results_status.setText(
+                f"Could not read the saved results: {self._result_errors[path]}"
+            )
         elif not results:
             self.results_status.setText("No saved pyIrena results in this file.")
         else:

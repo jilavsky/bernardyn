@@ -512,3 +512,23 @@ def test_open_data_discovers_files_off_the_gui_thread(qapp, window, tmp_path, mo
     _wait_for_loads(qapp, window)
     assert calls == [("one.dat", False)]
     assert len(window._current_graph().series) == 1
+
+
+def test_unreadable_saved_results_are_reported_not_hidden(qapp, tmp_path):
+    """TODO Q06: a results read failure showed as "No saved pyIrena results"."""
+    from bernardyn.gui._qt import Qt
+    from bernardyn.gui.dialogs import DataSelectorWidget
+
+    (tmp_path / "broken.h5").write_bytes(b"not hdf5")
+
+    def results(path):
+        raise OSError("unable to open file (truncated)")
+
+    selector = DataSelectorWidget(tmp_path, _recording_discover([]), discover_results=results)
+    files = selector.file_list
+    files.setCurrentItem(files.findItems("broken.h5", Qt.MatchFlag.MatchExactly)[0])
+    selector.wait_for_reads()
+
+    assert "Could not read the saved results" in selector.results_status.text()
+    assert "truncated" in selector.results_status.text()
+    selector.close()

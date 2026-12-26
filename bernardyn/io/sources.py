@@ -450,8 +450,10 @@ class HDF5SourceAdapter:
 
                 discovered = list_nxcansas_datasets(str(path.parent), path.name)
             except Exception:
+                log.warning("Could not list NXcanSAS data in %s", path, exc_info=True)
                 return []
         except Exception:
+            log.warning("Could not list NXcanSAS data in %s", path, exc_info=True)
             return []
         units = _unit_metadata(path, [str(item["path"]) for item in discovered])
         locations = [
