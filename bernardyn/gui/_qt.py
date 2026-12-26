@@ -77,6 +77,8 @@ from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtSvg import QSvgGenerator, QSvgRenderer
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QAbstractScrollArea,
+    QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QColorDialog,
@@ -184,6 +186,8 @@ __all__ = [
     "QSvgRenderer",
     # QtWidgets
     "QAbstractItemView",
+    "QAbstractScrollArea",
+    "QAbstractSpinBox",
     "QApplication",
     "QCheckBox",
     "QColorDialog",

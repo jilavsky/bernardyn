@@ -559,11 +559,20 @@ class HDF5SourceAdapter:
             i_name = mapping.get("intensity") or next(
                 (names[key] for key in ("i", "intensity", "r", "data") if key in names), None
             )
-            e_name = mapping.get("uncertainty") or next(
-                (names[key] for key in ("idev", "error", "i_error", "s") if key in names), None
+            # A mapping that names the key decides, None included ("not
+            # present" in Map HDF5 arrays); only an unmapped key is guessed.
+            e_name = (
+                mapping["uncertainty"]
+                if "uncertainty" in mapping
+                else next(
+                    (names[key] for key in ("idev", "error", "i_error", "s") if key in names),
+                    None,
+                )
             )
-            dq_name = mapping.get("dq") or next(
-                (names[key] for key in ("qdev", "dq", "q_error") if key in names), None
+            dq_name = (
+                mapping["dq"]
+                if "dq" in mapping
+                else next((names[key] for key in ("qdev", "dq", "q_error") if key in names), None)
             )
             if q_name is None or i_name is None:
                 raise ValueError("selected group has no Q/intensity mapping")

@@ -40,7 +40,12 @@ from bernardyn.gui._qt import (
 )
 from bernardyn.gui.dataset_filters import DATASET_FILTERS, matches_dataset_filter
 from bernardyn.gui.dialogs import AnnotationDialog
-from bernardyn.gui.widgets import ScientificSpinBox, color_swatch_qss
+from bernardyn.gui.widgets import (
+    ScientificSpinBox,
+    color_swatch_qss,
+    format_scientific,
+    guard_wheel,
+)
 
 
 class InspectorWidget(QScrollArea):
@@ -82,6 +87,7 @@ class InspectorWidget(QScrollArea):
         self.warning.setStyleSheet("color: #9a6700")
         layout.addWidget(self.warning)
         layout.addStretch(1)
+        self._wheel_guard = guard_wheel(self, content)
 
     def _build_graph_group(self) -> QGroupBox:
         group = QGroupBox("Graph", self)
@@ -595,16 +601,16 @@ class InspectorWidget(QScrollArea):
         self.x_auto.setChecked(graph.x_axis.auto_range)
         self.y_auto.setChecked(graph.y_axis.auto_range)
         self.axis_x_min.setText(
-            "" if graph.x_axis.minimum is None else f"{graph.x_axis.minimum:g}"
+            "" if graph.x_axis.minimum is None else format_scientific(graph.x_axis.minimum)
         )
         self.axis_x_max.setText(
-            "" if graph.x_axis.maximum is None else f"{graph.x_axis.maximum:g}"
+            "" if graph.x_axis.maximum is None else format_scientific(graph.x_axis.maximum)
         )
         self.axis_y_min.setText(
-            "" if graph.y_axis.minimum is None else f"{graph.y_axis.minimum:g}"
+            "" if graph.y_axis.minimum is None else format_scientific(graph.y_axis.minimum)
         )
         self.axis_y_max.setText(
-            "" if graph.y_axis.maximum is None else f"{graph.y_axis.maximum:g}"
+            "" if graph.y_axis.maximum is None else format_scientific(graph.y_axis.maximum)
         )
         self.x_grid.setChecked(graph.x_axis.grid_major)
         self.y_grid.setChecked(graph.y_axis.grid_major)
@@ -885,7 +891,15 @@ class InspectorWidget(QScrollArea):
             self._graph,
             typography=replace(
                 self._graph.typography,
-                family=self.font_family.currentFont().family(),
+                # Only the font combo itself changes the family: a stored
+                # font that is not installed here (Segoe UI on a Mac) shows
+                # as the combo's fallback, which must not be written back
+                # by an unrelated size edit (review 2026-12, M9).
+                family=(
+                    self.font_family.currentFont().family()
+                    if self.sender() is self.font_family
+                    else self._graph.typography.family
+                ),
                 title_size=self.title_font_size.value(),
                 axis_label_size=self.font_size.value(),
                 tick_size=self.tick_font_size.value(),
@@ -899,11 +913,14 @@ class InspectorWidget(QScrollArea):
         if self._syncing or self._graph is None:
             return
         if self.sender() in (self.width_in, self.height_in, self.dpi):
-            width_in = self.width_in.value()
-            height_in = self.height_in.value()
             dpi = self.dpi.value()
-            width_px = round(width_in * dpi)
-            height_px = round(height_in * dpi)
+            current = self._graph
+            width_in, width_px = self._inches_to_pixels(
+                self.width_in, current.width_in, current.width_px, dpi, current.dpi
+            )
+            height_in, height_px = self._inches_to_pixels(
+                self.height_in, current.height_in, current.height_px, dpi, current.dpi
+            )
         else:
             width_px = self.width_px.value()
             height_px = self.height_px.value()
@@ -920,6 +937,23 @@ class InspectorWidget(QScrollArea):
         )
         self._graph = graph
         self.graphChanged.emit(graph, False, "Change output size")
+
+    @staticmethod
+    def _inches_to_pixels(
+        box, stored_in: float, stored_px: int, dpi: int, stored_dpi: int
+    ) -> tuple[float, int]:
+        """Inches and pixels for one side after an inch or DPI edit.
+
+        The inch box shows a rounded value (1.667 for 2001 px at 1200 dpi);
+        leaving it unchanged must not turn 2001 px into 2000 (review
+        2026-12, L5).  Pixels are recomputed only when the inches or the
+        DPI really changed.
+        """
+        shown = round(stored_in, box.decimals())
+        if box.value() == shown and dpi == stored_dpi:
+            return stored_in, stored_px
+        inches = stored_in if box.value() == shown else box.value()
+        return inches, round(inches * dpi)
 
     def _choose_background(self) -> None:
         if self._graph is None:
@@ -991,8 +1025,8 @@ class InspectorWidget(QScrollArea):
         self.error_width.setValue(style.error_width)
         self.multiplier.setValue(series.multiplier)
         self.offset.setValue(series.offset)
-        self.q_min.setText("" if series.q_range[0] is None else f"{series.q_range[0]:g}")
-        self.q_max.setText("" if series.q_range[1] is None else f"{series.q_range[1]:g}")
+        self.q_min.setText("" if series.q_range[0] is None else format_scientific(series.q_range[0]))
+        self.q_max.setText("" if series.q_range[1] is None else format_scientific(series.q_range[1]))
         self._syncing = False
 
     def _series_visibility(self, item: QListWidgetItem) -> None:

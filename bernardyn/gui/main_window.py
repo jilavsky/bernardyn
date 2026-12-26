@@ -2075,7 +2075,13 @@ class MainWindow(QMainWindow):
                 locations = self.controller.sources.discover_path(path)
             except Exception as exc:
                 if path.suffix.lower() in (".h5", ".hdf5", ".hdf", ".nxs"):
-                    dialog = HDFMappingDialog(path, self)
+                    try:
+                        dialog = HDFMappingDialog(path, self)
+                    except OSError as error:
+                        # Truncated, or still being written: report it and
+                        # go on with the rest of the batch.
+                        QMessageBox.warning(self, "Data discovery", f"{path.name}: {error}")
+                        continue
                     if dialog.exec() != dialog.DialogCode.Accepted:
                         continue
                     locations = [dialog.location()]

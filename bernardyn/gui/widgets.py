@@ -5,9 +5,26 @@ from __future__ import annotations
 import math
 import re
 
-from bernardyn.gui._qt import QDoubleSpinBox, QValidator
+from bernardyn.gui._qt import (
+    QAbstractScrollArea,
+    QAbstractSpinBox,
+    QApplication,
+    QComboBox,
+    QDoubleSpinBox,
+    QEvent,
+    QObject,
+    Qt,
+    QValidator,
+    QWidget,
+)
 
-__all__ = ["ScientificSpinBox", "color_swatch_qss", "format_scientific"]
+__all__ = [
+    "ScientificSpinBox",
+    "WheelGuard",
+    "color_swatch_qss",
+    "format_scientific",
+    "guard_wheel",
+]
 
 # Anything that can still become a number while the user types: "", "-",
 # "1.", "1e", "1e-", ".5" ...
@@ -100,3 +117,34 @@ class ScientificSpinBox(QDoubleSpinBox):
         else:
             step = 10.0 ** (math.floor(math.log10(abs(value))) - 1)
         self.setValue(min(self.maximum(), max(self.minimum(), value + steps * step)))
+
+
+class WheelGuard(QObject):
+    """Let the mouse wheel scroll a panel instead of changing its controls.
+
+    Scrolling the inspector over an unfocused combo or spin box used to
+    change it: one undo step for **Apply to**, a different view for **Plot
+    view**, 2-D/3-D for **Renderer** (review 2026-12, M11).  A wheel event
+    over such a control is passed to the scroll area until the control has
+    been clicked or tabbed into.
+    """
+
+    def __init__(self, scroll_area: QAbstractScrollArea) -> None:
+        super().__init__(scroll_area)
+        self._scroll_area = scroll_area
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
+        if event.type() == QEvent.Type.Wheel and not watched.hasFocus():
+            QApplication.sendEvent(self._scroll_area.verticalScrollBar(), event)
+            return True
+        return False
+
+
+def guard_wheel(scroll_area: QAbstractScrollArea, root: QWidget) -> WheelGuard:
+    """Install a ``WheelGuard`` on every combo and spin box below ``root``."""
+    guard = WheelGuard(scroll_area)
+    for control in root.findChildren(QWidget):
+        if isinstance(control, (QComboBox, QAbstractSpinBox)):
+            control.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            control.installEventFilter(guard)
+    return guard

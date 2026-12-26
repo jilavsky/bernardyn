@@ -9,6 +9,7 @@ subfolders of one sample folder); never deeper.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 from collections.abc import Callable, Iterable
@@ -76,6 +77,9 @@ def files_in_folder(folder: str | Path, file_type: str = "all") -> list[Path]:
                 directory / entry.name
                 for entry in entries
                 if Path(entry.name).suffix.lower() in suffixes
+                # Hidden files, including macOS "._name" sidecars on exFAT,
+                # SMB and SSHFS, are not data (as in child_folders).
+                and not entry.name.startswith(".")
                 and not entry.name.lower().endswith(".bernardyn.h5")
                 and _is_file(entry)
             ]
@@ -121,6 +125,12 @@ def make_file_matcher(filter_text: str | None) -> Callable[[str], bool]:
     try:
         pattern = re.compile(text, re.IGNORECASE)
     except re.error:
+        if "*" in text or "?" in text:
+            # Not a regular expression, but a shell glob such as "*.h5" or
+            # "*_25C": match it against the whole name or the name without
+            # its suffix.
+            glob = re.compile(fnmatch.translate(text), re.IGNORECASE)
+            return lambda name: bool(glob.match(name) or glob.match(Path(name).stem))
         lowered = text.lower()
         return lambda name: lowered in name.lower()
     return lambda name: bool(pattern.search(name))
@@ -139,7 +149,8 @@ def _time(name: str) -> float:
 def _order(name: str) -> float:
     stem = Path(name).stem
     for part in reversed(stem.split("_")):
-        if part.isdigit():
+        # isdigit() alone is true for "²", which float() refuses.
+        if part.isascii() and part.isdigit():
             return float(part)
     return float("inf")
 
@@ -177,12 +188,17 @@ def sort_paths(
     descending = bool(selected_index % 2)
     values = list(paths)
     if selected_index < 2:
-        return sorted(values, key=lambda path: str(key(path.name)), reverse=descending)
+        return sorted(
+            values, key=lambda path: (str(key(path.name)), path.name), reverse=descending
+        )
 
-    def ordering(path: Path) -> tuple[int, float]:
+    # Equal or missing keys fall back to the name, A→Z: directory order
+    # differs between macOS, Windows and SSHFS, and it decides the Replace
+    # pairing and the series order of a batch Add (review 2026-12, M17).
+    def ordering(path: Path) -> tuple[int, float, str, str]:
         value = float(key(path.name))
         if value == float("inf"):
-            return (1, 0.0)
-        return (0, -value if descending else value)
+            return (1, 0.0, path.name.lower(), path.name)
+        return (0, -value if descending else value, path.name.lower(), path.name)
 
     return sorted(values, key=ordering)

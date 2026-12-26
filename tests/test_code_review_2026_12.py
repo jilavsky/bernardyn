@@ -380,3 +380,154 @@ def test_m6_svg_keeps_the_canvas_background(qapp, tmp_path):
     path = widget.save_image(tmp_path / "dark.svg")
     assert "#0a141e" in path.read_text(encoding="utf-8").lower()
     widget.close()
+
+
+# ------------------------------------------------ group 4: inspector
+
+
+def _window_with_data(window):
+    window.controller.add_dataset(_dataset(), graph_id=window._current_graph().id)
+    window._sync_inspector()
+    _simulate_save(window)
+    return window.inspector
+
+
+def test_m9_size_edit_keeps_an_uninstalled_font_family(window):
+    inspector = _window_with_data(window)
+    graph = window._current_graph()
+    stored = replace(graph, typography=replace(graph.typography, family="No Such Font Family"))
+    window.controller.update_graph(stored)
+    window._sync_inspector()
+    inspector.title_font_size.setValue(stored.typography.title_size + 2)
+    inspector.title_font_size.editingFinished.emit()
+    typography = window._current_graph().typography
+    assert typography.title_size == stored.typography.title_size + 2
+    assert typography.family == "No Such Font Family"
+
+
+def test_m10_unrelated_edit_does_not_round_axis_limits(window):
+    from bernardyn.core.models import AxisSpec
+
+    inspector = _window_with_data(window)
+    graph = window._current_graph()
+    window.controller.update_graph(
+        replace(
+            graph,
+            x_axis=AxisSpec(
+                label="q", log=True, minimum=0.00123456789, maximum=0.987654321, auto_range=False
+            ),
+        )
+    )
+    window._sync_inspector()
+    inspector.x_grid.toggle()
+    x_axis = window._current_graph().x_axis
+    assert (x_axis.minimum, x_axis.maximum) == (0.00123456789, 0.987654321)
+
+
+def test_m11_wheel_over_an_unfocused_combo_does_not_change_it(window):
+    from bernardyn.gui._qt import QApplication, QPointF, Qt, QtCore, QtGui
+
+    inspector = _window_with_data(window)
+    combo = inspector.transform
+    before = combo.currentIndex()
+    event = QtGui.QWheelEvent(
+        QPointF(5, 5), QPointF(5, 5), QtCore.QPoint(0, 0), QtCore.QPoint(0, -120),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase, False,
+    )
+    QApplication.sendEvent(combo, event)
+    assert combo.currentIndex() == before
+    assert combo.focusPolicy() == Qt.FocusPolicy.StrongFocus
+
+
+def test_l5_leaving_an_inch_box_keeps_the_pixel_size(window):
+    inspector = _window_with_data(window)
+    graph = window._current_graph()
+    window.controller.update_graph(
+        replace(graph, dpi=1200, width_px=2001, width_in=2001 / 1200)
+    )
+    window._sync_inspector()
+    inspector.width_in.editingFinished.emit()
+    assert window._current_graph().width_px == 2001
+    inspector.dpi.setValue(600)
+    inspector.dpi.editingFinished.emit()
+    changed = window._current_graph()
+    assert changed.width_in == pytest.approx(2001 / 1200)
+    assert changed.width_px == round(2001 / 1200 * 600)
+
+
+# ------------------------------------------------- M12 Map HDF5 arrays
+
+
+def _mapped_file(path: Path) -> Path:
+    import h5py
+
+    with h5py.File(path, "w") as handle:
+        group = handle.create_group("entry")
+        group["Q"] = Q
+        group["I"] = I
+        group["s"] = 0.05 * I
+        group["short"] = np.arange(3.0)
+    return path
+
+
+def test_m12_mapping_dialog_preselects_and_validates(qapp, tmp_path, monkeypatch):
+    from bernardyn.gui import dialogs
+
+    monkeypatch.setattr(dialogs.QMessageBox, "warning", staticmethod(lambda *args: None))
+    dialog = dialogs.HDFMappingDialog(_mapped_file(tmp_path / "m.h5"))
+    assert dialog.q.currentText() == "/entry/Q"
+    assert dialog.intensity.currentText() == "/entry/I"
+    assert dialog.uncertainty.currentText() == "/entry/s"
+    assert dialog.problem() is None
+    dialog.intensity.setCurrentText("/entry/Q")
+    assert "different arrays" in dialog.problem()
+    dialog.intensity.setCurrentText("/entry/short")
+    assert "different lengths" in dialog.problem()
+    dialog.accept()
+    assert dialog.result() != dialog.DialogCode.Accepted
+
+
+def test_m12_not_present_uncertainty_is_not_guessed(qapp, tmp_path):
+    from bernardyn.gui.dialogs import HDFMappingDialog
+    from bernardyn.io.sources import builtin_sources
+
+    dialog = HDFMappingDialog(_mapped_file(tmp_path / "m.h5"))
+    dialog.uncertainty.setCurrentIndex(0)
+    record = builtin_sources().load_location(dialog.location(), q_unit="1/angstrom")
+    assert record.uncertainty is None
+
+
+def test_m12_unreadable_file_raises_oserror_not_inside_the_slot(qapp, tmp_path):
+    from bernardyn.gui.dialogs import HDFMappingDialog
+
+    broken = tmp_path / "broken.h5"
+    broken.write_bytes(b"\x89HDF\r\n\x1a\n truncated")
+    with pytest.raises(OSError):
+        HDFMappingDialog(broken)
+
+
+# ----------------------------------------------------- M17 file browser
+
+
+def test_m17_ties_sort_by_name_and_hidden_files_are_skipped(tmp_path):
+    from bernardyn.io.file_browser import _order, files_in_folder, sort_paths
+
+    for name in ("b_x.dat", "a_x.dat", "c_5.dat", "._c_5.dat", ".hidden.dat", "s_²_x.dat"):
+        (tmp_path / name).write_text("1 1\n")
+    listed = files_in_folder(tmp_path)
+    assert sorted(path.name for path in listed) == ["a_x.dat", "b_x.dat", "c_5.dat", "s_²_x.dat"]
+    order_up = 6  # "Order number ↑"
+    assert [path.name for path in sort_paths(listed, order_up)] == [
+        "c_5.dat", "a_x.dat", "b_x.dat", "s_²_x.dat"
+    ]
+    assert _order("s_²_x.dat") == float("inf")
+
+
+def test_c2_glob_filters_match(tmp_path):
+    from bernardyn.io.file_browser import make_file_matcher
+
+    assert make_file_matcher("*.h5")("sample.h5")
+    assert not make_file_matcher("*.h5")("sample.dat")
+    assert make_file_matcher("*_25C")("sample_25C.h5")
+    assert make_file_matcher("_25C")("sample_25C.h5")
