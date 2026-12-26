@@ -1398,7 +1398,9 @@ class Plot2DWidget(pg.PlotWidget):
             ", log10" if graph.x_axis.log or graph.y_axis.log else "",
         )
         for annotation, item in self._annotation_items:
-            if not isinstance(item, (pg.TextItem, pg.InfiniteLine, pg.PlotCurveItem)):
+            if not isinstance(
+                item, (pg.TextItem, pg.InfiniteLine, pg.PlotCurveItem, QGraphicsRectItem)
+            ):
                 continue  # the arrow head shares its annotation with the shaft
             x, y = self._plot_position(graph, annotation.position)
             label = annotation.text or annotation.kind.value
@@ -1406,10 +1408,22 @@ class Plot2DWidget(pg.PlotWidget):
             needs_x = annotation.kind is not AnnotationKind.HLINE
             needs_y = annotation.kind is not AnnotationKind.VLINE
             outside = []
-            if needs_x and not x_low <= x <= x_high:
-                outside.append(f"x={annotation.position[0]:g}")
-            if needs_y and not y_low <= y <= y_high:
-                outside.append(f"y={annotation.position[1]:g}")
+            if annotation.end is not None and annotation.kind in (
+                AnnotationKind.ARROW,
+                AnnotationKind.BOX,
+            ):
+                # An arrow or a box is visible if any part of it is in view,
+                # not only its start point (review 2026-12, C7).
+                end_x, end_y = self._plot_position(graph, annotation.end)
+                if max(x, end_x) < x_low or min(x, end_x) > x_high:
+                    outside.append(f"x={annotation.position[0]:g}…{annotation.end[0]:g}")
+                if max(y, end_y) < y_low or min(y, end_y) > y_high:
+                    outside.append(f"y={annotation.position[1]:g}…{annotation.end[1]:g}")
+            else:
+                if needs_x and not x_low <= x <= x_high:
+                    outside.append(f"x={annotation.position[0]:g}")
+                if needs_y and not y_low <= y <= y_high:
+                    outside.append(f"y={annotation.position[1]:g}")
             log.debug(
                 "annotation %s kind=%s data=%s plot=(%.6g, %.6g) outside=%s",
                 annotation.id,

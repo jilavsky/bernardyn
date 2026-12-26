@@ -831,7 +831,7 @@ def test_l22_corrupt_snapshot_is_recomputed(tmp_path):
 
 
 def test_l23_cli_refuses_one_parameter_set_for_several_inputs(tmp_path):
-    from bernardyn.cli import build_parser, _request_from_args
+    from bernardyn.cli import _request_from_args, build_parser
 
     args = build_parser().parse_args(
         ["create", "--recipe", "dimensionless_kratky", "--input", "a.dat", "--input", "b.dat",

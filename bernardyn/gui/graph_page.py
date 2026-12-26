@@ -25,6 +25,7 @@ from bernardyn.gui._qt import (
     QPushButton,
     QRect,
     QScrollArea,
+    QSize,
     Qt,
     QTimer,
     QVBoxLayout,
@@ -255,22 +256,35 @@ class OutputPreviewDialog(QDialog):
         dialog = QPrintDialog(printer, self)
         if dialog.exec() != dialog.DialogCode.Accepted:
             return
-        target = printer.pageRect(QPrinter.Unit.DevicePixel)
-        size = self._image.size()
-        size.scale(target.size(), Qt.AspectRatioMode.KeepAspectRatio)
-        painter = QPainter(printer)
-        try:
-            painter.drawImage(
-                QRect(
-                    target.x() + (target.width() - size.width()) // 2,
-                    target.y() + (target.height() - size.height()) // 2,
-                    size.width(),
-                    size.height(),
-                ),
-                self._image,
-            )
-        finally:
-            painter.end()
+        print_image(
+            printer, self._image, self._image.width() / self._dpi, self._image.height() / self._dpi
+        )
+
+
+def print_image(printer: QPrinter, image, width_in: float, height_in: float) -> None:
+    """Print ``image`` at ``width_in`` × ``height_in``, centred on the page.
+
+    Text sizes are points on the physical page, so the figure is printed at
+    its size (12 pt stays 1/6 inch) and only shrunk, keeping its aspect, when
+    it does not fit the printable area (review 2026-12, C4).
+    """
+    target = printer.pageRect(QPrinter.Unit.DevicePixel)
+    resolution = printer.resolution()
+    size = QSize(max(1, round(width_in * resolution)), max(1, round(height_in * resolution)))
+    if size.width() > target.width() or size.height() > target.height():
+        size.scale(target.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
+    # The painter's origin is the top-left of the printable area.
+    rect = QRect(
+        (round(target.width()) - size.width()) // 2,
+        (round(target.height()) - size.height()) // 2,
+        size.width(),
+        size.height(),
+    )
+    painter = QPainter(printer)
+    try:
+        painter.drawImage(rect, image)
+    finally:
+        painter.end()
 
 
 class GraphPage(QWidget):
@@ -389,24 +403,11 @@ class GraphPage(QWidget):
         )
 
     def print_to(self, printer: QPrinter) -> None:
-        """Print the full-resolution output image while preserving graph aspect."""
+        """Print the full-resolution output image at its physical size."""
         image = self.output_preview_image()
         if image.isNull():
             raise OSError("could not create a printable graph image")
-        target = printer.pageRect(QPrinter.Unit.DevicePixel)
-        size = image.size()
-        size.scale(target.size(), Qt.AspectRatioMode.KeepAspectRatio)
-        rect = QRect(
-            target.x() + (target.width() - size.width()) // 2,
-            target.y() + (target.height() - size.height()) // 2,
-            size.width(),
-            size.height(),
-        )
-        painter = QPainter(printer)
-        try:
-            painter.drawImage(rect, image)
-        finally:
-            painter.end()
+        print_image(printer, image, self._graph.width_in, self._graph.height_in)
 
     def export_csv(self, path: str | Path, uncertainty_notes=None) -> Path:
         return export_displayed_csv(

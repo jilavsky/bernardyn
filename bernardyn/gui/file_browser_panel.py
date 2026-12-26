@@ -22,6 +22,7 @@ from bernardyn.gui._qt import (
     QKeySequence,
     QLineEdit,
     QMenu,
+    QMessageBox,
     QPushButton,
     QShortcut,
     QSplitter,
@@ -415,6 +416,31 @@ class FileBrowserPanel(QWidget):
         self._update_navigation()
         self.stateChanged.emit()
 
+    def _open_place(self, folder: str) -> None:
+        """Go to a favourite or recent folder; offer to forget one that is gone.
+
+        A favourite whose folder was removed could not be removed: the star
+        acts on the current folder, and the panel never got there (C12).
+        """
+        if self.navigate(folder):
+            return
+        lists = [items for items in (self.favorites, self.recent) if folder in items]
+        if not lists:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Folder not found",
+            f"{folder} was not found. Its drive may not be mounted.\n\n"
+            "Remove it from Favorites and Recent?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            for items in lists:
+                items.remove(folder)
+            self._update_navigation()
+            self.stateChanged.emit()
+
     def _populate_places_menu(self) -> None:
         menu = self.places_menu
         menu.clear()
@@ -424,7 +450,7 @@ class FileBrowserPanel(QWidget):
                 menu.addAction("(none)").setEnabled(False)
             for folder in folders:
                 action = menu.addAction(folder)
-                action.triggered.connect(lambda _=False, f=folder: self.navigate(f))
+                action.triggered.connect(lambda _=False, f=folder: self._open_place(f))
         menu.addSeparator()
         menu.addAction("Home folder", lambda: self.navigate(Path.home()))
         menu.addAction("Choose folder…", self._choose_folder)

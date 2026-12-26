@@ -200,6 +200,10 @@ class OpenGLPlotWidget(QWidget):
         if mode == "surface" and len(visible) >= 2:
             self._render_surface(graph, visible)
         else:
+            if mode == "surface" and visible:
+                self.render_warnings.append(
+                    "A 3D surface needs at least two visible curves; drawing a waterfall instead"
+                )
             self._render_waterfall(graph, visible)
         if bool(graph.renderer_config.get("show_grid", True)):
             self._add_axes(len(visible), graph.x_axis.color)
@@ -293,6 +297,9 @@ class OpenGLPlotWidget(QWidget):
         lower = max(np.nanmin(x) for x, _ in coordinates)
         upper = min(np.nanmax(x) for x, _ in coordinates)
         if not np.isfinite(lower) or not np.isfinite(upper) or lower >= upper:
+            self.render_warnings.append(
+                "The curves share no common Q range for a 3D surface; drawing a waterfall instead"
+            )
             self._render_waterfall(graph, visible)
             return
         samples = max(16, min(4096, int(graph.renderer_config.get("surface_samples", 512))))

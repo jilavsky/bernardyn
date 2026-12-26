@@ -121,7 +121,6 @@ def test_late_load_completion_cannot_target_a_new_workspace(qapp, tmp_path):
     window._source_loaded(ScatteringRecord(q=[1], intensity=[2], label="late"), worker)
     window._worker_finished(worker)
     assert not window.controller.workspace.graphs[0].series
-    window.controller.workspace.dirty = False
     window.close()
 
 
