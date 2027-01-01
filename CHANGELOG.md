@@ -6,6 +6,8 @@ behavior changes.
 
 ## Unreleased
 
+- Docs: Anisa added to the family navbar.
+
 ## 1.4.0 — 2026-12-26
 
 Minor release. The Data browser becomes the graph's curve list and the Graph
