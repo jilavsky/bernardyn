@@ -159,11 +159,14 @@ def rename_template(path: str | Path, new_name: str) -> Path:
         raise ValueError("a template name cannot be empty")
     document = load_template(source)
     destination = source.with_name(template_file_name(name))
+    # Compare spellings as strings: WindowsPath equality ignores case, so
+    # ``destination != source`` would miss a case-only rename there.
+    renaming = destination.name != source.name
     # On macOS and Windows a case-only rename finds the source itself.
-    if destination != source and destination.exists() and not destination.samefile(source):
+    if renaming and destination.exists() and not destination.samefile(source):
         raise FileExistsError(f"a template is already saved as {destination.name}")
     document["name"] = name
-    if destination != source and destination.exists():
+    if renaming and destination.exists():
         # Case-only rename on a case-insensitive file system: replace() onto
         # the same file keeps the old spelling, so move the source first.
         interim = source.with_name(f".{source.name}.renaming")
