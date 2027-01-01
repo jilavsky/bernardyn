@@ -26,7 +26,13 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q -p no:cacheprovider
 python -m ruff check bernardyn tests
 python -m ruff format --check bernardyn tests
 python ~/GitHub/pyirena/scripts/sync_raised_buttons.py   # vendored button style, check for drift
+/opt/miniconda3/envs/bernardyn/bin/sphinx-build -W --keep-going -b html docs /tmp/bernardyn-docs
 ```
+
+Build the docs with the `bernardyn` env's `sphinx-build` (`environment.yml`
+installs `docs/requirements.txt` there), not a separate docs env: the API
+pages import `bernardyn`. The pins need Python 3.13; if `sphinx-build` is
+missing, run `/opt/miniconda3/envs/bernardyn/bin/python -m pip install -r docs/requirements.txt`.
 
 ## Rules that are easy to break
 

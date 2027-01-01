@@ -22,3 +22,6 @@ dependencies:
       # Both repositories are expected to be sibling directories.
       - -e ../pyirena[qtplot]
       - -e .[dev,mcp]
+      # Sphinx toolchain for the docs build (sphinx-build -W). Its pins need
+      # Python 3.13, which a fresh create picks; a 3.11/3.12 env fails here.
+      - -r docs/requirements.txt
